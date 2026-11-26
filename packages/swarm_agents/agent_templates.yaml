@@ -1,0 +1,30 @@
+team_name: beebridge-v4-swarm
+token_budget: 50000
+progressive_tool_exposure: true
+roles:
+  leader:
+    description: 拆解业务批次、路由 SOP、控制团队 Token 预算与阶段交接
+    permission_scope: orchestrate
+    allowed_tools: [swarmflow.dispatch, mcp.list_tools, budget.check]
+  scout:
+    description: 只读勘探改版页面 DOM、可访问性树与脱敏 HAR 快照
+    permission_scope: read_only
+    allowed_tools: [twin.capture_snapshot, dom.extract_a11y]
+  weaver:
+    description: 在隔离 Conch 影子数字孪生内并行执行 L1/L2 自愈与 3/3 回归
+    permission_scope: sandbox_only
+    parallel_workers: 3
+    allowed_tools: [twin.run_healing, twin.verify_invariants, jit.compile]
+  runner:
+    description: 执行 JIT 编译后的确定性 0 Token 热路径技能
+    permission_scope: compiled_exec
+    parallel_workers: 3
+    allowed_tools: [tier0.query, tier1.execute, vault.safe_fill]
+  guardian:
+    description: 执行 allow/ask/deny 策略门控、歧义拦截与 GraphInterrupt 持久化挂起
+    permission_scope: policy_gate
+    allowed_tools: [policy.evaluate, checkpointer.suspend, checkpointer.resume]
+  auditor:
+    description: 执行跨系统三方对账、异常经验隔离、SHA-256 存证与 /evolve 写回
+    permission_scope: audit_verify
+    allowed_tools: [reconciler.verify, saga.rollback, ledger.append, skill.evolve]
