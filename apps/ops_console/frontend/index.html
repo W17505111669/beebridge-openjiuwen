@@ -6,10 +6,10 @@
   <title>蜂桥 BeeBridge 4.0 | 零试错自愈控制面</title>
   <script>
     (function () {
-      var p = location.protocol === "file:" ? "./" : "/static/";
+      var p = (location.protocol === "file:" || location.hostname.endsWith("github.io")) ? "./" : "/static/";
       var link = document.createElement("link");
       link.rel = "stylesheet";
-      link.href = p + "styles.css?v=4.0.6";
+      link.href = p + "styles.css?v=4.0.7";
       document.head.appendChild(link);
     })();
   </script>
@@ -424,12 +424,12 @@
 
   <script>
     (function () {
-      var p = location.protocol === "file:" ? "./" : "/static/";
+      var p = (location.protocol === "file:" || location.hostname.endsWith("github.io")) ? "./" : "/static/";
       var s1 = document.createElement("script");
-      s1.src = p + "demo_replay.js?v=4.0.6";
+      s1.src = p + "demo_replay.js?v=4.0.7";
       s1.onload = function () {
         var s2 = document.createElement("script");
-        s2.src = p + "app.js?v=4.0.6";
+        s2.src = p + "app.js?v=4.0.7";
         document.body.appendChild(s2);
       };
       document.body.appendChild(s1);

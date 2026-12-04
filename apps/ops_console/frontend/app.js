@@ -5,7 +5,7 @@
  */
 (function () {
   const DEMO = window.BeeBridgeDemo || {};
-  const isFileMode = location.protocol === "file:";
+  const isFileMode = location.protocol === "file:" || location.hostname.endsWith("github.io");
 
   const I18N = {
     zh: {
@@ -527,9 +527,20 @@
   function enterReplayMode() {
     state.mode = "replay";
     renderWsBadge();
+    if (DEMO.OFFLINE_PROFILE_TEMPLATES) state.profileTemplates = DEMO.OFFLINE_PROFILE_TEMPLATES;
+    if (DEMO.OFFLINE_TWIN_VERIFICATION) state.lastTwinVerification = DEMO.OFFLINE_TWIN_VERIFICATION;
     renderOverview(DEMO.OFFLINE_OVERVIEW);
-    renderLedger(DEMO.OFFLINE_LEDGER);
+    const led = state.activeProfileId === "legacy-expense-portal" && DEMO.OFFLINE_LEDGER_EXPENSE
+      ? DEMO.OFFLINE_LEDGER_EXPENSE
+      : DEMO.OFFLINE_LEDGER;
+    renderLedger(led);
     renderBundles(DEMO.OFFLINE_BUNDLES);
+    if (DEMO.OFFLINE_BENCH) renderBench(DEMO.OFFLINE_BENCH);
+    if (DEMO.OFFLINE_ECOSYSTEM_TELEMETRY) {
+      state.ecosystemTelemetry = DEMO.OFFLINE_ECOSYSTEM_TELEMETRY;
+      renderEcosystemTelemetry(DEMO.OFFLINE_ECOSYSTEM_TELEMETRY);
+    }
+    selectScrubberFrame(0);
   }
 
   function renderWsBadge() {
@@ -1328,6 +1339,13 @@
     if (state.mode === "replay" || isFileMode) {
       const targetFrame = id === "A" ? 4 : (id === "B" ? 5 : 6);
       selectScrubberFrame(targetFrame);
+      if (id === "B" && DEMO.OFFLINE_HITL_SAMPLE) {
+        renderHitl(DEMO.OFFLINE_HITL_SAMPLE);
+        el("triggerFeedback").textContent = "PENDING_APPROVAL: INT-DEMO-68500";
+      } else {
+        renderHitl(null);
+        el("triggerFeedback").textContent = id === "A" ? "POSTED (Tier2_Twin_JIT): SCN-A-HEAL01" : "ROLLED_BACK (F12 Saga): SCN-C-SAGA01";
+      }
       pushFeed(id === "A" ? "weaver" : (id === "B" ? "guardian" : "auditor"), `${t("replayScnText")} ${id}`);
       return;
     }
@@ -1362,6 +1380,15 @@
     if (!cur || !cur.interrupt_id) return;
     el("hitlApproveBtn").disabled = true;
     el("hitlRejectBtn").disabled = true;
+    if (state.mode === "replay" || isFileMode) {
+      renderHitl(null);
+      const decLbl = (I18N[state.lang].btnDecisionMap || {})[decision] || decision;
+      const st = decision === "APPROVE" ? "POSTED" : "REJECTED_VOIDED";
+      state.customFeedback = `${decLbl} (${decision}) -> ${trStatus(st)}`;
+      el("triggerFeedback").textContent = state.customFeedback;
+      pushFeed("guardian", `${cur.interrupt_id} -> ${st}`);
+      return;
+    }
     const data = await safeFetchJson(`/api/approvals/${encodeURIComponent(cur.interrupt_id)}/resume`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1446,7 +1473,11 @@
       state.liveTwinB64 = "";
       updateTargetLabels();
       restoreLiveViewports();
-      refreshAll();
+      if (state.mode === "replay" || isFileMode) {
+        enterReplayMode();
+      } else {
+        refreshAll();
+      }
     });
   }
 
@@ -1525,6 +1556,12 @@
 
   if (el("btnDemoReset")) {
     el("btnDemoReset").addEventListener("click", async () => {
+      if (state.mode === "replay" || isFileMode) {
+        renderHitl(null);
+        enterReplayMode();
+        if (el("drawerFeedback")) el("drawerFeedback").textContent = state.lang === "zh" ? "演示环境已重置为纯净基线。" : "Demo environment reset cleanly.";
+        return;
+      }
       const res = await safeFetchJson("/api/demo/reset", { method: "POST" });
       if (res && !res.__unauthorized && !res.__httpError) {
         state.liveProdB64 = "";
