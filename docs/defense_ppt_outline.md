@@ -52,11 +52,12 @@
   4. `openjiuwen-swarmskill-self-healing-ops`（6 角色 SwarmSkill 含 `.skill.zip`）
 - **3 份直击社区真实痛点 PR/RFC**：MCP `stdio` `stdout` 污染修复（已定位 `default_impl.py:L350`）、`RedisKVStore` 贡献与 `ShadowSandboxRail` RFC。
 
-## Slide 11 · 团队介绍与分工（`U一点难队`）
+## Slide 11 · 团队介绍与分工（`U一点难队` · 北京邮电大学）
 
-| 成员角色 | 姓名 / 单位占位 | 核心分工与交付模块 |
+| 成员角色 | 姓名 / 单位 | 核心分工与交付模块 |
 | :--- | :--- | :--- |
-| **队长 / 系统总架构师** | `TODO: <队长姓名 · 院校/机构>` | `BeeBridgeSwarmOrchestrator` 六角色协同拓扑、FastMCP 网关、多系统 `TargetSystemProfile` 协议设计 |
-| **核心研发 / 安全与孪生** | `TODO: <成员姓名 · 院校/机构>` | `Conch` 断网影子孪生沙箱、SoM + 多模态自愈闭环、`RedisKVStore(BaseKVStore)` 与 Saga 冲销 |
-| **工程交付 / 评测与前端** | `TODO: <成员姓名 · 院校/机构>` | `BeeBridge Studio 4.0` 控制台、12 类混沌代理注入器、`ChaosBench` SOTA 对照与 30 分钟长稳压测 |
-| **生态共建 / 文档与答辩** | `TODO: <成员姓名 · 院校/机构>` | 4 个 Agentic Hub 通用生态资产拆分打包、3 份 `openJiuwen` 上游 PR/RFC 撰写、演示视频与答辩汇报 |
+| **队长 / 系统总架构师** | **王凯** · 北京邮电大学 | `BeeBridgeSwarmOrchestrator` 六角色协同拓扑、FastMCP 网关、多系统 `TargetSystemProfile` 协议设计 |
+| **核心研发 / 安全与孪生** | **柴宇航** · 北京邮电大学 | `Conch` 断网影子孪生沙箱、SoM + 多模态自愈闭环、JIT 技能热编译与 `.skill.zip` 演进 |
+| **金融风控 / 状态持久化** | **刘书凯** · 北京邮电大学 | `RedisKVStore(BaseKVStore)`、`GraphInterrupt` 跨重启断点、UI-Only 对账与 Saga 冲销 |
+| **前端控制面 / 交互体验** | **陈方琳** · 北京邮电大学 | `BeeBridge Studio 4.0` 零翻页控制面、7 帧 Time-Travel、`openJiuwen` 生态遥测与 GitHub Pages 在线演练台 |
+| **混沌评测 / 开源生态共建** | **李晨鑫** · 北京邮电大学 | 12 类混沌代理注入器、`ChaosBench`（240 单消融 + `browser-use` SOTA）、30 分钟长稳压测与 4 个 Hub 生态资产 |

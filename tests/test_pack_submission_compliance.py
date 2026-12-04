@@ -31,8 +31,10 @@ def test_official_pack_passes_zero_leaks_and_zero_broken_links(tmp_path: Path) -
         assert f"{OFFICIAL_NAME}/docs/soak_test_report.json" in names
         assert f"{OFFICIAL_NAME}/docs/soak_test_summary.md" in names
         assert f"{OFFICIAL_NAME}/ecosystem/ecosystem_report.md" in names
-        assert f"{OFFICIAL_NAME}/presentation/README_PPT.md" in names
-        assert f"{OFFICIAL_NAME}/demo/README_VIDEO.md" in names
+        assert f"{OFFICIAL_NAME}/presentation/defense.pptx" in names
+        assert f"{OFFICIAL_NAME}/demo/demo_video.mp4" in names
+        assert f"{OFFICIAL_NAME}/presentation/README_PPT.md" not in names
+        assert f"{OFFICIAL_NAME}/demo/README_VIDEO.md" not in names
         for info in zf.infolist():
             if not info.is_dir():
                 assert (info.flag_bits & 0x800) != 0, f"Missing UTF-8 flag on {info.filename}"
@@ -43,7 +45,21 @@ def test_official_pack_passes_zero_leaks_and_zero_broken_links(tmp_path: Path) -
 
 def test_scanner_catches_local_paths_secrets_broken_links_and_strict_final(tmp_path: Path) -> None:
     zip_path = build_official_tree(tmp_path / "dist1", source_root=ROOT, links={})
-    strict_errors = run_compliance_scan(zip_path, strict_final=True, source_root=ROOT)
+    # Verify --strict-final detects unresolved TODO links and missing media binaries on a stripped copy
+    no_media_zip = tmp_path / "no_media.zip"
+    with zipfile.ZipFile(zip_path, "r") as src, zipfile.ZipFile(no_media_zip, "w") as dst:
+        for item in src.infolist():
+            if item.filename.endswith(("defense.pptx", "demo_video.mp4")):
+                continue
+            dst.writestr(item, src.read(item))
+        zi_ppt = zipfile.ZipInfo(f"{OFFICIAL_NAME}/presentation/README_PPT.md")
+        zi_ppt.flag_bits |= 0x800
+        dst.writestr(zi_ppt, b"# PPT\n")
+        zi_vid = zipfile.ZipInfo(f"{OFFICIAL_NAME}/demo/README_VIDEO.md")
+        zi_vid.flag_bits |= 0x800
+        dst.writestr(zi_vid, b"# VIDEO\n")
+
+    strict_errors = run_compliance_scan(no_media_zip, strict_final=True, source_root=ROOT)
     assert any("TODO:" in e for e in strict_errors)
     assert any("defense.pptx" in e for e in strict_errors)
     assert any("demo_video.mp4" in e for e in strict_errors)

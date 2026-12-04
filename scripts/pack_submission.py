@@ -135,6 +135,12 @@ def _render_readme_for_zip(raw_text: str, links: Dict[str, Any]) -> str:
             f"[{repo_url}]({repo_url})",
         )
         out = out.replace("`TODO: <https://atomgit.com/YOUR_ORG/beebridge-openjiuwen>`", f"[{repo_url}]({repo_url})")
+        out = re.sub(
+            r"^(> - \*\*GitHub[^*]*\*\*：).*",
+            rf"\1[{repo_url}]({repo_url})",
+            out,
+            flags=re.MULTILINE,
+        )
         out = _upgrade_repo_code_links(out, repo_url)
 
     if _is_real_url(demo_url):
@@ -143,6 +149,12 @@ def _render_readme_for_zip(raw_text: str, links: Dict[str, Any]) -> str:
             f"[{demo_url}]({demo_url})",
         )
         out = out.replace("`TODO: <https://demo.beebridge.example.com>`", f"[{demo_url}]({demo_url})")
+        out = re.sub(
+            r"^(> - \*\*公网可体验在线 Demo 地址[^*]*\*\*：).*",
+            rf"\1[{demo_url}]({demo_url})",
+            out,
+            flags=re.MULTILINE,
+        )
 
     hub_map = links.get("agentic_hub_assets") or {}
     if isinstance(hub_map, dict):
