@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>蜂桥 BeeBridge 4.0 | 零试错自愈控制面</title>
+  <script>
+    (function () {
+      var p = (location.protocol === "file:" || location.hostname.endsWith("github.io")) ? "./" : "/static/";
+      var link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = p + "styles.css?v=4.0.7";
+      document.head.appendChild(link);
+    })();
+  </script>
+</head>
+<body>
+  <!-- SINGLE-ROW 46PX TOPBAR -->
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <polygon points="12 2 20 7 20 17 12 22 4 17 4 7"></polygon>
+          <circle cx="12" cy="12" r="3"></circle>
+        </svg>
+      </div>
+      <span class="brand-name" data-i18n="brandTitle">蜂桥 4.0</span>
+      <select id="targetProfileSelect" class="target-select" aria-label="Target Legacy System">
+        <option value="dolibarr-erp-sync">Dolibarr ERP (PHP/MariaDB)</option>
+        <option value="legacy-expense-portal">异构报销门户 (Expense Portal)</option>
+      </select>
+      <span id="wsStatusBadge" class="pill pill-minimal"><span class="pill-dot"></span><span id="wsStatusText">实时在线</span></span>
+    </div>
+
+    <nav class="nav-tabs" aria-label="Workspace navigation">
+      <button id="tabBtnOverview" class="nav-btn active" data-tab="tab-overview" data-i18n="navOverview">实时蜂群演练台</button>
+      <button id="tabBtnBench" class="nav-btn" data-tab="tab-bench" data-i18n="navBench">12类混沌基准对比</button>
+      <button id="tabBtnAudit" class="nav-btn" data-tab="tab-audit" data-i18n="navAudit">SHA-256 审计账本</button>
+    </nav>
+
+    <div class="topbar-controls">
+      <div class="scenario-group" role="group" aria-label="Preset Scenarios">
+        <button id="btnScenarioA" class="btn btn-scenario" type="button" data-i18n="btnScenarioA">剧本A 自愈</button>
+        <button id="btnScenarioB" class="btn btn-scenario" type="button" data-i18n="btnScenarioB">剧本B 审批</button>
+        <button id="btnScenarioC" class="btn btn-scenario" type="button" data-i18n="btnScenarioC">剧本C 冲销</button>
+      </div>
+      <button id="openManualDrawerBtn" class="btn btn-ink btn-dispatch" type="button" data-i18n="btnManualDrawer">手动派单</button>
+      <button id="langToggleBtn" class="btn btn-ghost" type="button">中/EN</button>
+    </div>
+  </header>
+
+  <!-- SINGLE-ROW 32PX TELEMETRY STRIP -->
+  <div class="telemetry-strip">
+    <div class="telemetry-items">
+      <span class="tele-seg">
+        <span class="tele-k" data-i18n="kpiSkillLbl">技能版本</span>
+        <span id="kpiSkillVer" class="tele-v mono">v1.0.0</span>
+        <span id="kpiSkillId" class="tele-sub mono">dolibarr-erp-sync</span>
+      </span>
+      <span class="tele-seg">
+        <span class="tele-k" data-i18n="kpiTokensLbl">Token</span>
+        <span id="kpiTokens" class="tele-v mono">0 / 0</span>
+        <span id="kpiLastModel" class="tele-sub">零Token热路径</span>
+      </span>
+      <span class="tele-seg">
+        <span class="tele-k" data-i18n="kpiLedgerLbl">双库 ERP / 财务</span>
+        <span id="kpiLedgerCount" class="tele-v mono">0 / 0</span>
+        <span id="kpiDbState" class="tele-sub">连接检测中</span>
+      </span>
+      <span class="tele-seg">
+        <span id="kpiAuditStatus" class="tele-v">在线试错 0 · 哈希链完整</span>
+        <span id="kpiAuditCount" class="tele-sub mono">0 条存证</span>
+      </span>
+    </div>
+    <span id="activeFaultsPill" class="pill pill-quiet">无故障注入</span>
+  </div>
+
+  <!-- MAIN STAGE (calc(100vh - 78px)) -->
+  <main class="studio-stage">
+    <!-- TAB 1: SEAMLESS 2-PANE ARCHITECTURAL STUDIO (0 PAGE SCROLL) -->
+    <section id="tab-overview" class="tab-view active">
+      <div class="workspace-split">
+        <!-- LEFT PRIMARY STAGE (1fr): VIEWPORTS + ATTACHED TIMELINE + DUAL LEDGER -->
+        <section class="stage-main">
+          <div class="stage-viewports">
+            <div class="pane-head">
+              <span class="pane-title" data-i18n="viewportTitle">双视口实机观测</span>
+              <span id="prodViewportMeta" class="pane-meta mono">零 Token 热路径就绪</span>
+            </div>
+
+            <div class="viewport-pair">
+              <div class="viewport-frame">
+                <div class="viewport-bar">
+                  <span class="vp-title"><span class="vp-dot"></span><span id="vpProdHeadLabel" data-i18n="vpProdHead">Dolibarr 实机</span></span>
+                </div>
+                <div class="viewport-canvas">
+                  <img id="liveProdScreenshot" alt="Dolibarr Production Viewport" />
+                </div>
+              </div>
+
+              <div class="viewport-frame">
+                <div class="viewport-bar">
+                  <span class="vp-title"><span class="vp-dot vp-dot-twin"></span><span data-i18n="vpTwinHead">Conch 影子孪生</span></span>
+                  <button id="vpTwinBadge" type="button" class="pill live pill-interactive" data-i18n="vpTwinBadge" title="点击查看 3/3 形式化回归与断网隔离实证">外发写: 0</button>
+                </div>
+                <div class="viewport-canvas">
+                  <img id="liveTwinSomScreenshot" alt="Conch Shadow Twin SoM Viewport" />
+                </div>
+              </div>
+            </div>
+
+            <div id="scrubberBar" class="scrubber-bar">
+              <input id="scrubberRange" class="sr-only" type="range" min="0" max="6" value="0" aria-label="7-Frame Time-Travel Scrubber" />
+              <div id="scrubberPills" class="scrubber-pills"></div>
+              <button id="resumeLiveViewBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="btnLiveMode">实时</button>
+            </div>
+          </div>
+
+          <div class="stage-ledger">
+            <div class="pane-head">
+              <span id="ledgerTitleLabel" class="pane-title" data-i18n="ledgerTitle">双库实时对账（ERP ↔ 财务）</span>
+              <button id="refreshLedgerBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="btnRefreshLedger">刷新</button>
+            </div>
+            <div class="table-scroll">
+              <table id="liveLedgerTable">
+                <colgroup>
+                  <col style="width: 18%;" />
+                  <col style="width: 28%;" />
+                  <col style="width: 14%;" />
+                  <col style="width: 20%;" />
+                  <col style="width: 10%;" />
+                  <col style="width: 10%;" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th data-i18n="colKey">幂等单号</th>
+                    <th data-i18n="colVendor">供应商</th>
+                    <th data-i18n="colAmount">核定金额</th>
+                    <th id="colTaxHeader" data-i18n="colTax">税号</th>
+                    <th id="colErpHeader" data-i18n="colErpStatus">ERP 库</th>
+                    <th id="colFinHeader" data-i18n="colFinStatus">财务库</th>
+                  </tr>
+                </thead>
+                <tbody id="liveLedgerBody">
+                  <tr><td colspan="6" class="pane-meta">正在加载双库实盘数据...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- RIGHT UNIFIED INSPECTOR RAIL (336px, #FAFAFB): HONEYCOMB + DIFF + FEED + COMPACT HITL -->
+        <aside class="inspector-rail">
+          <div class="inspector-section swarm-section">
+            <div class="pane-head">
+              <span id="swarmTitle" class="pane-title" data-i18n="swarmTitle">蜂群六角色蜂巢</span>
+            </div>
+            <div class="swarm-wrap">
+              <svg class="swarm-svg" viewBox="36 32 248 212" aria-label="WorkSwarm 6-Role Honeycomb">
+                <g>
+                  <line id="link-leader-scout" class="hex-link" x1="160" y1="122" x2="72" y2="70"></line>
+                  <line id="link-leader-weaver" class="hex-link" x1="160" y1="122" x2="248" y2="70"></line>
+                  <line id="link-leader-runner" class="hex-link" x1="160" y1="122" x2="72" y2="176"></line>
+                  <line id="link-leader-guardian" class="hex-link" x1="160" y1="122" x2="248" y2="176"></line>
+                  <line id="link-leader-auditor" class="hex-link" x1="160" y1="122" x2="160" y2="215"></line>
+                  <line class="hex-link" x1="72" y1="70" x2="248" y2="70"></line>
+                  <line class="hex-link" x1="248" y1="70" x2="72" y2="176"></line>
+                </g>
+                <g id="node-leader" class="hex-node" data-role="leader" transform="translate(160,122)">
+                  <polygon class="hex-poly" points="0,-31 27,-15.5 27,15.5 0,31 -27,15.5 -27,-15.5"></polygon>
+                  <text id="lbl-leader" class="hex-lbl" text-anchor="middle" y="-2" font-size="10">蜂王调度</text>
+                  <text id="sub-leader" class="hex-sub" data-status="IDLE" text-anchor="middle" y="12" font-size="8.5">待机</text>
+                </g>
+                <g id="node-scout" class="hex-node" data-role="scout" transform="translate(72,70)">
+                  <polygon class="hex-poly" points="0,-28 24,-14 24,14 0,28 -24,14 -24,-14"></polygon>
+                  <text id="lbl-scout" class="hex-lbl" text-anchor="middle" y="-2" font-size="9.5">侦察勘探</text>
+                  <text id="sub-scout" class="hex-sub" data-status="IDLE" text-anchor="middle" y="11" font-size="8.5">待机</text>
+                </g>
+                <g id="node-weaver" class="hex-node" data-role="weaver" transform="translate(248,70)">
+                  <polygon class="hex-poly" points="0,-28 24,-14 24,14 0,28 -24,14 -24,-14"></polygon>
+                  <text id="lbl-weaver" class="hex-lbl" text-anchor="middle" y="-2" font-size="9.5">孪生织网</text>
+                  <text id="sub-weaver" class="hex-sub" data-status="IDLE" text-anchor="middle" y="11" font-size="8.5">待机</text>
+                </g>
+                <g id="node-runner" class="hex-node" data-role="runner" transform="translate(72,176)">
+                  <polygon class="hex-poly" points="0,-28 24,-14 24,14 0,28 -24,14 -24,-14"></polygon>
+                  <text id="lbl-runner" class="hex-lbl" text-anchor="middle" y="-2" font-size="9.5">工蜂执行</text>
+                  <text id="sub-runner" class="hex-sub" data-status="IDLE" text-anchor="middle" y="11" font-size="8.5">待机</text>
+                </g>
+                <g id="node-guardian" class="hex-node" data-role="guardian" transform="translate(248,176)">
+                  <polygon class="hex-poly" points="0,-28 24,-14 24,14 0,28 -24,14 -24,-14"></polygon>
+                  <text id="lbl-guardian" class="hex-lbl" text-anchor="middle" y="-2" font-size="9.5">风控守卫</text>
+                  <text id="sub-guardian" class="hex-sub" data-status="IDLE" text-anchor="middle" y="11" font-size="8.5">待机</text>
+                </g>
+                <g id="node-auditor" class="hex-node" data-role="auditor" transform="translate(160,215)">
+                  <polygon class="hex-poly" points="0,-26 23,-13 23,13 0,26 -23,13 -23,-13"></polygon>
+                  <text id="lbl-auditor" class="hex-lbl" text-anchor="middle" y="-2" font-size="9.5">对账审计</text>
+                  <text id="sub-auditor" class="hex-sub" data-status="IDLE" text-anchor="middle" y="10" font-size="8">待机</text>
+                </g>
+              </svg>
+            </div>
+          </div>
+
+          <div class="inspector-section diff-section">
+            <div class="pane-head">
+              <span class="pane-title" data-i18n="diffTitle">技能进化步骤对比</span>
+              <span id="repeatTokBadge" class="pill live" data-i18n="repeatTokBadge">复发 Token: 0</span>
+            </div>
+            <div id="stepDiffList" class="diff-list"></div>
+          </div>
+
+          <div class="inspector-section feed-section">
+            <div class="filter-bar">
+              <span id="roleFilterLabel" data-i18n="filterAll">点击蜂格过滤 · 全部</span>
+              <button id="clearRoleFilterBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="btnShowAll">全部</button>
+            </div>
+            <div id="liveBeeFeed" class="feed-stream">
+              <div class="feed-row" data-i18n="feedWaiting">等待实时蜂群协同事件流...</div>
+            </div>
+          </div>
+
+          <div id="hitlCard" class="inspector-section hitl-section">
+            <div class="pane-head">
+              <strong id="hitlStatusText" class="pane-title">空闲 / 暂无挂起审批</strong>
+              <span id="hitlInterruptId" class="pill pill-quiet mono">无断点</span>
+            </div>
+            <div class="hitl-body">
+              <div id="hitlReason" class="hitl-reason-text">单笔 &gt;= 50,000 或触发验证码门控时，执行流持久化挂起至 Redis 并在此等待签批。</div>
+              <div id="hitlPayloadMeta" class="hitl-payload-meta mono"></div>
+            </div>
+            <div class="hitl-actions">
+              <button id="hitlApproveBtn" class="btn btn-approve" type="button" disabled data-i18n="btnApprove">批准放行</button>
+              <button id="hitlRejectBtn" class="btn btn-reject" type="button" disabled data-i18n="btnReject">驳回冲销</button>
+            </div>
+            <div id="triggerFeedback" class="feedback-line">就绪：等待触发。</div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB 2: 12-FAULT CHAOSBENCH COMPARISON (0 PAGE SCROLL) -->
+    <section id="tab-bench" class="tab-view">
+      <div class="full-pane">
+        <div class="pane-head">
+          <span class="pane-title" data-i18n="benchTitle">LegacyUI-ChaosBench 同底座控制变量消融实测对比（4 变体 × 12 故障）</span>
+          <span id="benchSourceLabel" class="pill pill-quiet mono">等待实测数据</span>
+        </div>
+        <div id="benchSotaStrip" class="bench-sota-strip" style="display:none;"></div>
+        <div id="benchEmptyNotice" class="feedback-line" data-i18n="benchEmpty">尚未检测到磁盘实测结果文件（运行 run_4_baselines.py 后自动加载真实跑分）。</div>
+        <div id="benchBarsContainer" class="bench-bars"></div>
+        <div class="bench-table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="colFault">故障类别</th>
+                <th data-i18n="colOnlineVlm">在线VLM</th>
+                <th data-i18n="colCachedSel">缓存定位</th>
+                <th data-i18n="colMultiSig">多信号无孪生</th>
+                <th data-i18n="colBeeBridge">蜂桥 (入账/闭环)</th>
+                <th data-i18n="colRepeatTok">复发均值 Token</th>
+                <th data-i18n="colDirty">脏账 / 试错</th>
+              </tr>
+            </thead>
+            <tbody id="benchMatrixBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SHA-256 TAMPER-PROOF AUDIT LEDGER & OPENJIUWEN ECOSYSTEM TELEMETRY (0 PAGE SCROLL) -->
+    <section id="tab-audit" class="tab-view">
+      <div class="full-pane">
+        <div class="pane-head">
+          <div class="audit-head-left">
+            <span id="auditTabTitle" class="pane-title" data-i18n="auditTitle">SHA-256 链式防篡改审计账本（前序哈希 → 存证哈希）</span>
+            <div class="seg-toggle" role="tablist" aria-label="Audit and Ecosystem Sub-views">
+              <button id="subTabAuditChain" class="seg-btn active" type="button" data-i18n="subAuditChain">防篡改审计链</button>
+              <button id="subTabEcoTelemetry" class="seg-btn" type="button" data-i18n="subEcoTelemetry">openJiuwen 生态遥测</button>
+            </div>
+          </div>
+          <div id="auditChainActions" class="topbar-controls">
+            <span id="auditVerifyBadge" class="pill live">哈希链完整</span>
+            <button id="reverifyBtn" class="btn btn-sm" type="button" data-i18n="btnReverify">重新验真</button>
+            <button id="tamperVerifyDemoBtn" class="btn btn-sm" type="button" data-i18n="btnTamperSim">模拟篡改检测</button>
+          </div>
+        </div>
+        <div id="auditBundlesList" class="audit-list"></div>
+        <div id="ecoTelemetryView" class="eco-grid" style="display:none;"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- SLIDE-OVER DRAWER FOR MANUAL DISPATCH & 12-FAULT INJECTION -->
+  <div id="manualDrawerBackdrop" class="drawer-backdrop" aria-hidden="true">
+    <aside id="manualDrawer" class="drawer-panel" role="dialog" aria-label="Manual Dispatch and Fault Injection">
+      <div class="drawer-head">
+        <strong class="pane-title" data-i18n="advTitle">手动派单 &amp; 12 类故障注入</strong>
+        <button id="closeManualDrawerBtn" class="btn btn-sm" type="button" data-i18n="btnCloseDrawer">关闭</button>
+      </div>
+
+      <div class="drawer-top-actions">
+        <button id="openProfileModalBtn" class="btn btn-profile-add" type="button" data-i18n="btnOpenProfileModal">+ 导入新老系统 Profile</button>
+      </div>
+
+      <div class="auth-bar">
+        <div class="field auth-field">
+          <label for="inpConsoleApiKey" data-i18n="lblApiKey">控制台访问令牌（X-API-Key）</label>
+          <div class="auth-input-row">
+            <input id="inpConsoleApiKey" type="password" placeholder="输入控制台访问令牌" autocomplete="off" />
+            <button id="saveApiKeyBtn" class="btn btn-ink btn-sm" type="button" data-i18n="btnVerifyKey">鉴权</button>
+            <span id="authStatusPill" class="pill warn" data-i18n="authUnverified">未鉴权</span>
+          </div>
+        </div>
+      </div>
+
+      <form id="mcpTriggerForm">
+        <div class="form-grid">
+          <div class="field">
+            <label for="inpIdemKey" data-i18n="lblIdemKey">幂等单号（留空自动）</label>
+            <input id="inpIdemKey" type="text" placeholder="自动生成唯一单号" />
+          </div>
+          <div class="field">
+            <label for="inpVendor" data-i18n="lblVendor">供应商名称</label>
+            <input id="inpVendor" type="text" value="阿里云华东节点" required />
+          </div>
+          <div class="field">
+            <label for="inpAmount" data-i18n="lblAmount">核定金额（>=50000 挂起）</label>
+            <input id="inpAmount" type="number" step="0.01" value="15800" required />
+          </div>
+          <div class="field">
+            <label for="inpTaxId" data-i18n="lblTaxId">税号</label>
+            <input id="inpTaxId" type="text" value="91330100MA2800001X" required />
+          </div>
+        </div>
+        <div class="chaos-row">
+          <button id="triggerMcpBtn" class="btn btn-ink" type="submit" data-i18n="btnTrigger">触发虚拟 MCP 建单</button>
+          <button id="btnChaosReset" class="btn" type="button" data-i18n="btnChaosReset">常态纯净</button>
+          <button id="btnChaosWeekend" class="btn" type="button" data-i18n="btnChaosWeekend">周末改版</button>
+          <button id="btnChaosCanvas" class="btn" type="button" data-i18n="btnChaosCanvas">F08 画布</button>
+          <button id="btnChaosTamper" class="btn" type="button" data-i18n="btnChaosTamper">F12 篡改</button>
+        </div>
+      </form>
+
+      <div class="pane-title" data-i18n="faultMatrixTitle">12 类混沌故障多选注入</div>
+      <div class="fault-checklist">
+        <label><input type="checkbox" class="fault-cb" value="F01" /> <span data-i18n="faultF01">F01 ID/类名漂移</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F02" /> <span data-i18n="faultF02">F02 同义文案替换</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F03" /> <span data-i18n="faultF03">F03 表格列序调换</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F04" /> <span data-i18n="faultF04">F04 嵌套 iframe 包裹</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F05" /> <span data-i18n="faultF05">F05 合规提示弹窗</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F06" /> <span data-i18n="faultF06">F06 二次金额确认</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F07" /> <span data-i18n="faultF07">F07 双保存按钮歧义</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F08" /> <span data-i18n="faultF08">F08 Canvas 图形按钮</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F09" /> <span data-i18n="faultF09">F09 异步延迟抖动</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F10" /> <span data-i18n="faultF10">F10 图形验证码门控</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F11" /> <span data-i18n="faultF11">F11 下游 500 故障</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F12" /> <span data-i18n="faultF12">F12 假成功篡改</span></label>
+      </div>
+      <button id="btnApplyCustomFaults" class="btn" type="button" data-i18n="btnApplyFaults">应用勾选故障集合</button>
+      <div id="drawerFeedback" class="feedback-line" data-i18n="drawerHint">提示：勾选或预设后点击“触发虚拟 MCP 建单”。</div>
+      <div class="drawer-footer">
+        <button id="btnDemoReset" class="btn btn-reject btn-demo-reset" type="button" data-i18n="btnDemoReset">重置演示环境</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- MODAL 1: NO-CODE LEGACY PROFILE IMPORT WIZARD -->
+  <div id="profileImportModalBackdrop" class="modal-backdrop" aria-hidden="true">
+    <div id="profileImportModal" class="modal-card" role="dialog" aria-modal="true" aria-label="Import Target System Profile">
+      <div class="modal-head">
+        <strong class="pane-title" data-i18n="profileModalTitle">+ 零代码接入新老系统 Profile（FastMCP 热注册）</strong>
+        <button id="closeProfileModalBtn" class="btn btn-sm" type="button" data-i18n="btnCloseDrawer">关闭</button>
+      </div>
+      <div class="modal-row">
+        <label class="modal-lbl" for="profileTemplateSelect" data-i18n="lblProfileTemplate">选择内置模板</label>
+        <select id="profileTemplateSelect" class="target-select">
+          <option value="internal-expense-ticket">internal-expense-ticket（通用内部报销工单模板）</option>
+          <option value="legacy-expense-portal">legacy-expense-portal（SSR 报销与资金门户）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="profileJsonInput" data-i18n="lblProfileJson">声明式 TargetSystemProfile JSON</label>
+        <textarea id="profileJsonInput" class="modal-textarea mono" rows="9" spellcheck="false"></textarea>
+      </div>
+      <div class="modal-actions">
+        <button id="btnSubmitProfileImport" class="btn btn-ink" type="button" data-i18n="btnImportProfile">校验并热注册为 MCP Tool</button>
+        <span id="profileImportStatus" class="pill pill-quiet" data-i18n="profileStatusReady">等待校验注册</span>
+      </div>
+      <pre id="profileMcpSchemaOut" class="modal-code-box mono">{ "hint": "注册成功后在此回显标准 FastMCP InputSchema" }</pre>
+    </div>
+  </div>
+
+  <!-- MODAL 2: SHADOW TWIN 3/3 FORMAL INVARIANT & ZERO-OUTBOUND PROOF -->
+  <div id="twinVerifyModalBackdrop" class="modal-backdrop" aria-hidden="true">
+    <div id="twinVerifyModal" class="modal-card" role="dialog" aria-modal="true" aria-label="Shadow Twin 3/3 Verification Details">
+      <div class="modal-head">
+        <div class="audit-head-left">
+          <strong class="pane-title" data-i18n="twinModalTitle">Conch 影子数字孪生 · 3/3 形式化回归与断网实证</strong>
+          <span id="modalOutboundBadge" class="pill live mono">outbound_prod_calls == 0</span>
+          <span id="modalTwinVersion" class="pill info mono">v1.0.0 → v1.1.0</span>
+        </div>
+        <button id="closeTwinModalBtn" class="btn btn-sm" type="button" data-i18n="btnCloseDrawer">关闭</button>
+      </div>
+      <div id="modalInterceptSummary" class="feedback-line mono">拦截写请求：0 条外发生产（100% 路由至本地 ShadowWriteStub）</div>
+      <div class="modal-table-wrap">
+        <table class="modal-table">
+          <thead>
+            <tr>
+              <th>用例</th>
+              <th>Pre-condition</th>
+              <th>Payload</th>
+              <th>Post-condition</th>
+              <th>状态</th>
+            </tr>
+          </thead>
+          <tbody id="modalTwinCasesBody"></tbody>
+        </table>
+      </div>
+      <div class="field">
+        <label data-i18n="lblModalDiff">PlanPatch Diff &amp; openJiuwen EvolutionStore 演进记录</label>
+        <pre id="modalTwinDiff" class="modal-code-box mono"></pre>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var p = (location.protocol === "file:" || location.hostname.endsWith("github.io")) ? "./" : "/static/";
+      var s1 = document.createElement("script");
+      s1.src = p + "demo_replay.js?v=4.0.7";
+      s1.onload = function () {
+        var s2 = document.createElement("script");
+        s2.src = p + "app.js?v=4.0.7";
+        document.body.appendChild(s2);
+      };
+      document.body.appendChild(s1);
+    })();
+  </script>
+</body>
+</html>
