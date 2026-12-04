@@ -352,7 +352,7 @@
     },
     OFFLINE_TWIN_VERIFICATION: {
       evolved_from: "1.1.0",
-      skill_version: "1.2.0",
+      new_version: "1.2.0",
       diff_lines: [
         "- step[6]: click('input.button-save[name=\"save\"]')  # F08 Canvas replaced",
         "+ step[5b]: click('#btn-compliance-confirm')          # L2 F05 compliance modal",
@@ -363,10 +363,15 @@
         outbound_prod_calls: 0,
         passed_count: 3,
         total_count: 3,
-        cases: [
-          { case_id: "TC-1 (Nominal 15,800)", passed: true, pre_condition: "shadow DOM loaded & sanitized", payload_assertion: "amount == 15800.00", post_condition: "POSTED_IN_TWIN (0 outbound)" },
-          { case_id: "TC-2 (Decimal 999.95)", passed: true, pre_condition: "F05 modal cleared in twin", payload_assertion: "amount == 999.95", post_condition: "POSTED_IN_TWIN (0 outbound)" },
-          { case_id: "TC-3 (Boundary 49,999)", passed: true, pre_condition: "SoM Canvas bbox clicked", payload_assertion: "amount == 49999.00", post_condition: "POSTED_IN_TWIN (0 outbound)" },
+        intercepted_writes: [
+          { method: "POST", path: "/societe/card.php", idempotency_key: "TWIN-TC-1" },
+          { method: "POST", path: "/societe/card.php", idempotency_key: "TWIN-TC-2" },
+          { method: "POST", path: "/societe/card.php", idempotency_key: "TWIN-TC-3" },
+        ],
+        results: [
+          { case_id: "TC-1 (Nominal 15,800)", passed: true, pre_ok: true, payload_ok: true, post_ok: true, detail: "POSTED_IN_TWIN (0 outbound)" },
+          { case_id: "TC-2 (Decimal 999.95)", passed: true, pre_ok: true, payload_ok: true, post_ok: true, detail: "POSTED_IN_TWIN (0 outbound)" },
+          { case_id: "TC-3 (Boundary 49,999)", passed: true, pre_ok: true, payload_ok: true, post_ok: true, detail: "POSTED_IN_TWIN (0 outbound)" },
         ],
       },
     },
