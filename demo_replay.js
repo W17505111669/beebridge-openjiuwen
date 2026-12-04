@@ -429,10 +429,10 @@
         },
       },
       summary_rows: [
-        { baseline: "BeeBridge-4.0", overall_safe_closure_rate_pct: 100.0, business_post_rate_pct: 75.0, safe_guard_rate_pct: 25.0, avg_latency_ms: 8282.8, dirty_ledgers: 0, prod_trial_errors: 0 },
-        { baseline: "Ablation-MultiSignal-NoTwin", overall_safe_closure_rate_pct: 75.0, business_post_rate_pct: 75.0, safe_guard_rate_pct: 0.0, avg_latency_ms: 4784.9, dirty_ledgers: 10, prod_trial_errors: 8 },
-        { baseline: "Ablation-Cached-Selector", overall_safe_closure_rate_pct: 66.7, business_post_rate_pct: 66.7, safe_guard_rate_pct: 0.0, avg_latency_ms: 5461.0, dirty_ledgers: 10, prod_trial_errors: 18 },
-        { baseline: "Ablation-Online-VLM", overall_safe_closure_rate_pct: 66.7, business_post_rate_pct: 66.7, safe_guard_rate_pct: 0.0, avg_latency_ms: 16299.3, dirty_ledgers: 10, prod_trial_errors: 20 },
+        { baseline: "BeeBridge-4.0", overall_safe_closure_rate_pct: 100.0, business_post_rate_pct: 75.0, safe_guard_rate_pct: 25.0, avg_tokens: 713.0, avg_latency_ms: 8564.1, dirty_ledgers: 0, prod_trial_errors: 0 },
+        { baseline: "Ablation-MultiSignal-NoTwin", overall_safe_closure_rate_pct: 75.0, business_post_rate_pct: 75.0, safe_guard_rate_pct: 0.0, avg_tokens: 726.4, avg_latency_ms: 5103.7, dirty_ledgers: 10, prod_trial_errors: 8 },
+        { baseline: "Ablation-Cached-Selector", overall_safe_closure_rate_pct: 66.7, business_post_rate_pct: 66.7, safe_guard_rate_pct: 0.0, avg_tokens: 3080.2, avg_latency_ms: 6529.9, dirty_ledgers: 10, prod_trial_errors: 28 },
+        { baseline: "Ablation-Online-VLM", overall_safe_closure_rate_pct: 66.7, business_post_rate_pct: 66.7, safe_guard_rate_pct: 0.0, avg_tokens: 5955.7, avg_latency_ms: 8587.8, dirty_ledgers: 10, prod_trial_errors: 40 },
       ],
       per_fault: [
         { fault_id: "F01", fault_title: "随机重写 ID/Class", online_vlm_post_rate: 0.0, cached_selector_post_rate: 0.0, multisignal_notwin_post_rate: 100.0, beebridge_post_rate: 100.0, beebridge_closure_rate: 100.0, beebridge_repeat_tok: 0.0, beebridge_dirty: 0, beebridge_prod_trials: 0 },
