@@ -53,10 +53,10 @@
 1. **Bugfix PR — 修复 `openjiuwen` 默认日志写入 `sys.stdout` 导致 MCP `stdio` JSON-RPC 帧崩溃**
    - **上游精准定位**：`openjiuwen/core/common/logging/default/default_impl.py:L350`（`logging.StreamHandler(stream=sys.stdout)`）与 `loguru/constant.py:L15`（`"target": "stdout"`）。
    - **贡献材料**：最小 10 行复现脚本、开关默认值改向 `sys.stderr` 的 Unified Diff 补丁与 pytest 回归测试。
-   - **本地文档**：[01_bugfix_pr_mcp_stdio_stdout_pollution.md](community_contributions/01_bugfix_pr_mcp_stdio_stdout_pollution.md) · **上游 PR URL**：`TODO: <https://github.com/openJiuwen-ai/agent-core/pull/PENDING>`（GitCode 镜像：`https://gitcode.com/openJiuwen/agent-core`）
+   - **本地文档**：[01_bugfix_pr_mcp_stdio_stdout_pollution.md](community_contributions/01_bugfix_pr_mcp_stdio_stdout_pollution.md) · **上游 Issue/PR URL**：[https://github.com/openJiuwen-ai/agent-core/issues/3358](https://github.com/openJiuwen-ai/agent-core/issues/3358)（GitCode 镜像：`https://gitcode.com/openJiuwen/agent-core`）
 2. **Feature PR — 为 `openjiuwen.core` 补齐生产级异步 `RedisKVStore(BaseKVStore)` 与 `CheckpointerFactory.register("redis")`**
    - **核心价值**：填补 `openjiuwen.core.session.checkpointer` 仅有内存/SQLite 而缺原生异步 Redis 持久化的生态空白，经跨重启实测 100% 恢复 `GraphInterrupt`。
-   - **本地文档**：[02_feature_pr_redis_base_kv_store.md](community_contributions/02_feature_pr_redis_base_kv_store.md) · **上游 PR URL**：`TODO: <https://github.com/openJiuwen-ai/agent-core/pull/PENDING>`（GitCode 镜像：`https://gitcode.com/openJiuwen/agent-core`）
+   - **本地文档**：[02_feature_pr_redis_base_kv_store.md](community_contributions/02_feature_pr_redis_base_kv_store.md) · **上游 Issue/PR URL**：[https://github.com/openJiuwen-ai/agent-core/issues/3359](https://github.com/openJiuwen-ai/agent-core/issues/3359)（GitCode 镜像：`https://gitcode.com/openJiuwen/agent-core`）
 3. **Feature RFC — 为 `JiuwenSwarm` 提议原生 `ShadowSandboxRail` 预执行断网自愈护栏规范**
    - **核心价值**：基于 BeeBridge 240 单同底座消融与 `browser-use 1.0.9` 正面对比数据，在 `SwarmflowInfra` 层沉淀 0-外发孪生接口协议，杜绝多智能体在线试错产生业务脏账。
-   - **本地文档**：[03_feature_rfc_shadow_sandbox_rail.md](community_contributions/03_feature_rfc_shadow_sandbox_rail.md) · **上游 RFC Issue URL**：`TODO: <https://github.com/openJiuwen-ai/jiuwenswarm/issues/PENDING>`（GitCode 镜像：`https://gitcode.com/openJiuwen/jiuwenswarm`）
+   - **本地文档**：[03_feature_rfc_shadow_sandbox_rail.md](community_contributions/03_feature_rfc_shadow_sandbox_rail.md) · **上游 RFC Issue URL**：[https://github.com/openJiuwen-ai/jiuwenswarm/issues/14405](https://github.com/openJiuwen-ai/jiuwenswarm/issues/14405)（GitCode 镜像：`https://gitcode.com/openJiuwen/jiuwenswarm`）

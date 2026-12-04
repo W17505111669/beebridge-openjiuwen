@@ -44,12 +44,12 @@ When attached to a `SwarmflowInfra` runner-scout-weaver cycle (`openjiuwen.agent
 
 ### 3.1 Controlled Ablation Benchmark (240 Total Orders = 60 Orders × 4 Configs, 12 Chaos Faults F01–F12)
 
-| Variant | Safe Closure Rate | Production Trials / Heal | Dirty Ledgers | Avg Tokens / Order | Avg Latency |
-| --- | :---: | :---: | :---: | :---: | :---: |
-| `Ablation-Online-VLM` | 66.7% | 20 | 10 (16.7%) | 16,362.6 | 16,299.3 ms |
-| `Ablation-Cached-Selector` | 66.7% | 18 | 10 (16.7%) | 1,898.0 | 5,461.0 ms |
-| `Ablation-MultiSignal-NoTwin` | 75.0% | 8 | 10 (16.7%) | 726.7 | 4,784.9 ms |
-| **BeeBridge 4.0 (`ShadowSandboxRail`)** | **100.0%** | **0** | **0 (0.0%)** | **712.5** | **8,282.8 ms** |
+| Variant | Safe Closure Rate | Prod Trial Errors | Outbound Calls (Heal) | Dirty Ledgers | Avg Tokens / Order | Avg Latency |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `Ablation-Online-VLM` | 66.7% | 20 | 70 | 10 (16.7%) | 16,362.6 | 16,299.3 ms |
+| `Ablation-Cached-Selector` | 66.7% | 18 | 8 | 10 (16.7%) | 1,898.0 | 5,461.0 ms |
+| `Ablation-MultiSignal-NoTwin` | 75.0% | 8 | 3 | 10 (16.7%) | 726.7 | 4,784.9 ms |
+| **BeeBridge 4.0 (`ShadowSandboxRail`)** | **100.0%** | **0** | **0** | **0 (0.0%)** | **712.5** | **8,282.8 ms** |
 
 ### 3.2 Real External SOTA Head-to-Head (`browser-use==1.0.9`, `qwen3-vl-plus`, 12 Live Orders across F01/F05/F08/F11)
 

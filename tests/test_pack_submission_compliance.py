@@ -54,7 +54,7 @@ def test_scanner_catches_local_paths_secrets_broken_links_and_strict_final(tmp_p
             dst.writestr(item, src.read(item))
         zi_ppt = zipfile.ZipInfo(f"{OFFICIAL_NAME}/presentation/README_PPT.md")
         zi_ppt.flag_bits |= 0x800
-        dst.writestr(zi_ppt, b"# PPT\n")
+        dst.writestr(zi_ppt, b"# PPT\n\nTODO: <https://example.com/PENDING>\n")
         zi_vid = zipfile.ZipInfo(f"{OFFICIAL_NAME}/demo/README_VIDEO.md")
         zi_vid.flag_bits |= 0x800
         dst.writestr(zi_vid, b"# VIDEO\n")

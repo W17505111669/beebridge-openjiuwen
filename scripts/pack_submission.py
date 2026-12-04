@@ -193,7 +193,15 @@ def _render_ecosystem_report_for_zip(raw_text: str, links: Dict[str, Any]) -> st
             upd = line
             for slug, pr_url in pr_map.items():
                 if _is_real_url(pr_url) and slug in upd:
-                    upd = re.sub(r"`TODO:\s*<https?://[^>]+>`", f"[{pr_url.strip()}]({pr_url.strip()})", upd)
+                    clean_url = pr_url.strip()
+                    if re.search(r"`TODO:\s*<https?://[^>]+>`", upd):
+                        upd = re.sub(r"`TODO:\s*<https?://[^>]+>`", f"[{clean_url}]({clean_url})", upd)
+                    else:
+                        upd = re.sub(
+                            r"\[https?://github\.com/openJiuwen-ai/[^\]]+\]\(https?://github\.com/openJiuwen-ai/[^)]+\)",
+                            f"[{clean_url}]({clean_url})",
+                            upd,
+                        )
             lines_out2.append(upd)
         out = "\n".join(lines_out2) + ("\n" if out.endswith("\n") else "")
     return out
