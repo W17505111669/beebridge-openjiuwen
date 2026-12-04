@@ -3,7 +3,7 @@
 > **面向无 API 遗留系统的零试错自愈型可信 MCP 网关（2026 openJiuwen 智能体创新大赛决赛作品 · 参赛团队：`U一点难队`）**
 >
 > - **GitHub 开源代码仓地址**：[https://github.com/W17505111669/beebridge-openjiuwen](https://github.com/W17505111669/beebridge-openjiuwen)
-> - **公网可体验在线 Demo 地址（`PUBLIC_DEMO_MODE=true`）**：`TODO: <https://demo.beebridge.example.com>`（提交前请替换为已部署在线网址；本地可一键通过 `docker compose up -d` 启动 `http://127.0.0.1:8100`）
+> - **公网可体验在线 Demo 地址**：[https://w17505111669.github.io/beebridge-openjiuwen/](https://w17505111669.github.io/beebridge-openjiuwen/)（GitHub Pages 交互演练台，全功能 7 帧断网孪生回放/HITL 挂起/ChaosBench SOTA/openJiuwen 生态遥测；完整实机写库可通过 `PUBLIC_DEMO_MODE=true docker compose up -d` 启动）
 
 > **开源与合规隔离声明**：本项目自研主控代码与通用生态资产均以 **Apache-2.0** 协议开源。验证对象之一 Dolibarr ERP 24.0.3（**GPL-3.0**）严格运行于独立隔离的 Docker 官方容器中，仅通过 HTTP 页面与 Playwright 浏览器协议进行无侵入交互，**零行 GPL 代码并入本仓库**；`apps/legacy_expense_portal` 为自研合成 SSR 靶机；所有预置账号、税号、流水均为脱敏测试夹具（Synthetic Fixtures）。
 
