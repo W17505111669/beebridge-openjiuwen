@@ -13,6 +13,8 @@ class ErrorCode(str, Enum):
     HIGH_RISK_APPROVAL_REQUIRED = "BB_E005_HIGH_RISK_APPROVAL"
     SAGA_COMPENSATION_TRIGGERED = "BB_E006_SAGA_COMPENSATED"
     SECRET_LEAK_BLOCKED = "BB_E007_SECRET_LEAK_BLOCKED"
+    CONFIGURATION_ERROR = "BB_E008_CONFIGURATION_ERROR"
+    MODEL_OUTPUT_INVALID = "BB_E009_MODEL_OUTPUT_INVALID"
 
 
 class BeeBridgeError(Exception):
@@ -58,3 +60,13 @@ class SagaCompensationTriggeredError(BeeBridgeError):
 class SecretLeakError(BeeBridgeError):
     def __init__(self, message: str, details: Optional[Dict[str, Any]] = None) -> None:
         super().__init__(message, ErrorCode.SECRET_LEAK_BLOCKED, details)
+
+
+class ConfigurationError(BeeBridgeError):
+    def __init__(self, message: str, details: Optional[Dict[str, Any]] = None) -> None:
+        super().__init__(message, ErrorCode.CONFIGURATION_ERROR, details)
+
+
+class ModelOutputInvalidError(BeeBridgeError):
+    def __init__(self, message: str, details: Optional[Dict[str, Any]] = None) -> None:
+        super().__init__(message, ErrorCode.MODEL_OUTPUT_INVALID, details)

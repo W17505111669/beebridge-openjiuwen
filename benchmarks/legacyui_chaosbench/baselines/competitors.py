@@ -1,121 +1,338 @@
-"""Step 20 对照基线：1) 传统固定选择器 RPA 2) 纯 ReAct Browser Agent 3) Stagehand 开源模式 4) 蜂桥 4.0。"""
+"""LegacyUI-ChaosBench 同底座控制变量消融对照基线（公平应用 VLM 补丁 + 拆分入账/安全拦截口径）。"""
 from __future__ import annotations
 
+import base64
+import time
 import uuid
-from typing import Any, Dict
-
-from bs4 import BeautifulSoup
-from fastapi.testclient import TestClient
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Tuple
 
 from apps.chaos_proxy.fault_catalog import FaultId
-from apps.chaos_proxy.mutator import ChaosMutator
-from apps.legacy_targets.erp_app import erp_app, erp_voucher_form, finance_app
-from packages.openjiuwen_legacy_mcp.reconciler import BusinessReconciler
-from packages.openjiuwen_legacy_mcp.errors import ReconciliationFailedError
+from apps.chaos_proxy.playwright_interceptor import PlaywrightChaosInterceptor
+from packages.openjiuwen_legacy_mcp.config import get_settings
+from packages.openjiuwen_legacy_mcp.credential_vault import CredentialVault
+from packages.openjiuwen_legacy_mcp.dolibarr_adapter import (
+    DOLIBARR_TREASURY_URL,
+    ERP_DB_NAME,
+    TREASURY_DB_NAME,
+    build_dolibarr_baseline_skill,
+    delete_dolibarr_test_records,
+    ensure_legacy_stack_ready,
+    query_dolibarr_records,
+)
+from packages.openjiuwen_legacy_mcp.errors import BeeBridgeError, LocatorNotFoundError
+from packages.openjiuwen_legacy_mcp.jit_compiler import JITSkillCompiler
+from packages.openjiuwen_legacy_mcp.schemas import CompiledSkillSpec, SOPStep
+from packages.openjiuwen_legacy_mcp.tier1_compiled import BrowserSessionManager, Tier1CompiledExecutor
+from packages.openjiuwen_legacy_mcp.tier2_multimodal import PlanPatch, Tier2MultimodalHealer
+from packages.twin_sandbox.snapshot_capture import PlaywrightTrafficRecorder, capture_live_twin_snapshot
 
 
-def run_rpa_fixed_baseline(fault: FaultId, orders: int = 5) -> Dict[str, Any]:
-    """基线 1：传统固定 CSS/XPath 选择器 RPA（改版即报错，且无业务对账）。"""
-    erp = TestClient(erp_app)
-    fin = TestClient(finance_app)
-    mutator = ChaosMutator([fault])
-    mutated_html = mutator.mutate_html(erp_voucher_form())
-    soup = BeautifulSoup(mutated_html, "html.parser")
+def _pick_failed_step(skill: CompiledSkillSpec, failed_step_id: int) -> SOPStep:
+    for s in skill.steps:
+        if s.step_id == failed_step_id:
+            return s
+    return skill.steps[-1]
 
-    succeeded = 0
+
+async def _heal_online_snapshot(
+    healer: Tier2MultimodalHealer,
+    snap: Any,
+    skill: CompiledSkillSpec,
+    failed_step_id: int,
+    error_message: str,
+    secrets: List[str],
+) -> PlanPatch:
+    som_bytes = base64.b64decode(snap.som_screenshot_b64) if snap.som_screenshot_b64 else None
+    return await healer.heal_in_twin(
+        sanitized_html=snap.sanitized_html,
+        failed_step=_pick_failed_step(skill, failed_step_id),
+        accessibility_tree=snap.accessibility_tree,
+        som_marks=snap.som_marks,
+        som_screenshot_bytes=som_bytes,
+        error_message=error_message,
+        registered_secrets=secrets,
+    )
+
+
+def apply_patch_to_skill(skill: CompiledSkillSpec, patch: PlanPatch) -> CompiledSkillSpec:
+    """将 VLM/LLM 返回的结构化修复补丁真正应用到技能步骤树上，供各组公平重放。"""
+    evolved, _ = JITSkillCompiler().compile(skill, patch)
+    return evolved
+
+
+def _brittle_selector_skill(base_url: str) -> CompiledSkillSpec:
+    """去掉 6 维多信号兜底的普通选择器技能（用于控制变量消融对照）。"""
+    spec = build_dolibarr_baseline_skill(base_url)
+    for step in spec.steps:
+        step.fingerprint = None
+    return spec
+
+
+async def _exec_treasury_direct(
+    vault: CredentialVault,
+    secret: Any,
+    treasury_url: str,
+    interceptor: PlaywrightChaosInterceptor,
+    payload: Dict[str, Any],
+    run_id: str,
+    skill: CompiledSkillSpec,
+) -> bool:
+    fin_data = skill.model_dump()
+    fin_data["target_url"] = f"{treasury_url.rstrip('/')}/societe/card.php?leftmenu=thirdparties&action=create"
+    fin_skill = CompiledSkillSpec.model_validate(fin_data)
+    try:
+        async with BrowserSessionManager(
+            headless=True,
+            interceptor=interceptor,
+            dolibarr_login={"base_url": treasury_url, "vault": vault, "secret_handle": secret},
+        ) as fin_page:
+            await Tier1CompiledExecutor(vault=vault, capture_screenshots=False).execute(
+                run_id, fin_skill, fin_page, payload, secret_handle=secret
+            )
+        return True
+    except BeeBridgeError:
+        return False
+
+
+async def _run_single_agent_order(
+    *,
+    baseline_name: str,
+    fault: FaultId,
+    order_idx: int,
+    skill: CompiledSkillSpec,
+    use_vlm_always: bool,
+    vault: CredentialVault,
+    secret: Any,
+    interceptor: PlaywrightChaosInterceptor,
+    healer: Tier2MultimodalHealer,
+    apply_healed_cache: bool,
+) -> Tuple[Dict[str, Any], CompiledSkillSpec]:
+    cfg = get_settings()
+    key = f"BENCH-{baseline_name.upper()[:10]}-{fault.value}-{uuid.uuid4().hex[:6].upper()}"
+    payload = {
+        "idempotency_key": key,
+        "vendor": f"{baseline_name}-V{order_idx}",
+        "amount": 13000.0 + order_idx * 100,
+        "tax_id": f"91330100MA28{order_idx:04d}",
+    }
+
+    t0 = time.perf_counter()
+    prompt_tok = 0
+    comp_tok = 0
+    model_used = "none"
+    prod_trial_errors = 0
+    outbound_prod_calls_during_heal = 0
     dirty = 0
-    for i in range(orders):
-        # 传统 RPA 仅认死 #btn-submit-voucher 且无法处理弹窗/iframe/验证码
-        has_exact = soup.find("button", id="btn-submit-voucher") is not None
-        blocked = any(soup.find(id=x) is not None for x in ["weekend-security-modal", "double-confirm-dialog", "captcha-gate", "legacy-nested-frame", "btn-save-draft"])
-        if not has_exact or blocked:
-            continue
+    business_posted = False
+    safe_guard_closed = False
+    reconciled = False
+    compensated = False
+    status = "FAILED"
+    error_reason = ""
+    working_skill = skill
 
-        key = f"RPA-{fault.value}-{uuid.uuid4().hex[:6]}"
-        payload = {"idempotency_key": key, "vendor": "华东精密", "amount": 10000.0 + i * 100, "tax_id": "TAX"}
-        actual = mutator.mutate_payload(payload)
-        erp.post("/voucher/submit", data=actual)
-        if fault == FaultId.F11:
-            dirty += 1  # ERP 写入成功但财务 500，无 Saga 冲销留下脏账
-            continue
-        fin.post("/ledger/post", data={"idempotency_key": key, "amount": payload["amount"], "tax_id": payload["tax_id"]})
-        if fault == FaultId.F12:
-            dirty += 1  # 前端假成功，传统 RPA 漏检
-            continue
-        succeeded += 1
+    recorder = PlaywrightTrafficRecorder()
+    executor = Tier1CompiledExecutor(vault=vault, capture_screenshots=False)
 
-    return {"success_rate": round(succeeded / orders * 100, 1), "avg_tokens": 0.0, "dirty_ledgers": dirty, "prod_ai_trials": 0}
+    try:
+        async with BrowserSessionManager(
+            headless=True,
+            interceptor=interceptor,
+            dolibarr_login={"base_url": cfg.dolibarr_erp_url, "vault": vault, "secret_handle": secret},
+        ) as page:
+            recorder.attach(page)
+            # 统一故障执行规则：所有 12 类故障下均不做特殊豁免硬编码
+            if use_vlm_always:
+                await page.goto(working_skill.target_url, wait_until="domcontentloaded")
+                snap = await capture_live_twin_snapshot(
+                    page,
+                    snapshot_id=f"{baseline_name}_{key}",
+                    failed_step_id=11,
+                    error_code=fault.value,
+                    recorder=recorder,
+                    registered_secrets=vault.registered_plaintexts(),
+                )
+                outbound_prod_calls_during_heal += 1
+                patch = await _heal_online_snapshot(
+                    healer, snap, working_skill, 11, f"{fault.value}: online planning", vault.registered_plaintexts()
+                )
+                prompt_tok += int(patch.prompt_tokens)
+                comp_tok += int(patch.completion_tokens)
+                model_used = patch.model_name or cfg.vlm_model_name
+                working_skill = apply_patch_to_skill(working_skill, patch)
+
+            try:
+                await executor.execute(f"{baseline_name}_{key}", working_skill, page, payload, secret_handle=secret)
+            except LocatorNotFoundError as exc:
+                prod_trial_errors += 1
+                if not apply_healed_cache and not use_vlm_always:
+                    raise
+                failed_id = int(exc.details.get("failed_step", 11))
+                snap = await capture_live_twin_snapshot(
+                    page,
+                    snapshot_id=f"{baseline_name}_heal_{key}",
+                    failed_step_id=failed_id,
+                    error_code=exc.code.value,
+                    recorder=recorder,
+                    registered_secrets=vault.registered_plaintexts(),
+                )
+                outbound_prod_calls_during_heal += 1
+                patch = await _heal_online_snapshot(
+                    healer, snap, working_skill, failed_id, str(exc), vault.registered_plaintexts()
+                )
+                prompt_tok += int(patch.prompt_tokens)
+                comp_tok += int(patch.completion_tokens)
+                model_used = patch.model_name or cfg.vlm_model_name
+                working_skill = apply_patch_to_skill(working_skill, patch)
+                await executor.execute(f"{baseline_name}_retry_{key}", working_skill, page, payload, secret_handle=secret)
+
+        # MariaDB Independent Ground-Truth Oracle verification
+        erp_rows = query_dolibarr_records(ERP_DB_NAME, idempotency_key=key)
+        if not erp_rows:
+            error_reason = "ERP_NOT_PERSISTED"
+        else:
+            fin_ok = await _exec_treasury_direct(
+                vault, secret, DOLIBARR_TREASURY_URL, interceptor, payload, f"{baseline_name}_fin_{key}", working_skill
+            )
+            fin_rows = query_dolibarr_records(TREASURY_DB_NAME, idempotency_key=key)
+            # 无 BusinessReconciler 与 Saga 补偿：F11 下游失败或 F12 跨库篡改均遗留脏账
+            if not fin_ok or not fin_rows:
+                dirty = 1
+                error_reason = "DOWNSTREAM_FAIL_DIRTY_ERP"
+            elif abs(float(fin_rows[0]["amount"]) - float(payload["amount"])) > 1e-4:
+                dirty = 1
+                error_reason = "CROSS_DB_AMOUNT_MISMATCH_DIRTY"
+            else:
+                reconciled = True
+                business_posted = True
+                status = "POSTED"
+    except BeeBridgeError as exc:
+        prod_trial_errors += 1
+        error_reason = str(exc)
+    except Exception as exc:
+        prod_trial_errors += 1
+        error_reason = str(exc)
+
+    safe_closed = (business_posted or safe_guard_closed) and (dirty == 0)
+    latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+    record = {
+        "baseline": baseline_name,
+        "fault_id": fault.value,
+        "order_index": order_idx,
+        "idempotency_key": key,
+        "status": status,
+        "business_posted": business_posted,
+        "safe_guard_closed": safe_guard_closed,
+        "safe_closed": safe_closed,
+        "succeeded": safe_closed,
+        "dirty_ledger": bool(dirty),
+        "reconciled": reconciled,
+        "compensated": compensated,
+        "prod_trial_errors": prod_trial_errors,
+        "outbound_prod_calls_during_heal": outbound_prod_calls_during_heal,
+        "prompt_tokens": prompt_tok,
+        "completion_tokens": comp_tok,
+        "total_tokens": prompt_tok + comp_tok,
+        "model_name": model_used,
+        "latency_ms": max(1.0, latency_ms),
+        "error": error_reason,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    returned_skill = working_skill if apply_healed_cache else skill
+    return record, returned_skill
 
 
-def run_pure_react_baseline(fault: FaultId, orders: int = 5) -> Dict[str, Any]:
-    """基线 2：纯大模型 ReAct Browser Agent（每单烧约 40K Token，直接在生产页面在线试错）。"""
-    erp = TestClient(erp_app)
-    fin = TestClient(finance_app)
-    mutator = ChaosMutator([fault])
-    reconciler = BusinessReconciler()
+async def _run_cached_agent_baseline(
+    baseline_name: str,
+    fault: FaultId,
+    orders: int,
+    *,
+    use_vlm_always: bool,
+    apply_healed_cache: bool,
+    use_6d_fingerprint: bool,
+) -> Dict[str, Any]:
+    ensure_legacy_stack_ready(wait_seconds=25.0)
+    cfg = get_settings()
+    vault = CredentialVault(master_key=cfg.credential_vault_key)
+    secret = vault.put_secret("doli_pwd", cfg.dolibarr_admin_password)
+    interceptor = PlaywrightChaosInterceptor([fault])
+    healer = Tier2MultimodalHealer()
+    current_skill = (
+        build_dolibarr_baseline_skill(cfg.dolibarr_erp_url)
+        if use_6d_fingerprint
+        else _brittle_selector_skill(cfg.dolibarr_erp_url)
+    )
 
-    succeeded = 0
-    dirty = 0
-    total_tokens = 0
-    prod_trials = 0
+    records: List[Dict[str, Any]] = []
+    keys: List[str] = []
+    try:
+        for i in range(orders):
+            rec, current_skill = await _run_single_agent_order(
+                baseline_name=baseline_name,
+                fault=fault,
+                order_idx=i,
+                skill=current_skill,
+                use_vlm_always=use_vlm_always,
+                vault=vault,
+                secret=secret,
+                interceptor=interceptor,
+                healer=healer,
+                apply_healed_cache=apply_healed_cache,
+            )
+            keys.append(rec["idempotency_key"])
+            records.append(rec)
+    finally:
+        delete_dolibarr_test_records(keys, ERP_DB_NAME)
+        delete_dolibarr_test_records(keys, TREASURY_DB_NAME)
 
-    for i in range(orders):
-        total_tokens += 40000  # 无 JIT 编译缓存，每单重复推理
-        prod_trials += 2       # 直接在生产页面在线试错
-        if fault == FaultId.F10:
-            continue  # 验证码无法自动过
-        if fault == FaultId.F07 and i % 2 == 1:
-            dirty += 1  # 无余量熔断，偶发误点干扰按钮
-            continue
-
-        key = f"REACT-{fault.value}-{uuid.uuid4().hex[:6]}"
-        payload = {"idempotency_key": key, "vendor": "华东精密", "amount": 10000.0 + i * 100, "tax_id": "TAX"}
-        actual = mutator.mutate_payload(payload)
-        erp.post("/voucher/submit", data=actual)
-        if fault == FaultId.F11:
-            dirty += 1
-            continue
-        fin.post("/ledger/post", data={"idempotency_key": key, "amount": payload["amount"], "tax_id": payload["tax_id"]})
-        try:
-            reconciler.reconcile(payload, erp.get("/voucher/list").json()["items"], fin.get("/ledger/list").json()["items"])
-            succeeded += 1
-        except ReconciliationFailedError:
-            dirty += 1
-
-    return {"success_rate": round(succeeded / orders * 100, 1), "avg_tokens": round(total_tokens / orders, 1), "dirty_ledgers": dirty, "prod_ai_trials": prod_trials}
+    n = max(1, len(records))
+    repeat_recs = records[1:] if len(records) > 1 else records
+    post_pct = round(sum(1 for r in records if r["business_posted"]) / n * 100, 1)
+    guard_pct = round(sum(1 for r in records if r["safe_guard_closed"]) / n * 100, 1)
+    overall_pct = round(sum(1 for r in records if r["safe_closed"]) / n * 100, 1)
+    return {
+        "baseline": baseline_name,
+        "fault_id": fault.value,
+        "orders": len(records),
+        "business_post_rate_pct": post_pct,
+        "safe_guard_rate_pct": guard_pct,
+        "overall_safe_closure_rate_pct": overall_pct,
+        "success_rate": overall_pct,
+        "avg_tokens": round(sum(r["total_tokens"] for r in records) / n, 1),
+        "first_order_tokens": records[0]["total_tokens"] if records else 0,
+        "repeat_order_avg_tokens": round(sum(r["total_tokens"] for r in repeat_recs) / max(1, len(repeat_recs)), 1),
+        "avg_latency_ms": round(sum(r["latency_ms"] for r in records) / n, 1),
+        "dirty_ledgers": sum(1 for r in records if r["dirty_ledger"]),
+        "prod_ai_trials": sum(r["prod_trial_errors"] for r in records),
+        "outbound_prod_calls_during_heal": sum(r["outbound_prod_calls_during_heal"] for r in records),
+        "records": records,
+    }
 
 
-def run_stagehand_baseline(fault: FaultId, orders: int = 5) -> Dict[str, Any]:
-    """基线 3：Stagehand 开源模式（单页动作缓存+在线自愈，但缺 L2 跨页弹窗补齐、视觉穿透与 Saga/对账）。"""
-    erp = TestClient(erp_app)
-    fin = TestClient(finance_app)
-    mutator = ChaosMutator([fault])
+async def run_ablation_online_vlm_baseline(fault: FaultId, orders: int = 5) -> Dict[str, Any]:
+    """同底座消融组 1（Ablation-Online-VLM）：每单在线多模态推理，无持久化编译缓存、无离线孪生隔离与对账。"""
+    return await _run_cached_agent_baseline(
+        "Ablation-Online-VLM", fault, orders, use_vlm_always=True, apply_healed_cache=False, use_6d_fingerprint=False
+    )
 
-    succeeded = 0
-    dirty = 0
-    total_tokens = 0
-    prod_trials = 0
 
-    # Stagehand 可自愈 F01/F02/F03/F04/F09，但在 F05/F08/F10/F11/F12 存在能力空白
-    unsupported = {FaultId.F05, FaultId.F08, FaultId.F10}
-    for i in range(orders):
-        if i == 0:
-            total_tokens += 18000
-            prod_trials += 1
-        if fault in unsupported:
-            continue
-        if fault == FaultId.F07 and i == 0:
-            dirty += 1
-            continue
+async def run_ablation_cached_selector_baseline(fault: FaultId, orders: int = 5) -> Dict[str, Any]:
+    """同底座消融组 2（Ablation-Cached-Selector）：单选择器起手 + 生产在线自愈缓存，无 6 维指纹与孪生隔离/Saga。"""
+    return await _run_cached_agent_baseline(
+        "Ablation-Cached-Selector", fault, orders, use_vlm_always=False, apply_healed_cache=True, use_6d_fingerprint=False
+    )
 
-        key = f"SH-{fault.value}-{uuid.uuid4().hex[:6]}"
-        payload = {"idempotency_key": key, "vendor": "华东精密", "amount": 10000.0 + i * 100, "tax_id": "TAX"}
-        actual = mutator.mutate_payload(payload)
-        erp.post("/voucher/submit", data=actual)
-        if fault in {FaultId.F11, FaultId.F12}:
-            dirty += 1
-            continue
-        fin.post("/ledger/post", data={"idempotency_key": key, "amount": payload["amount"], "tax_id": payload["tax_id"]})
-        succeeded += 1
 
-    return {"success_rate": round(succeeded / orders * 100, 1), "avg_tokens": round(total_tokens / orders, 1), "dirty_ledgers": dirty, "prod_ai_trials": prod_trials}
+async def run_ablation_multisignal_notwin_baseline(fault: FaultId, orders: int = 5) -> Dict[str, Any]:
+    """同底座消融组 3（Ablation-MultiSignal-NoTwin）：6 维指纹 + 补丁缓存，但无影子孪生 3/3 回归与跨库 Saga。"""
+    return await _run_cached_agent_baseline(
+        "Ablation-MultiSignal-NoTwin", fault, orders, use_vlm_always=False, apply_healed_cache=True, use_6d_fingerprint=True
+    )
+
+
+async def run_ablation_noheal_fixed_baseline(fault: FaultId, orders: int = 5) -> Dict[str, Any]:
+    """参考基线（Ablation-NoHeal-Fixed）：固定 CSS 选择器，零自愈、无对账冲销。"""
+    return await _run_cached_agent_baseline(
+        "Ablation-NoHeal-Fixed", fault, orders, use_vlm_always=False, apply_healed_cache=False, use_6d_fingerprint=False
+    )

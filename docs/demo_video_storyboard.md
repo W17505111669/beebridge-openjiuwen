@@ -1,9 +1,14 @@
-# 蜂桥 BeeBridge 4.0 · 175 秒一镜到底 DEMO 演示分镜脚本（Step 22）
+# 蜂桥 BeeBridge 4.0 · 4 分 30 秒实机一镜到底视频分镜脚本（30 秒粒度）
 
-| 时间段 | 时长 | 画面与操作动作 | 右上角 openJiuwen 组件字幕 | 配音要点 |
+> **演示载体**：`BeeBridge Studio 4.0`（`http://127.0.0.1:8100`） + 真实双 Dolibarr 24.0.3（`:8101/:8102`） + 异构报销老系统（`:8104`） + MariaDB 10.11 + Redis 7 AOF + 百炼 `qwen3-vl-plus`  
+> **总时长**：`04:30`（严格 `<= 5 min`），聚焦「痛点对比 · 断网自愈 · 金融护栏 · 异构零改码泛化 · SOTA 评测 · openJiuwen 生态贡献」六段闭环。
+
+| 时间段 | 段落主题 | 前端屏幕动作与视觉焦点 | 后台真实技术链路与关键证据 | 旁白解说核心 |
 | :--- | :--- | :--- | :--- | :--- |
-| 00:00–00:20 | 20s | 传统固定选择器脚本在周末改版的老 ERP 上直接报错中断 | `传统 RPA 痛点对照` | 点明核心死穴：老系统无 API、改版即死、纯 Agent 烧 Token 且不敢在生产在线试错。 |
-| 00:20–00:45 | 25s | WorkSwarm 调用 `erp.create_voucher`，Tier 1 0 Token 1.7 秒入账，列表页回查 100% | `Legacy-to-MCP · Tier 1 0 Token` | 展示常态热路径：无需改老系统源码，标准 MCP 调用 0 Token 秒级直通。 |
-| 00:45–01:25 | 40s | 一键注入周末改版（F01+F05+F07），生产余量 0.06 精准熔断，切入 Conch 影子孪生离线 11→14 步自愈 + 3/3 回归 | `Record-to-Twin · Conch 沙箱 · weaver×3` | 强调生产零在线试错：所有探索与 3 组边界回归均在隔离影子孪生完成。 |
-| 01:25–02:05 | 40s | `GraphInterrupt` 挂起至 Redis，点击「批准·断点续跑」完成入账并验真 SHA-256 审计包；快切演示「驳回触发 Saga 冲销」 | `GraphInterrupt · Redis · Saga 冲销` | 展示金融级边界：高风险必签批、驳回零脏账、每笔业务可验真。 |
-| 02:05–02:55 | 50s | `/evolve` 写回 `SKILL.md v1.2.0`，次单在改版页重归 0 Token；展示 `LegacyUI-ChaosBench` 12 类跑分榜单与商业闭环 | `JIT /evolve · Auto Harness 12 类跑分` | 用实测铁数据收尾：99%+ 成功率、0 错账、0 生产试错、次单 0 Token。 |
+| **00:00–00:30** | **1. 行业痛点与零死角安全解锁** | 打开 `BeeBridge Studio 4.0`（`01_studio_standby.png`），演示未携带令牌访问 `/api/overview` 返回 `401` 与 `中文 \| EN` 秒级切换；输入令牌解锁 `WS LIVE` | 公共 `/api/health` 预检 + 全敏感读/写与 WebSocket 鉴权；双 Dolibarr + MariaDB + Redis 7 + `:8104` 报销门户全绿在线 | 点明痛点：无 API 老系统改版即瘫痪，传统视觉 Agent 在线上直接点选会造成 **16.7% 脏账** 且单笔耗费高达 **25,260 Token**；蜂桥提供严格企业级鉴权与零脏账护栏。 |
+| **00:30–01:00** | **2. 常态 0-Token 热路径 + 6 角色蜂巢** | 打开右侧滑出工单表单，默认值 `15,800` 点击「触发虚拟 MCP 建单」；观察左侧六边形蜂巢依次点亮 `Leader → Guardian → Runner → Auditor` | `BeeBridgeSwarmOrchestrator` 经 `InProcessMessager`（`<role>@<run_id>`）真实 P2P 派单，`Tier1CompiledExecutor` **0 大模型 Token** 写通 Dolibarr `:8101/:8102` | 强调常态热路径 **0 LLM/VLM Token**，双视口 Base64 实机图毫秒级回传，底部台账双库同步 `已入账`，证明六角色编排是执行主链而非展示皮肤。 |
+| **01:00–01:30** | **3. 剧本 A：Conch 0-外发自愈 + Time-Travel** | 点击顶栏 **「剧本A：F02+F08 自愈」**（`02_scenario_a_healed.png`）：Canvas 图形按钮导致 Tier-1 熔断；`Scout → Weaver` 在右侧激活并高亮 `外发写: 0`；点击 **`外发写: 0` 绿色胶囊** 打开 3/3 断言弹窗，再拖动 **7 帧 Time-Travel** 滑块 | `ShadowTwinSandbox` 先释放 `live` 浏览器再入断网沙箱，结合 SoM 红框与 `qwen3-vl-plus` 修复后必须通过 **3/3 形式化回归**，随后 JIT 回编译至 `SKILL.md` 并 0-Token 重放 | 亮出核心护城河：全部视觉试错在 **Conch 断网孪生** 内闭环，`outbound_prod_calls == 0`；回编译为 `.skill.zip` 后同类故障次单重归 **0 Token**。 |
+| **01:30–02:00** | **4. 剧本 B 高额持久挂起 + 剧本 C 代理篡改冲销** | 点击 **「剧本B：高额挂起 HITL」**（68,500 元，`03_scenario_b_hitl.png`）弹出 Redis `INT-...` 卡片，刷新/重启后仍在并点击「批准放行」；紧接着触发 **「剧本C 冲销」**（`04_scenario_c_saga.png`），见证状态自动转 `已冲销 (VOIDED)` | `PolicyEngine` 写入 `RedisKVStore` (`100%` 跨重启恢复)；`F12` 注入财务库 `0.9x` 代理篡改触发 `DB_ORACLE_MODE=false` UI-Only 对账告警并执行双端 UI Saga 作废 | 展现金融级防御闭环：越权金额/验证码绝不越界点击；哪怕后端代理欺骗前端返回 200，UI-Only 核对也能秒级冲销并写入 SHA-256 账本，全程 **0 脏账**。 |
+| **02:00–02:30** | **5. 第二真实异构系统切换 + No-Code 导入** | 点击顶栏系统切换器切换至 **`报销审批门户 (:8104)`**（`06_heterogeneous_portal.png`），实跑建单与自愈；打开 **「Zero-Code 导入 Profile」** 弹窗提交一个新通用系统 JSON，即时列出新 FastMCP 工具 | `Legacy Expense Portal`（SSR `<form>` + SQLite，完全不同于 Dolibarr PHP/MariaDB）经 `TargetSystemProfile` + `ui_profile_adapter.py` **零核心改码** 跑通自愈闭环 | 消除“只适配 Dolibarr 单体场景”疑虑：声明 **18–34 行 JSON** 即可将任意异构老系统虚拟化为幂等可自愈 MCP 工具。 |
+| **02:30–03:30** | **6. 外部 SOTA 正面对照与 240 单消融实测** | 切换顶栏 **「12类混沌基准对比」**（`05_chaosbench_tab.png`），逐条解读顶部 **`browser-use==1.0.9` 正面对照条带** 与下方 4 组消融柱状表 | 实测对比：`BrowserUse-Official` 安全闭环 **25.0% / 25,260.9 tok / 78.7s** vs **`BeeBridge-4.0` 100.0% / 2,365.0 tok (-90.6%) / 8.8s (8.9×)**；240 单同底座消融 **100% 闭环 / 0 试错 / 0 脏账 / 0 复发 Token** | 用真实可复现数据说话：不仅完胜内部三组消融基线，且在同款百炼端点与混沌代理下以 8.9 倍速超越官方外部 SOTA。 |
+| **03:30–04:30** | **7. openJiuwen 生态遥测、4 资产沉淀与 3 份 PR 收尾** | 切换顶栏 **「SHA-256 审计账本 → openJiuwen 生态遥测」**（`07_ecosystem_telemetry.png`），展示 6 大组件实时探针；切回终端运行 `pytest ecosystem_assets/ -v` 与 4 个示例并展示 `docs/community_contributions/` 3 份 PR 补丁 | 展示 `TeamSpec`、`InProcessMessager`、`BudgetLedger`、`RedisKVStore`、`EvolutionStore`、`ExternalMemoryRail` 实时遥测；4 个 **0 Dolibarr 耦合** Hub 资产与 `agent-core` `stdout` 污染 Bugfix PR | 收尾升华：不仅是高分决赛作品，更为 openJiuwen 社区交付了 `RedisKVStore`、`ConchSandbox`、连接器、`SwarmSkill` 与上游 PR，助力社区共建。 |

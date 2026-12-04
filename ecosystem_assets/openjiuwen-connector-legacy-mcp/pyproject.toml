@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openjiuwen-connector-legacy-mcp"
+version = "1.0.0"
+description = "Declarative JSON Profile to Idempotent FastMCP Connector for API-less Legacy Web Systems"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+dependencies = [
+  "pydantic>=2.7.0",
+  "mcp>=1.20.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

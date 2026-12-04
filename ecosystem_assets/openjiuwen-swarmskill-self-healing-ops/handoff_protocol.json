@@ -1,0 +1,30 @@
+{
+  "protocol_version": "1.0",
+  "transport": "openjiuwen.agent_teams.InProcessMessager",
+  "bus_isolation": "node_id MUST be scoped per run as '<role>@<run_id>' to avoid global _Bus handler collisions under concurrency",
+  "states": [
+    "START",
+    "LEADER_PLAN",
+    "GUARDIAN_CHECK",
+    "HITL_SUSPENDED",
+    "RUNNER_EXECUTE",
+    "SCOUT_DIAGNOSE",
+    "WEAVER_TWIN_HEAL",
+    "RUNNER_REPLAY",
+    "AUDITOR_VERIFY",
+    "COMPLETED",
+    "COMPENSATED",
+    "FAILED"
+  ],
+  "transitions": [
+    { "from": "leader", "to": "guardian", "event": "TASK_PLANNED", "condition": "always" },
+    { "from": "guardian", "to": "runner", "event": "POLICY_CLEARED", "condition": "risk_approved_or_resumed" },
+    { "from": "guardian", "to": "leader", "event": "HITL_SUSPENDED", "condition": "high_risk_threshold_exceeded" },
+    { "from": "runner", "to": "auditor", "event": "EXECUTION_SUCCEEDED", "condition": "tier1_or_replay_ok" },
+    { "from": "runner", "to": "scout", "event": "FAULT_DETECTED", "condition": "deterministic_step_failed" },
+    { "from": "scout", "to": "weaver", "event": "DIAGNOSIS_READY", "condition": "patch_candidate_needed" },
+    { "from": "weaver", "to": "runner", "event": "SHADOW_VERIFIED_PATCH", "condition": "outbound_writes == 0 and verified == true" },
+    { "from": "weaver", "to": "leader", "event": "HEAL_ABORTED", "condition": "shadow_verify_failed_or_budget_exhausted" },
+    { "from": "auditor", "to": "leader", "event": "AUDIT_CLOSED", "condition": "balanced_or_compensated" }
+  ]
+}

@@ -1,0 +1,205 @@
+{
+  "skill_id": "dolibarr-erp-sync",
+  "version": "1.0.0",
+  "updated_at": "2026-12-04T02:32:29.315124+00:00",
+  "entries": [
+    {
+      "id": "ev_1828b258",
+      "source": "beebridge_twin_jit",
+      "timestamp": "2026-12-03T13:10:31.803553+00:00",
+      "context": "ui_drift",
+      "change": {
+        "section": "Instructions",
+        "action": "append",
+        "content": "~ Step 6 [L1_healed]: input.button-save[name='save'] -> #canvas-submit-btn",
+        "target": "body"
+      },
+      "applied": true,
+      "score": 1.0,
+      "usage_stats": {
+        "times_presented": 0,
+        "times_used": 0,
+        "times_positive": 0,
+        "times_negative": 0
+      },
+      "skill_version": "1.2.0",
+      "summary": "JIT compile v1.2.0 after twin 3/3 verification (ui_drift)"
+    },
+    {
+      "id": "ev_a51bc1e4",
+      "source": "beebridge_twin_jit",
+      "timestamp": "2026-12-03T13:10:32.103545+00:00",
+      "context": "ui_drift",
+      "change": {
+        "section": "Instructions",
+        "action": "append",
+        "content": "~ Step 6 [L1_healed]: input.button-save[name='save'] -> #canvas-submit-btn",
+        "target": "body"
+      },
+      "applied": true,
+      "score": 1.0,
+      "usage_stats": {
+        "times_presented": 0,
+        "times_used": 0,
+        "times_positive": 0,
+        "times_negative": 0
+      },
+      "skill_version": "1.2.0",
+      "summary": "JIT compile v1.2.0 after twin 3/3 verification (ui_drift)"
+    },
+    {
+      "id": "ev_8152b6db",
+      "source": "beebridge_twin_jit",
+      "timestamp": "2026-12-03T13:20:55.454767+00:00",
+      "context": "ui_drift",
+      "change": {
+        "section": "Instructions",
+        "action": "append",
+        "content": "~ Step 6 [L1_healed]: input.button-save[name='save'] -> #canvas-submit-btn",
+        "target": "body"
+      },
+      "applied": true,
+      "score": 1.0,
+      "usage_stats": {
+        "times_presented": 0,
+        "times_used": 0,
+        "times_positive": 0,
+        "times_negative": 0
+      },
+      "skill_version": "1.2.0",
+      "summary": "JIT compile v1.2.0 after twin 3/3 verification (ui_drift)"
+    },
+    {
+      "id": "ev_d4012959",
+      "source": "beebridge_twin_jit",
+      "timestamp": "2026-12-03T13:38:06.750909+00:00",
+      "context": "ui_drift",
+      "change": {
+        "section": "Instructions",
+        "action": "append",
+        "content": "~ Step 6 [L1_healed]: input.button-save[name='save'] -> #canvas-submit-btn",
+        "target": "body"
+      },
+      "applied": true,
+      "score": 1.0,
+      "usage_stats": {
+        "times_presented": 0,
+        "times_used": 0,
+        "times_positive": 0,
+        "times_negative": 0
+      },
+      "skill_version": "1.2.0",
+      "summary": "JIT compile v1.2.0 after twin 3/3 verification (ui_drift)"
+    },
+    {
+      "id": "ev_26f1451a",
+      "source": "beebridge_twin_jit",
+      "timestamp": "2026-12-04T01:22:30.569306+00:00",
+      "context": "ui_drift",
+      "change": {
+        "section": "Instructions",
+        "action": "append",
+        "content": "~ Step 6 [L1_healed]: input.button-save[name='save'] -> #canvas-submit-btn",
+        "target": "body"
+      },
+      "applied": true,
+      "score": 1.0,
+      "usage_stats": {
+        "times_presented": 0,
+        "times_used": 0,
+        "times_positive": 0,
+        "times_negative": 0
+      },
+      "skill_version": "1.2.0",
+      "summary": "JIT compile v1.2.0 after twin 3/3 verification (ui_drift)"
+    },
+    {
+      "id": "ev_ca22dc1d",
+      "source": "beebridge_twin_jit",
+      "timestamp": "2026-12-04T01:22:53.751495+00:00",
+      "context": "ui_drift",
+      "change": {
+        "section": "Instructions",
+        "action": "append",
+        "content": "~ Step 6 [L1_healed]: input.button-save[name='save'] -> #canvas-submit-btn",
+        "target": "body"
+      },
+      "applied": true,
+      "score": 1.0,
+      "usage_stats": {
+        "times_presented": 0,
+        "times_used": 0,
+        "times_positive": 0,
+        "times_negative": 0
+      },
+      "skill_version": "1.2.0",
+      "summary": "JIT compile v1.2.0 after twin 3/3 verification (ui_drift)"
+    },
+    {
+      "id": "ev_526c0966",
+      "source": "beebridge_twin_jit",
+      "timestamp": "2026-12-04T02:28:57.307713+00:00",
+      "context": "ui_drift",
+      "change": {
+        "section": "Instructions",
+        "action": "append",
+        "content": "~ Step 6 [L1_healed]: input.button-save[name='save'] -> #canvas-submit-btn",
+        "target": "body"
+      },
+      "applied": true,
+      "score": 1.0,
+      "usage_stats": {
+        "times_presented": 0,
+        "times_used": 0,
+        "times_positive": 0,
+        "times_negative": 0
+      },
+      "skill_version": "1.2.0",
+      "summary": "JIT compile v1.2.0 after twin 3/3 verification (ui_drift)"
+    },
+    {
+      "id": "ev_78703093",
+      "source": "beebridge_twin_jit",
+      "timestamp": "2026-12-04T02:28:59.305392+00:00",
+      "context": "ui_drift",
+      "change": {
+        "section": "Instructions",
+        "action": "append",
+        "content": "~ Step 6 [L1_healed]: input.button-save[name='save'] -> #canvas-submit-btn",
+        "target": "body"
+      },
+      "applied": true,
+      "score": 1.0,
+      "usage_stats": {
+        "times_presented": 0,
+        "times_used": 0,
+        "times_positive": 0,
+        "times_negative": 0
+      },
+      "skill_version": "1.2.0",
+      "summary": "JIT compile v1.2.0 after twin 3/3 verification (ui_drift)"
+    },
+    {
+      "id": "ev_66340578",
+      "source": "beebridge_twin_jit",
+      "timestamp": "2026-12-04T02:32:29.278188+00:00",
+      "context": "ui_drift",
+      "change": {
+        "section": "Instructions",
+        "action": "append",
+        "content": "~ Step 6 [L1_healed]: input.button-save[name='save'] -> #canvas-submit-btn",
+        "target": "body"
+      },
+      "applied": true,
+      "score": 1.0,
+      "usage_stats": {
+        "times_presented": 0,
+        "times_used": 0,
+        "times_positive": 0,
+        "times_negative": 0
+      },
+      "skill_version": "1.2.0",
+      "summary": "JIT compile v1.2.0 after twin 3/3 verification (ui_drift)"
+    }
+  ]
+}

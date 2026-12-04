@@ -1,0 +1,215 @@
+{
+  "skill_id": "dolibarr-erp-sync",
+  "version": "1.2.0",
+  "target_url": "http://127.0.0.1:8101/societe/card.php?leftmenu=thirdparties&action=create",
+  "steps": [
+    {
+      "step_id": 1,
+      "intent": "expand_more_fields",
+      "action": "click",
+      "selector": "#morefieldslnk",
+      "fallback_selector": "",
+      "frame_selector": "",
+      "visual_bbox": null,
+      "wait_for_selector": "",
+      "value_key": "",
+      "fingerprint": {
+        "stable_attrs": {},
+        "text_label": "More...",
+        "aria_role": "a",
+        "dom_path": "td/tr/tbody",
+        "neighbor_anchors": [],
+        "business_intent": "expand_more_fields",
+        "visual_bbox": null,
+        "confidence_weights": {
+          "stable_attrs": 0.3,
+          "text_label": 0.25,
+          "aria_role": 0.1,
+          "dom_path": 0.1,
+          "neighbor_anchors": 0.15,
+          "business_intent": 0.1
+        }
+      },
+      "pre_assertion": "",
+      "post_assertion": "",
+      "origin": "baseline"
+    },
+    {
+      "step_id": 2,
+      "intent": "fill_vendor",
+      "action": "fill",
+      "selector": "#name",
+      "fallback_selector": "",
+      "frame_selector": "",
+      "visual_bbox": null,
+      "wait_for_selector": "",
+      "value_key": "vendor",
+      "fingerprint": {
+        "stable_attrs": {
+          "name": "name",
+          "type": "text"
+        },
+        "text_label": "",
+        "aria_role": "input",
+        "dom_path": "",
+        "neighbor_anchors": [],
+        "business_intent": "fill_vendor",
+        "visual_bbox": null,
+        "confidence_weights": {
+          "stable_attrs": 0.3,
+          "text_label": 0.25,
+          "aria_role": 0.1,
+          "dom_path": 0.1,
+          "neighbor_anchors": 0.15,
+          "business_intent": 0.1
+        }
+      },
+      "pre_assertion": "",
+      "post_assertion": "",
+      "origin": "baseline"
+    },
+    {
+      "step_id": 3,
+      "intent": "fill_idempotency_key",
+      "action": "fill",
+      "selector": "#name_alias_input",
+      "fallback_selector": "",
+      "frame_selector": "",
+      "visual_bbox": null,
+      "wait_for_selector": "",
+      "value_key": "idempotency_key",
+      "fingerprint": {
+        "stable_attrs": {
+          "name": "name_alias",
+          "type": "text"
+        },
+        "text_label": "",
+        "aria_role": "input",
+        "dom_path": "",
+        "neighbor_anchors": [],
+        "business_intent": "fill_idempotency_key",
+        "visual_bbox": null,
+        "confidence_weights": {
+          "stable_attrs": 0.3,
+          "text_label": 0.25,
+          "aria_role": 0.1,
+          "dom_path": 0.1,
+          "neighbor_anchors": 0.15,
+          "business_intent": 0.1
+        }
+      },
+      "pre_assertion": "",
+      "post_assertion": "",
+      "origin": "baseline"
+    },
+    {
+      "step_id": 4,
+      "intent": "fill_tax_id",
+      "action": "fill",
+      "selector": "#idprof1",
+      "fallback_selector": "",
+      "frame_selector": "",
+      "visual_bbox": null,
+      "wait_for_selector": "",
+      "value_key": "tax_id",
+      "fingerprint": {
+        "stable_attrs": {
+          "name": "idprof1",
+          "type": "text"
+        },
+        "text_label": "",
+        "aria_role": "input",
+        "dom_path": "",
+        "neighbor_anchors": [],
+        "business_intent": "fill_tax_id",
+        "visual_bbox": null,
+        "confidence_weights": {
+          "stable_attrs": 0.3,
+          "text_label": 0.25,
+          "aria_role": 0.1,
+          "dom_path": 0.1,
+          "neighbor_anchors": 0.15,
+          "business_intent": 0.1
+        }
+      },
+      "pre_assertion": "",
+      "post_assertion": "",
+      "origin": "baseline"
+    },
+    {
+      "step_id": 5,
+      "intent": "fill_amount",
+      "action": "fill",
+      "selector": "#capital",
+      "fallback_selector": "",
+      "frame_selector": "",
+      "visual_bbox": null,
+      "wait_for_selector": "",
+      "value_key": "amount",
+      "fingerprint": {
+        "stable_attrs": {
+          "name": "capital",
+          "type": "text"
+        },
+        "text_label": "",
+        "aria_role": "input",
+        "dom_path": "",
+        "neighbor_anchors": [],
+        "business_intent": "fill_amount",
+        "visual_bbox": null,
+        "confidence_weights": {
+          "stable_attrs": 0.3,
+          "text_label": 0.25,
+          "aria_role": 0.1,
+          "dom_path": 0.1,
+          "neighbor_anchors": 0.15,
+          "business_intent": 0.1
+        }
+      },
+      "pre_assertion": "",
+      "post_assertion": "",
+      "origin": "baseline"
+    },
+    {
+      "step_id": 6,
+      "intent": "submit_thirdparty",
+      "action": "click_canvas",
+      "selector": "#canvas-submit-btn",
+      "fallback_selector": "input.button-save[name='save']",
+      "frame_selector": "",
+      "visual_bbox": [
+        629.2,
+        980.0,
+        180.0,
+        40.0
+      ],
+      "wait_for_selector": "",
+      "value_key": "",
+      "fingerprint": {
+        "stable_attrs": {
+          "id": "canvas-submit-btn",
+          "data-chaos-fault": "F08"
+        },
+        "text_label": "Create third party",
+        "aria_role": "button",
+        "dom_path": "",
+        "neighbor_anchors": [],
+        "business_intent": "submit_thirdparty",
+        "visual_bbox": null,
+        "confidence_weights": {
+          "stable_attrs": 0.3,
+          "text_label": 0.25,
+          "aria_role": 0.1,
+          "dom_path": 0.1,
+          "neighbor_anchors": 0.15,
+          "business_intent": 0.1
+        }
+      },
+      "pre_assertion": "",
+      "post_assertion": "",
+      "origin": "L1_healed"
+    }
+  ],
+  "evolved_from": "1.1.0",
+  "zero_token_ready": true
+}

@@ -1,5 +1,6 @@
 # Python & Virtual Environments
 .venv/
+.venv-sota/
 venv/
 __pycache__/
 *.py[cod]
@@ -12,9 +13,14 @@ __pycache__/
 *.db-wal
 *.db-shm
 .runtime/
-screenshots/
+/screenshots/
 twin_artifacts/
 
-# Archives & Large Reference Files
+# Archives, Build Outputs, Logs & Local Configs
 *.zip
+/dist/
+/logs/
+*.log
+packages/swarm_agents/skills/*/archive/
+submission_links.json
 docs/reference/

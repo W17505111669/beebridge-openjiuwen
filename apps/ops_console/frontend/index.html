@@ -1,1285 +1,439 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>BeeBridge Studio 4.0 · 遗留系统影子数字孪生与蜂群工作台</title>
-  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <style>
-    :root {
-      --canvas: #F6F6F4;
-      --surface: #FFFFFF;
-      --well: #F2F2EF;
-      --border: #E4E4E0;
-      --ink: #111111;
-    }
-
-    * { box-sizing: border-box; }
-
-    body {
-      font-family: "Inter", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
-      background-color: var(--canvas);
-      color: var(--ink);
-      min-height: 100vh;
-      overflow-x: hidden;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    .font-mono-code {
-      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .studio-pane {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      transition: border-color 0.2s ease;
-    }
-
-    .studio-pane-active-prod { border-color: #111111; }
-    .studio-pane-active-warn { border-color: #C2410C; }
-    .studio-pane-active-twin { border-color: #1D4ED8; }
-
-    .mode-pill { color: #52525B; transition: all 0.15s ease; }
-    .mode-pill:hover { color: #111111; }
-    .mode-pill.active {
-      background: #FFFFFF;
-      color: #111111;
-      font-weight: 600;
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
-    }
-
-    @keyframes swarmFlow { to { stroke-dashoffset: -20; } }
-    .swarm-edge-active {
-      stroke-dasharray: 4 4;
-      animation: swarmFlow 1.1s linear infinite;
-    }
-
-    .hex-node { cursor: pointer; transition: opacity 0.15s ease; }
-    .hex-node:hover { opacity: 0.88; }
-
-    .som-target {
-      position: relative;
-      outline: 1.5px solid #047857;
-      outline-offset: 2px;
-    }
-    .som-halt {
-      position: relative;
-      outline: 1.5px dashed #C2410C;
-      outline-offset: 2px;
-    }
-    .som-badge {
-      position: absolute;
-      top: -9px;
-      right: -4px;
-      font-family: "JetBrains Mono", monospace;
-      font-size: 9.5px;
-      font-weight: 600;
-      padding: 0 5px;
-      line-height: 16px;
-      border-radius: 3px;
-      background: #111111;
-      color: #FFFFFF;
-      pointer-events: none;
-    }
-    .som-badge-warn { background: #C2410C; color: #FFFFFF; }
-
-    .kf-node {
-      border: 1px solid var(--border);
-      background: var(--surface);
-      transition: all 0.15s ease;
-    }
-    .kf-node:hover { border-color: #A1A1AA; }
-    .kf-node.kf-active {
-      background: #111111;
-      border-color: #111111;
-      color: #FFFFFF;
-    }
-    .kf-node.kf-active .kf-time { color: #A1A1AA; }
-    .kf-node.kf-active .kf-title { color: #FFFFFF; }
-    .kf-node.kf-active .kf-sub { color: #D4D4D8; }
-    .kf-node.kf-active .kf-dot { background: #34D399; }
-
-    ::-webkit-scrollbar { width: 6px; height: 6px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: #D4D4D8; border-radius: 999px; }
-  </style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>蜂桥 BeeBridge 4.0 | 零试错自愈控制面</title>
+  <script>
+    (function () {
+      var p = location.protocol === "file:" ? "./" : "/static/";
+      var link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = p + "styles.css?v=4.0.6";
+      document.head.appendChild(link);
+    })();
+  </script>
 </head>
-<body class="flex flex-col min-h-screen selection:bg-zinc-900 selection:text-white">
-
-  <!-- TOP MINIMAL SWISS-CRAFT WORKBENCH HEADER -->
-  <header class="sticky top-0 z-30 bg-[#FFFFFF]/95 backdrop-blur-md border-b border-[#E4E4E0] px-4 sm:px-6 py-2.5">
-    <div class="max-w-[1640px] mx-auto flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-4">
-        <div class="flex items-center gap-2.5">
-          <svg width="26" height="26" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-            <polygon points="18,2 32,10 32,26 18,34 4,26 4,10" fill="#111111"/>
-            <text x="18" y="23.5" text-anchor="middle" font-size="16" font-weight="700" fill="#FFFFFF" font-family="Inter, sans-serif">B</text>
-          </svg>
-          <div class="flex items-baseline gap-2">
-            <span class="text-sm font-bold tracking-tight text-[#111111]">BeeBridge</span>
-            <span class="font-mono-code text-[11px] text-zinc-500">4.0 · WorkSwarm</span>
-          </div>
-        </div>
-
-        <nav class="flex items-center p-0.5 rounded-lg bg-[#F2F2EF] border border-[#E4E4E0] text-xs">
-          <button type="button" data-mode="cinema" class="mode-pill active px-3 py-1.5 rounded-md flex items-center gap-1.5">
-            <i data-lucide="columns-2" class="w-3.5 h-3.5"></i>
-            <span>双屏孪生剧场</span>
-          </button>
-          <button type="button" data-mode="swarm" class="mode-pill px-3 py-1.5 rounded-md flex items-center gap-1.5">
-            <i data-lucide="hexagon" class="w-3.5 h-3.5"></i>
-            <span>蜂群协同画布</span>
-          </button>
-          <button type="button" data-mode="compiler" class="mode-pill px-3 py-1.5 rounded-md flex items-center gap-1.5">
-            <i data-lucide="git-branch" class="w-3.5 h-3.5"></i>
-            <span>MCP 拓扑与 JIT</span>
-          </button>
-          <button type="button" data-mode="bench" class="mode-pill px-3 py-1.5 rounded-md flex items-center gap-1.5">
-            <i data-lucide="bar-chart-2" class="w-3.5 h-3.5"></i>
-            <span>12类改版榜单</span>
-          </button>
-        </nav>
+<body>
+  <!-- SINGLE-ROW 46PX TOPBAR -->
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <polygon points="12 2 20 7 20 17 12 22 4 17 4 7"></polygon>
+          <circle cx="12" cy="12" r="3"></circle>
+        </svg>
       </div>
+      <span class="brand-name" data-i18n="brandTitle">蜂桥 4.0</span>
+      <select id="targetProfileSelect" class="target-select" aria-label="Target Legacy System">
+        <option value="dolibarr-erp-sync">Dolibarr ERP (PHP/MariaDB)</option>
+        <option value="legacy-expense-portal">异构报销门户 (Expense Portal)</option>
+      </select>
+      <span id="wsStatusBadge" class="pill pill-minimal"><span class="pill-dot"></span><span id="wsStatusText">实时在线</span></span>
+    </div>
 
-      <div class="hidden 2xl:flex items-center gap-4 text-[11px] font-mono-code text-zinc-600">
-        <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>蜂群并发 <strong class="text-zinc-900">6 角色 · 9 实例</strong></span>
-        <span class="text-zinc-300">/</span>
-        <span>热路径 0 Token <strong class="text-zinc-900">99.2%</strong></span>
-        <span class="text-zinc-300">/</span>
-        <span>生产在线试错 <strong class="text-emerald-700">0</strong></span>
-      </div>
+    <nav class="nav-tabs" aria-label="Workspace navigation">
+      <button id="tabBtnOverview" class="nav-btn active" data-tab="tab-overview" data-i18n="navOverview">实时蜂群演练台</button>
+      <button id="tabBtnBench" class="nav-btn" data-tab="tab-bench" data-i18n="navBench">12类混沌基准对比</button>
+      <button id="tabBtnAudit" class="nav-btn" data-tab="tab-audit" data-i18n="navAudit">SHA-256 审计账本</button>
+    </nav>
 
-      <div class="flex items-center gap-2">
-        <button id="openAuditDrawerBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white border border-[#D4D4D0] text-zinc-800 hover:bg-zinc-50 transition">
-          <i data-lucide="file-check-2" class="w-3.5 h-3.5 text-zinc-600"></i>
-          <span>SHA-256 存证</span>
-        </button>
-        <button id="playCinemaBtn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[#111111] text-white hover:bg-zinc-800 transition">
-          <i data-lucide="play" class="w-3.5 h-3.5 fill-white"></i>
-          <span id="playCinemaText">演练 7 步闭环</span>
-        </button>
+    <div class="topbar-controls">
+      <div class="scenario-group" role="group" aria-label="Preset Scenarios">
+        <button id="btnScenarioA" class="btn btn-scenario" type="button" data-i18n="btnScenarioA">剧本A 自愈</button>
+        <button id="btnScenarioB" class="btn btn-scenario" type="button" data-i18n="btnScenarioB">剧本B 审批</button>
+        <button id="btnScenarioC" class="btn btn-scenario" type="button" data-i18n="btnScenarioC">剧本C 冲销</button>
       </div>
+      <button id="openManualDrawerBtn" class="btn btn-ink btn-dispatch" type="button" data-i18n="btnManualDrawer">手动派单</button>
+      <button id="langToggleBtn" class="btn btn-ghost" type="button">中/EN</button>
     </div>
   </header>
 
-  <!-- MAIN WORKBENCH STAGE -->
-  <main class="flex-1 max-w-[1640px] w-full mx-auto px-4 sm:px-6 py-4 flex flex-col gap-4">
+  <!-- SINGLE-ROW 32PX TELEMETRY STRIP -->
+  <div class="telemetry-strip">
+    <div class="telemetry-items">
+      <span class="tele-seg">
+        <span class="tele-k" data-i18n="kpiSkillLbl">技能版本</span>
+        <span id="kpiSkillVer" class="tele-v mono">v1.0.0</span>
+        <span id="kpiSkillId" class="tele-sub mono">dolibarr-erp-sync</span>
+      </span>
+      <span class="tele-seg">
+        <span class="tele-k" data-i18n="kpiTokensLbl">Token</span>
+        <span id="kpiTokens" class="tele-v mono">0 / 0</span>
+        <span id="kpiLastModel" class="tele-sub">零Token热路径</span>
+      </span>
+      <span class="tele-seg">
+        <span class="tele-k" data-i18n="kpiLedgerLbl">双库 ERP / 财务</span>
+        <span id="kpiLedgerCount" class="tele-v mono">0 / 0</span>
+        <span id="kpiDbState" class="tele-sub">连接检测中</span>
+      </span>
+      <span class="tele-seg">
+        <span id="kpiAuditStatus" class="tele-v">在线试错 0 · 哈希链完整</span>
+        <span id="kpiAuditCount" class="tele-sub mono">0 条存证</span>
+      </span>
+    </div>
+    <span id="activeFaultsPill" class="pill pill-quiet">无故障注入</span>
+  </div>
 
-    <!-- ==================== MODE 1: CONCRETE DUAL-VIEWPORT TWIN CINEMA + LIVE SWARM ==================== -->
-    <section id="mode-cinema" class="flex-1 flex flex-col gap-4">
-
-      <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 flex-1 items-stretch">
-
-        <!-- LEFT PANE (5 cols): CONCRETE LEGACY ERP REAL BROWSER SCREENSHOT-STYLE VIEWPORT -->
-        <div id="prodPane" class="xl:col-span-5 studio-pane studio-pane-active-prod rounded-xl overflow-hidden flex flex-col">
-          <!-- Browser Address Bar -->
-          <div class="px-3.5 py-2 border-b border-[#E4E4E0] bg-[#FAFAF8] flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="flex gap-1"><span class="w-2 h-2 rounded-full bg-zinc-300"></span><span class="w-2 h-2 rounded-full bg-zinc-300"></span><span class="w-2 h-2 rounded-full bg-emerald-500"></span></span>
-              <span class="text-xs font-semibold text-[#111111] truncate">生产老系统 · 若依财务 ERP</span>
+  <!-- MAIN STAGE (calc(100vh - 78px)) -->
+  <main class="studio-stage">
+    <!-- TAB 1: SEAMLESS 2-PANE ARCHITECTURAL STUDIO (0 PAGE SCROLL) -->
+    <section id="tab-overview" class="tab-view active">
+      <div class="workspace-split">
+        <!-- LEFT PRIMARY STAGE (1fr): VIEWPORTS + ATTACHED TIMELINE + DUAL LEDGER -->
+        <section class="stage-main">
+          <div class="stage-viewports">
+            <div class="pane-head">
+              <span class="pane-title" data-i18n="viewportTitle">双视口实机观测</span>
+              <span id="prodViewportMeta" class="pane-meta mono">零 Token 热路径就绪</span>
             </div>
-            <span id="prodStatusChip" class="font-mono-code text-[10px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold shrink-0">TIER 1 · 0 TOKEN</span>
+
+            <div class="viewport-pair">
+              <div class="viewport-frame">
+                <div class="viewport-bar">
+                  <span class="vp-title"><span class="vp-dot"></span><span id="vpProdHeadLabel" data-i18n="vpProdHead">Dolibarr 实机</span></span>
+                </div>
+                <div class="viewport-canvas">
+                  <img id="liveProdScreenshot" alt="Dolibarr Production Viewport" />
+                </div>
+              </div>
+
+              <div class="viewport-frame">
+                <div class="viewport-bar">
+                  <span class="vp-title"><span class="vp-dot vp-dot-twin"></span><span data-i18n="vpTwinHead">Conch 影子孪生</span></span>
+                  <button id="vpTwinBadge" type="button" class="pill live pill-interactive" data-i18n="vpTwinBadge" title="点击查看 3/3 形式化回归与断网隔离实证">外发写: 0</button>
+                </div>
+                <div class="viewport-canvas">
+                  <img id="liveTwinSomScreenshot" alt="Conch Shadow Twin SoM Viewport" />
+                </div>
+              </div>
+            </div>
+
+            <div id="scrubberBar" class="scrubber-bar">
+              <input id="scrubberRange" class="sr-only" type="range" min="0" max="6" value="0" aria-label="7-Frame Time-Travel Scrubber" />
+              <div id="scrubberPills" class="scrubber-pills"></div>
+              <button id="resumeLiveViewBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="btnLiveMode">实时</button>
+            </div>
           </div>
 
-          <!-- Realistic Legacy ERP Inner Chrome -->
-          <div class="bg-[#F0F2F5] border-b border-[#E4E4E0] px-3.5 py-1.5 flex items-center justify-between text-[11px] text-zinc-600">
-            <div class="flex items-center gap-3 font-medium">
-              <span class="text-[#111111] font-semibold">财务总账 / 记账凭证录入</span>
-              <span class="hidden sm:inline text-zinc-400">无 API 老旧 Web 表单</span>
+          <div class="stage-ledger">
+            <div class="pane-head">
+              <span id="ledgerTitleLabel" class="pane-title" data-i18n="ledgerTitle">双库实时对账（ERP ↔ 财务）</span>
+              <button id="refreshLedgerBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="btnRefreshLedger">刷新</button>
             </div>
-            <span id="prodTokenBadge" class="font-mono-code text-[11px] font-semibold text-emerald-700">0 tok · 1.7s</span>
-          </div>
-
-          <!-- Concrete ERP Form + Live Ledger Table -->
-          <div class="p-4 flex-1 flex flex-col justify-between gap-3 bg-white relative">
-            <!-- Realistic Injected Weekend Security Popup (Visible on T1-T5) -->
-            <div id="prodChaosModal" class="hidden p-3 rounded-lg border-2 border-orange-500 bg-orange-50/95 shadow-md space-y-2">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-bold text-orange-950 flex items-center gap-1.5">
-                  <i data-lucide="alert-octagon" class="w-4 h-4 text-orange-700"></i>
-                  老系统周末改版：弹出「财务合规安全须知」
-                </span>
-                <span class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-orange-700 text-white font-semibold">生产已熔断</span>
-              </div>
-              <div class="text-[11px] text-orange-900 bg-white/80 rounded p-2 border border-orange-200 flex items-center gap-2">
-                <span class="w-3.5 h-3.5 rounded border border-orange-400 inline-block shrink-0"></span>
-                <span>我已阅读 2026 年财务大额入账安全规范（新增 3 个前置步骤）</span>
-              </div>
-              <div class="text-[11px] text-orange-800">蜂桥禁止在生产页面猜点，已抓取脱敏镜像送往中间 Conch 影子孪生离线修复。</div>
-            </div>
-
-            <!-- Concrete ERP Input Form -->
-            <div class="space-y-2.5">
-              <div class="grid grid-cols-2 gap-2.5 text-xs">
-                <div>
-                  <label class="block text-[11px] text-zinc-500 mb-1">凭证编号（全局幂等键）</label>
-                  <div class="px-2.5 py-1.5 rounded-md border border-[#D4D4D0] bg-[#FAFAF8] font-mono-code font-semibold text-[#111111]">VCH-20261126-089</div>
-                </div>
-                <div>
-                  <label class="block text-[11px] text-zinc-500 mb-1">借方入账金额（元）</label>
-                  <div class="px-2.5 py-1.5 rounded-md border border-[#D4D4D0] bg-[#FAFAF8] font-mono-code font-semibold text-[#111111]">68,500.00</div>
-                </div>
-                <div>
-                  <label class="block text-[11px] text-zinc-500 mb-1">往来单位名称</label>
-                  <div class="px-2.5 py-1.5 rounded-md border border-[#D4D4D0] bg-[#FAFAF8] text-zinc-800 truncate">华东精密制造有限公司</div>
-                </div>
-                <div>
-                  <label class="block text-[11px] text-zinc-500 mb-1 flex justify-between">
-                    <span>操作员口令</span>
-                    <span class="font-mono-code text-[10px] text-emerald-700">Conch 代填</span>
-                  </label>
-                  <div class="px-2.5 py-1.5 rounded-md border border-[#D4D4D0] bg-[#FAFAF8] font-mono-code text-zinc-500">•••••••• (LLM不可见)</div>
-                </div>
-              </div>
-
-              <!-- ERP Submit Action Bar with Concrete Multi-Signal Disambiguation -->
-              <div class="pt-2.5 border-t border-[#E4E4E0] flex flex-wrap items-center justify-between gap-2">
-                <div id="prodMarginText" class="font-mono-code text-[11px] text-zinc-600">
-                  定位余量: <span class="text-emerald-700 font-semibold">0.81 (唯一锁定)</span>
-                </div>
-                <div class="flex items-center gap-2.5">
-                  <div id="prodAmbigBtn" class="hidden som-halt rounded-md">
-                    <span class="som-badge som-badge-warn">干扰 78分</span>
-                    <div class="px-3 py-1.5 rounded-md bg-zinc-100 text-zinc-800 text-xs font-medium border border-zinc-300">保存并新增</div>
-                  </div>
-                  <div id="prodPrimaryWrap" class="som-target rounded-md">
-                    <span id="prodPrimaryTag" class="som-badge">目标 99分</span>
-                    <div id="prodPrimaryBtn" class="px-3.5 py-1.5 rounded-md bg-[#111111] text-white text-xs font-semibold">提交财务凭证</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Concrete ERP Ledger Verification Table (Shows REAL reconciliation outcome!) -->
-            <div class="border border-[#E4E4E0] rounded-lg overflow-hidden">
-              <div class="px-3 py-1.5 bg-[#FAFAF8] border-b border-[#E4E4E0] flex items-center justify-between text-[11px]">
-                <span class="font-semibold text-zinc-700">老系统已入账凭证列表（auditor 实时回查对账）</span>
-                <span id="prodReconBadge" class="font-mono-code text-emerald-700 font-semibold">对账 100%</span>
-              </div>
-              <table class="w-full text-left text-[11px] font-mono-code">
-                <tbody class="divide-y divide-[#E4E4E0]">
-                  <tr id="ledgerRowCurrent" class="bg-emerald-50/60">
-                    <td class="px-3 py-1.5 font-semibold text-[#111111]">VCH-089</td>
-                    <td class="px-2 py-1.5 text-zinc-700">¥68,500.00</td>
-                    <td id="ledgerRowStatus" class="px-3 py-1.5 text-right text-emerald-700 font-semibold">✓ 已入账 · 金额一致</td>
+            <div class="table-scroll">
+              <table id="liveLedgerTable">
+                <colgroup>
+                  <col style="width: 18%;" />
+                  <col style="width: 28%;" />
+                  <col style="width: 14%;" />
+                  <col style="width: 20%;" />
+                  <col style="width: 10%;" />
+                  <col style="width: 10%;" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th data-i18n="colKey">幂等单号</th>
+                    <th data-i18n="colVendor">供应商</th>
+                    <th data-i18n="colAmount">核定金额</th>
+                    <th id="colTaxHeader" data-i18n="colTax">税号</th>
+                    <th id="colErpHeader" data-i18n="colErpStatus">ERP 库</th>
+                    <th id="colFinHeader" data-i18n="colFinStatus">财务库</th>
                   </tr>
-                  <tr class="text-zinc-500">
-                    <td class="px-3 py-1.5">VCH-088</td>
-                    <td class="px-2 py-1.5">¥12,400.00</td>
-                    <td class="px-3 py-1.5 text-right">✓ 已入账 · 0 tok</td>
-                  </tr>
+                </thead>
+                <tbody id="liveLedgerBody">
+                  <tr><td colspan="6" class="pane-meta">正在加载双库实盘数据...</td></tr>
                 </tbody>
               </table>
             </div>
           </div>
-        </div>
+        </section>
 
-        <!-- CENTER PANE (4 cols): CONCRETE SHADOW DIGITAL TWIN + 3-CASE REGRESSION TABLE -->
-        <div id="twinPane" class="xl:col-span-4 studio-pane rounded-xl overflow-hidden flex flex-col">
-          <div class="px-4 py-2 border-b border-[#E4E4E0] bg-[#FAFAF8] flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <span class="w-2 h-2 rounded-full bg-blue-600"></span>
-              <span class="text-xs font-semibold text-[#111111]">Conch 影子孪生 · 离线修复与验证</span>
+        <!-- RIGHT UNIFIED INSPECTOR RAIL (336px, #FAFAFB): HONEYCOMB + DIFF + FEED + COMPACT HITL -->
+        <aside class="inspector-rail">
+          <div class="inspector-section swarm-section">
+            <div class="pane-head">
+              <span id="swarmTitle" class="pane-title" data-i18n="swarmTitle">蜂群六角色蜂巢</span>
             </div>
-            <div class="flex items-center p-0.5 rounded bg-[#E4E4E0]/70 text-[10.5px] font-medium">
-              <button id="twinTabVisual" type="button" class="px-2 py-0.5 rounded bg-white text-[#111111] font-semibold">步骤可视化</button>
-              <button id="twinTabCode" type="button" class="px-2 py-0.5 rounded text-zinc-600">JIT 代码</button>
-            </div>
-          </div>
-
-          <div class="p-4 flex-1 flex flex-col justify-between gap-3 bg-white">
-            <!-- Status Callout -->
-            <div class="px-3 py-2 rounded-lg bg-blue-50/70 border border-blue-200/80 text-xs text-blue-950 flex items-center justify-between gap-2">
-              <span id="twinBridgeText" class="font-medium leading-snug">常态热路径 0 Token 直通中，影子孪生待命</span>
-              <span id="twinStateChip" class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-white text-blue-800 border border-blue-200 font-semibold shrink-0">STANDBY</span>
-            </div>
-
-            <!-- Visual Tab: Concrete Step-by-Step L2 Repair Flow + 3 Test Vouchers -->
-            <div id="twinVisualPanel" class="flex-1 flex flex-col justify-between gap-3">
-              <!-- Visual 11 -> 14 Step Flow -->
-              <div class="space-y-1.5">
-                <div class="flex items-center justify-between text-[11px]">
-                  <span class="font-semibold text-zinc-700">流程自愈对比（旧 11 步 → 新 14 步）</span>
-                  <span id="jitSkillBadge" class="font-mono-code text-blue-700 font-semibold">SKILL v1.1.0</span>
-                </div>
-                <div class="space-y-1.5 text-xs">
-                  <div class="px-2.5 py-1.5 rounded-md bg-[#FAFAF8] border border-[#E4E4E0] text-zinc-500 flex justify-between">
-                    <span>第 10 步 · 填写凭证金额与往来单位</span>
-                    <span class="font-mono-code text-[10px]">不变</span>
-                  </div>
-                  <div id="stepCard11" class="px-2.5 py-1.5 rounded-md bg-[#FAFAF8] border border-[#E4E4E0] text-zinc-400 flex justify-between transition">
-                    <span>+ 第 11 步 · 识别并展开「安全合规须知」</span>
-                    <span class="font-mono-code text-[10px]">L2 新增</span>
-                  </div>
-                  <div id="stepCard12" class="px-2.5 py-1.5 rounded-md bg-[#FAFAF8] border border-[#E4E4E0] text-zinc-400 flex justify-between transition">
-                    <span>+ 第 12 步 · 勾选「我已知晓」并点击确认</span>
-                    <span class="font-mono-code text-[10px]">L2 新增</span>
-                  </div>
-                  <div id="stepCard13" class="px-2.5 py-1.5 rounded-md bg-[#FAFAF8] border border-[#E4E4E0] text-zinc-400 flex justify-between transition">
-                    <span>+ 第 13 步 · 返回凭证页并校验字段未清空</span>
-                    <span class="font-mono-code text-[10px]">L2 新增</span>
-                  </div>
-                  <div id="stepCard14" class="px-2.5 py-1.5 rounded-md bg-[#FAFAF8] border border-[#E4E4E0] text-zinc-400 flex justify-between transition">
-                    <span>~ 第 14 步 · 多信号锁定「保存并提交」</span>
-                    <span class="font-mono-code text-[10px]">L1 修复</span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Concrete 3-Voucher Twin Regression Table -->
-              <div class="border border-[#E4E4E0] rounded-lg overflow-hidden">
-                <div class="px-3 py-1.5 bg-[#FAFAF8] border-b border-[#E4E4E0] flex items-center justify-between text-[11px]">
-                  <span class="font-semibold text-zinc-700">孪生沙箱 3 组边界单据离线回归（0 触碰生产）</span>
-                  <span id="twinRegBadge" class="font-mono-code text-emerald-700 font-semibold">3/3 PASS</span>
-                </div>
-                <table class="w-full text-left text-[11px] font-mono-code">
-                  <tbody class="divide-y divide-[#E4E4E0] text-zinc-700">
-                    <tr><td class="px-3 py-1.5">测试单#1 常规</td><td class="px-2 py-1.5">¥12,000</td><td class="px-3 py-1.5 text-right text-emerald-700 font-semibold">载荷✓ 幂等✓</td></tr>
-                    <tr><td class="px-3 py-1.5">测试单#2 大额</td><td class="px-2 py-1.5">¥68,500</td><td class="px-3 py-1.5 text-right text-emerald-700 font-semibold">载荷✓ 幂等✓</td></tr>
-                    <tr><td class="px-3 py-1.5">测试单#3 特殊税号</td><td class="px-2 py-1.5">¥9,850</td><td class="px-3 py-1.5 text-right text-emerald-700 font-semibold">载荷✓ 幂等✓</td></tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <!-- Code Tab (Hidden by default, toggleable) -->
-            <div id="twinCodePanel" class="hidden flex-1 flex flex-col gap-2">
-              <div class="text-[11px] font-mono-code text-zinc-500 flex justify-between">
-                <span>JIT 回编译生成的 0 Token 确定性技能代码</span>
-                <span id="jitCodeStatus" class="text-zinc-900 font-semibold">SKILL.md v1.1.0</span>
-              </div>
-              <pre id="jitCodeBlock" class="flex-1 p-3.5 rounded-lg bg-[#F6F6F4] border border-[#E4E4E0] font-mono-code text-[11px] leading-relaxed text-zinc-800 overflow-x-auto">async def erp_create_voucher_v1_1(page, p):
-    await page.fill("#voucher-no", p.key)
-    await page.fill("#amount", p.amount)
-    await page.click("#btn-submit-voucher")
-    return await audit_reconcile(page, p.key)</pre>
-            </div>
-          </div>
-        </div>
-
-        <!-- FAR-RIGHT PANE (3 cols): CONCRETE SWARM HONEYCOMB + LIVE BEE ACTION LIST + HITL -->
-        <div class="xl:col-span-3 studio-pane rounded-xl p-3.5 flex flex-col justify-between gap-3">
-          <!-- Honeycomb Topology + Concrete Active Bee Tasks -->
-          <div class="space-y-2">
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-semibold text-[#111111] flex items-center gap-1.5">
-                <i data-lucide="hexagon" class="w-3.5 h-3.5"></i>
-                WorkSwarm 实时蜂群
-              </span>
-              <button id="openFullSwarmBtn" type="button" class="font-mono-code text-[10.5px] text-blue-700 hover:underline">全屏蜂群 →</button>
-            </div>
-
-            <!-- Compact Crisp Honeycomb SVG -->
-            <div class="rounded-lg bg-[#FAFAF8] border border-[#E4E4E0] px-2 py-1.5">
-              <svg viewBox="0 0 280 176" class="w-full h-auto" role="img" aria-label="WorkSwarm 六角蜂群实时协同拓扑">
-                <polygon points="140,18 214,54 214,122 140,158 66,122 66,54" fill="none" stroke="#E4E4E0" stroke-width="1" stroke-dasharray="3 3"/>
-                <line id="se-leader-runner" x1="140" y1="30" x2="140" y2="146" stroke="#D4D4D8" stroke-width="1.4"/>
-                <line id="se-leader-scout" x1="140" y1="30" x2="214" y2="58" stroke="#D4D4D8" stroke-width="1.4"/>
-                <line id="se-scout-weaver" x1="214" y1="58" x2="214" y2="118" stroke="#D4D4D8" stroke-width="1.4"/>
-                <line id="se-weaver-guardian" x1="214" y1="118" x2="66" y2="118" stroke="#D4D4D8" stroke-width="1.4"/>
-                <line id="se-runner-auditor" x1="140" y1="146" x2="66" y2="58" stroke="#D4D4D8" stroke-width="1.4"/>
-                <line id="se-guardian-runner" x1="66" y1="118" x2="140" y2="146" stroke="#D4D4D8" stroke-width="1.4"/>
-
-                <polygon points="140,68 160,78 160,98 140,108 120,98 120,78" fill="#FFFFFF" stroke="#111111" stroke-width="1.3"/>
-                <text x="140" y="86" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8" font-weight="700" fill="#111111">SWARM</text>
-                <text id="miniSwarmCount" x="140" y="97" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.5" fill="#047857">×3 热跑</text>
-
-                <g class="hex-node" data-swarm-role="leader" id="hex-leader">
-                  <polygon points="140,8 162,19 162,41 140,52 118,41 118,19" fill="#111111" stroke="#111111" stroke-width="1.3"/>
-                  <text x="140" y="29" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.5" font-weight="700" fill="#FFFFFF">leader</text>
-                  <text x="140" y="39" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="7.5" fill="#D4D4D8">调度</text>
+            <div class="swarm-wrap">
+              <svg class="swarm-svg" viewBox="36 32 248 212" aria-label="WorkSwarm 6-Role Honeycomb">
+                <g>
+                  <line id="link-leader-scout" class="hex-link" x1="160" y1="122" x2="72" y2="70"></line>
+                  <line id="link-leader-weaver" class="hex-link" x1="160" y1="122" x2="248" y2="70"></line>
+                  <line id="link-leader-runner" class="hex-link" x1="160" y1="122" x2="72" y2="176"></line>
+                  <line id="link-leader-guardian" class="hex-link" x1="160" y1="122" x2="248" y2="176"></line>
+                  <line id="link-leader-auditor" class="hex-link" x1="160" y1="122" x2="160" y2="215"></line>
+                  <line class="hex-link" x1="72" y1="70" x2="248" y2="70"></line>
+                  <line class="hex-link" x1="248" y1="70" x2="72" y2="176"></line>
                 </g>
-                <g class="hex-node" data-swarm-role="scout" id="hex-scout">
-                  <polygon points="214,36 236,47 236,69 214,80 192,69 192,47" fill="#FFFFFF" stroke="#D4D4D0" stroke-width="1.3"/>
-                  <text x="214" y="57" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.5" font-weight="700" fill="#52525B">scout</text>
-                  <text x="214" y="67" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="7.5" fill="#71717A">勘探</text>
+                <g id="node-leader" class="hex-node" data-role="leader" transform="translate(160,122)">
+                  <polygon class="hex-poly" points="0,-31 27,-15.5 27,15.5 0,31 -27,15.5 -27,-15.5"></polygon>
+                  <text id="lbl-leader" class="hex-lbl" text-anchor="middle" y="-2" font-size="10">蜂王调度</text>
+                  <text id="sub-leader" class="hex-sub" data-status="IDLE" text-anchor="middle" y="12" font-size="8.5">待机</text>
                 </g>
-                <g class="hex-node" data-swarm-role="weaver" id="hex-weaver">
-                  <polygon points="214,96 236,107 236,129 214,140 192,129 192,107" fill="#FFFFFF" stroke="#D4D4D0" stroke-width="1.3"/>
-                  <text x="214" y="117" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.5" font-weight="700" fill="#52525B">weaver</text>
-                  <text x="214" y="127" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="7.5" fill="#71717A">孪生×3</text>
+                <g id="node-scout" class="hex-node" data-role="scout" transform="translate(72,70)">
+                  <polygon class="hex-poly" points="0,-28 24,-14 24,14 0,28 -24,14 -24,-14"></polygon>
+                  <text id="lbl-scout" class="hex-lbl" text-anchor="middle" y="-2" font-size="9.5">侦察勘探</text>
+                  <text id="sub-scout" class="hex-sub" data-status="IDLE" text-anchor="middle" y="11" font-size="8.5">待机</text>
                 </g>
-                <g class="hex-node" data-swarm-role="runner" id="hex-runner">
-                  <polygon points="140,124 162,135 162,157 140,168 118,157 118,135" fill="#111111" stroke="#111111" stroke-width="1.3"/>
-                  <text x="140" y="145" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.5" font-weight="700" fill="#FFFFFF">runner</text>
-                  <text x="140" y="155" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="7.5" fill="#D4D4D8">热执行</text>
+                <g id="node-weaver" class="hex-node" data-role="weaver" transform="translate(248,70)">
+                  <polygon class="hex-poly" points="0,-28 24,-14 24,14 0,28 -24,14 -24,-14"></polygon>
+                  <text id="lbl-weaver" class="hex-lbl" text-anchor="middle" y="-2" font-size="9.5">孪生织网</text>
+                  <text id="sub-weaver" class="hex-sub" data-status="IDLE" text-anchor="middle" y="11" font-size="8.5">待机</text>
                 </g>
-                <g class="hex-node" data-swarm-role="guardian" id="hex-guardian">
-                  <polygon points="66,96 88,107 88,129 66,140 44,129 44,107" fill="#FFFFFF" stroke="#D4D4D0" stroke-width="1.3"/>
-                  <text x="66" y="117" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8" font-weight="700" fill="#52525B">guardian</text>
-                  <text x="66" y="127" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="7.5" fill="#71717A">守护</text>
+                <g id="node-runner" class="hex-node" data-role="runner" transform="translate(72,176)">
+                  <polygon class="hex-poly" points="0,-28 24,-14 24,14 0,28 -24,14 -24,-14"></polygon>
+                  <text id="lbl-runner" class="hex-lbl" text-anchor="middle" y="-2" font-size="9.5">工蜂执行</text>
+                  <text id="sub-runner" class="hex-sub" data-status="IDLE" text-anchor="middle" y="11" font-size="8.5">待机</text>
                 </g>
-                <g class="hex-node" data-swarm-role="auditor" id="hex-auditor">
-                  <polygon points="66,36 88,47 88,69 66,80 44,69 44,47" fill="#111111" stroke="#111111" stroke-width="1.3"/>
-                  <text x="66" y="57" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.5" font-weight="700" fill="#FFFFFF">auditor</text>
-                  <text x="66" y="67" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="7.5" fill="#D4D4D8">对账</text>
+                <g id="node-guardian" class="hex-node" data-role="guardian" transform="translate(248,176)">
+                  <polygon class="hex-poly" points="0,-28 24,-14 24,14 0,28 -24,14 -24,-14"></polygon>
+                  <text id="lbl-guardian" class="hex-lbl" text-anchor="middle" y="-2" font-size="9.5">风控守卫</text>
+                  <text id="sub-guardian" class="hex-sub" data-status="IDLE" text-anchor="middle" y="11" font-size="8.5">待机</text>
+                </g>
+                <g id="node-auditor" class="hex-node" data-role="auditor" transform="translate(160,215)">
+                  <polygon class="hex-poly" points="0,-26 23,-13 23,13 0,26 -23,13 -23,-13"></polygon>
+                  <text id="lbl-auditor" class="hex-lbl" text-anchor="middle" y="-2" font-size="9.5">对账审计</text>
+                  <text id="sub-auditor" class="hex-sub" data-status="IDLE" text-anchor="middle" y="10" font-size="8">待机</text>
                 </g>
               </svg>
             </div>
-
-            <!-- CONCRETE LIVE BEE ACTION STREAM (Shows EXACTLY what each active bee is doing!) -->
-            <div id="liveBeeFeed" class="space-y-1.5 text-[11px]"></div>
           </div>
 
-          <!-- Embedded Concrete HITL Approval Card -->
-          <div class="p-3 rounded-lg bg-[#FFFBF7] border border-orange-200 space-y-2">
-            <div class="flex items-center justify-between">
-              <span class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-orange-100 text-orange-900 font-semibold">人工断点审批</span>
-              <span id="hitlStatusText" class="text-[10.5px] font-mono-code text-orange-800">待签批 · ¥68,500</span>
+          <div class="inspector-section diff-section">
+            <div class="pane-head">
+              <span class="pane-title" data-i18n="diffTitle">技能进化步骤对比</span>
+              <span id="repeatTokBadge" class="pill live" data-i18n="repeatTokBadge">复发 Token: 0</span>
             </div>
-            <div class="text-[11px] text-zinc-700 leading-snug">双按钮歧义（84分 vs 78分）+ 首次 L2 补齐 14 步，孪生回归已 3/3 通过。</div>
-            <div class="grid grid-cols-2 gap-1.5">
-              <button id="hitlRejectBtn" type="button" class="py-1.5 rounded-md text-[11px] font-semibold bg-white text-orange-800 border border-orange-300 hover:bg-orange-50 transition">驳回 · Saga 冲销</button>
-              <button id="hitlApproveBtn" type="button" class="py-1.5 rounded-md text-[11px] font-semibold bg-[#111111] text-white hover:bg-zinc-800 transition">批准 · 断点续跑</button>
+            <div id="stepDiffList" class="diff-list"></div>
+          </div>
+
+          <div class="inspector-section feed-section">
+            <div class="filter-bar">
+              <span id="roleFilterLabel" data-i18n="filterAll">点击蜂格过滤 · 全部</span>
+              <button id="clearRoleFilterBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="btnShowAll">全部</button>
+            </div>
+            <div id="liveBeeFeed" class="feed-stream">
+              <div class="feed-row" data-i18n="feedWaiting">等待实时蜂群协同事件流...</div>
             </div>
           </div>
-        </div>
-      </div>
 
-      <!-- BOTTOM TIME-TRAVEL SCRUBBER DOCK -->
-      <div class="studio-pane rounded-xl p-3.5">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-          <div class="flex items-center gap-2.5">
-            <span class="font-mono-code text-[10.5px] px-2 py-0.5 rounded bg-[#111111] text-white font-semibold">TIME-TRAVEL</span>
-            <span id="scrubberSummary" class="text-xs text-zinc-800 font-medium">T0 · leader 调度 runner 走编译热路径，0 Token 1.7 秒录入凭证，auditor 回查列表页对账 100%。</span>
+          <div id="hitlCard" class="inspector-section hitl-section">
+            <div class="pane-head">
+              <strong id="hitlStatusText" class="pane-title">空闲 / 暂无挂起审批</strong>
+              <span id="hitlInterruptId" class="pill pill-quiet mono">无断点</span>
+            </div>
+            <div class="hitl-body">
+              <div id="hitlReason" class="hitl-reason-text">单笔 &gt;= 50,000 或触发验证码门控时，执行流持久化挂起至 Redis 并在此等待签批。</div>
+              <div id="hitlPayloadMeta" class="hitl-payload-meta mono"></div>
+            </div>
+            <div class="hitl-actions">
+              <button id="hitlApproveBtn" class="btn btn-approve" type="button" disabled data-i18n="btnApprove">批准放行</button>
+              <button id="hitlRejectBtn" class="btn btn-reject" type="button" disabled data-i18n="btnReject">驳回冲销</button>
+            </div>
+            <div id="triggerFeedback" class="feedback-line">就绪：等待触发。</div>
           </div>
-          <span id="scrubberStepLabel" class="font-mono-code text-xs text-zinc-900 font-semibold">FRAME 1 / 7</span>
-        </div>
+        </aside>
+      </div>
+    </section>
 
-        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2" id="timelineFrames">
-          <button type="button" data-frame="0" class="kf-node kf-active p-2.5 rounded-lg text-left">
-            <div class="kf-time flex items-center gap-1.5 font-mono-code text-[10px] text-zinc-500"><span class="kf-dot w-1.5 h-1.5 rounded-full bg-zinc-400"></span>T0 · 00:00</div>
-            <div class="kf-title text-xs font-semibold mt-1 text-[#111111]">热路径直通</div>
-            <div class="kf-sub text-[10.5px] font-mono-code text-emerald-700 mt-0.5">0 Token · 1.7s</div>
-          </button>
-          <button type="button" data-frame="1" class="kf-node p-2.5 rounded-lg text-left">
-            <div class="kf-time flex items-center gap-1.5 font-mono-code text-[10px] text-zinc-500"><span class="kf-dot w-1.5 h-1.5 rounded-full bg-zinc-400"></span>T1 · 00:45</div>
-            <div class="kf-title text-xs font-semibold mt-1 text-[#111111]">周末改版熔断</div>
-            <div class="kf-sub text-[10.5px] font-mono-code text-orange-700 mt-0.5">弹窗+歧义拦截</div>
-          </button>
-          <button type="button" data-frame="2" class="kf-node p-2.5 rounded-lg text-left">
-            <div class="kf-time flex items-center gap-1.5 font-mono-code text-[10px] text-zinc-500"><span class="kf-dot w-1.5 h-1.5 rounded-full bg-zinc-400"></span>T2 · 00:52</div>
-            <div class="kf-title text-xs font-semibold mt-1 text-[#111111]">抓取脱敏镜像</div>
-            <div class="kf-sub text-[10.5px] font-mono-code text-blue-700 mt-0.5">DOM+HAR 脱敏</div>
-          </button>
-          <button type="button" data-frame="3" class="kf-node p-2.5 rounded-lg text-left">
-            <div class="kf-time flex items-center gap-1.5 font-mono-code text-[10px] text-zinc-500"><span class="kf-dot w-1.5 h-1.5 rounded-full bg-zinc-400"></span>T3 · 01:08</div>
-            <div class="kf-title text-xs font-semibold mt-1 text-[#111111]">蜂群并行自愈</div>
-            <div class="kf-sub text-[10.5px] font-mono-code text-blue-700 mt-0.5">weaver ×3 并行</div>
-          </button>
-          <button type="button" data-frame="4" class="kf-node p-2.5 rounded-lg text-left">
-            <div class="kf-time flex items-center gap-1.5 font-mono-code text-[10px] text-zinc-500"><span class="kf-dot w-1.5 h-1.5 rounded-full bg-zinc-400"></span>T4 · 01:22</div>
-            <div class="kf-title text-xs font-semibold mt-1 text-[#111111]">3 单离线回归</div>
-            <div class="kf-sub text-[10.5px] font-mono-code text-emerald-700 mt-0.5">3/3 不变量通过</div>
-          </button>
-          <button type="button" data-frame="5" class="kf-node p-2.5 rounded-lg text-left">
-            <div class="kf-time flex items-center gap-1.5 font-mono-code text-[10px] text-zinc-500"><span class="kf-dot w-1.5 h-1.5 rounded-full bg-zinc-400"></span>T5 · 01:40</div>
-            <div class="kf-title text-xs font-semibold mt-1 text-[#111111]">断点审批续跑</div>
-            <div class="kf-sub text-[10.5px] font-mono-code text-orange-700 mt-0.5">GraphInterrupt</div>
-          </button>
-          <button type="button" data-frame="6" class="kf-node p-2.5 rounded-lg text-left">
-            <div class="kf-time flex items-center gap-1.5 font-mono-code text-[10px] text-zinc-500"><span class="kf-dot w-1.5 h-1.5 rounded-full bg-zinc-400"></span>T6 · 02:15</div>
-            <div class="kf-title text-xs font-semibold mt-1 text-[#111111]">JIT 回归 0 Token</div>
-            <div class="kf-sub text-[10.5px] font-mono-code text-emerald-700 mt-0.5">/evolve v1.2.0</div>
-          </button>
+    <!-- TAB 2: 12-FAULT CHAOSBENCH COMPARISON (0 PAGE SCROLL) -->
+    <section id="tab-bench" class="tab-view">
+      <div class="full-pane">
+        <div class="pane-head">
+          <span class="pane-title" data-i18n="benchTitle">LegacyUI-ChaosBench 同底座控制变量消融实测对比（4 变体 × 12 故障）</span>
+          <span id="benchSourceLabel" class="pill pill-quiet mono">等待实测数据</span>
+        </div>
+        <div id="benchSotaStrip" class="bench-sota-strip" style="display:none;"></div>
+        <div id="benchEmptyNotice" class="feedback-line" data-i18n="benchEmpty">尚未检测到磁盘实测结果文件（运行 run_4_baselines.py 后自动加载真实跑分）。</div>
+        <div id="benchBarsContainer" class="bench-bars"></div>
+        <div class="bench-table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="colFault">故障类别</th>
+                <th data-i18n="colOnlineVlm">在线VLM</th>
+                <th data-i18n="colCachedSel">缓存定位</th>
+                <th data-i18n="colMultiSig">多信号无孪生</th>
+                <th data-i18n="colBeeBridge">蜂桥 (入账/闭环)</th>
+                <th data-i18n="colRepeatTok">复发均值 Token</th>
+                <th data-i18n="colDirty">脏账 / 试错</th>
+              </tr>
+            </thead>
+            <tbody id="benchMatrixBody"></tbody>
+          </table>
         </div>
       </div>
     </section>
 
-    <!-- ==================== MODE 2: FULL-STAGE SWARMFLOW HONEYCOMB CANVAS ==================== -->
-    <section id="mode-swarm" class="hidden flex-1 grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-      <div class="xl:col-span-8 studio-pane rounded-xl p-5 flex flex-col justify-between">
-        <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#E4E4E0]">
-          <div>
-            <h2 class="text-base font-bold text-[#111111]">WorkSwarm 多智能体蜂群实时协同画布（AgentGroup · 9 实例并发）</h2>
-            <p class="text-xs text-zinc-500 mt-0.5">点击任意蜂巢节点查看该智能体的最小权限工具白名单（swarmflow_progressive_tool）与实时任务。</p>
+    <!-- TAB 3: SHA-256 TAMPER-PROOF AUDIT LEDGER & OPENJIUWEN ECOSYSTEM TELEMETRY (0 PAGE SCROLL) -->
+    <section id="tab-audit" class="tab-view">
+      <div class="full-pane">
+        <div class="pane-head">
+          <div class="audit-head-left">
+            <span id="auditTabTitle" class="pane-title" data-i18n="auditTitle">SHA-256 链式防篡改审计账本（前序哈希 → 存证哈希）</span>
+            <div class="seg-toggle" role="tablist" aria-label="Audit and Ecosystem Sub-views">
+              <button id="subTabAuditChain" class="seg-btn active" type="button" data-i18n="subAuditChain">防篡改审计链</button>
+              <button id="subTabEcoTelemetry" class="seg-btn" type="button" data-i18n="subEcoTelemetry">openJiuwen 生态遥测</button>
+            </div>
           </div>
-          <div class="flex items-center gap-2 font-mono-code text-xs">
-            <span class="px-2.5 py-1 rounded-md bg-[#F2F2EF] border border-[#E4E4E0] text-zinc-800">--budget 50K tok</span>
-            <span class="px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">已用 18.4K (36.8%)</span>
-          </div>
-        </div>
-
-        <div class="my-3 overflow-x-auto">
-          <svg viewBox="0 0 760 360" class="w-full min-w-[600px] h-auto" role="img" aria-label="WorkSwarm 蜂群并发拓扑画布">
-            <rect x="20" y="20" width="215" height="320" rx="10" fill="#FAFAF8" stroke="#E4E4E0" stroke-width="1"/>
-            <text x="36" y="44" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600" fill="#71717A">ORCHESTRATION &amp; GUARD</text>
-
-            <rect x="260" y="20" width="245" height="320" rx="10" fill="#EFF6FF" fill-opacity="0.45" stroke="#BFDBFE" stroke-width="1"/>
-            <text x="276" y="44" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600" fill="#1E40AF">CONCH TWIN SWARM (并行进化)</text>
-
-            <rect x="530" y="20" width="210" height="320" rx="10" fill="#ECFDF5" fill-opacity="0.45" stroke="#A7F3D0" stroke-width="1"/>
-            <text x="546" y="44" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600" fill="#065F46">PROD HOT-PATH &amp; AUDIT</text>
-
-            <line x1="168" y1="110" x2="310" y2="95" stroke="#1D4ED8" stroke-width="1.6" class="swarm-edge-active"/>
-            <line x1="168" y1="110" x2="310" y2="180" stroke="#1D4ED8" stroke-width="1.6" class="swarm-edge-active"/>
-            <line x1="168" y1="110" x2="310" y2="265" stroke="#1D4ED8" stroke-width="1.6" class="swarm-edge-active"/>
-            <line x1="455" y1="180" x2="585" y2="120" stroke="#047857" stroke-width="1.8" class="swarm-edge-active"/>
-            <line x1="635" y1="160" x2="635" y2="225" stroke="#047857" stroke-width="1.8" class="swarm-edge-active"/>
-            <line x1="128" y1="150" x2="128" y2="220" stroke="#C2410C" stroke-width="1.6" class="swarm-edge-active"/>
-
-            <g class="hex-node full-swarm-node" data-agent="leader">
-              <polygon points="128,70 168,90 168,130 128,150 88,130 88,90" fill="#111111" stroke="#111111" stroke-width="1.5"/>
-              <text x="128" y="108" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="#FFFFFF">leader</text>
-              <text x="128" y="124" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="9.5" fill="#D4D4D8">任务拆解调度</text>
-            </g>
-
-            <g class="hex-node full-swarm-node" data-agent="guardian">
-              <polygon points="128,220 168,240 168,280 128,300 88,280 88,240" fill="#FFF7ED" stroke="#C2410C" stroke-width="1.8"/>
-              <text x="128" y="258" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="#9A3412">guardian</text>
-              <text x="128" y="274" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="9.5" fill="#C2410C">HITL &amp; 策略闸门</text>
-            </g>
-
-            <g class="hex-node full-swarm-node" data-agent="scout">
-              <polygon points="382,62 455,80 455,112 382,130 310,112 310,80" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.5"/>
-              <text x="382" y="94" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="#1E3A8A">scout · DOM+HAR 勘探</text>
-              <text x="382" y="109" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#3B82F6">只读快照 · 18 条脱敏载荷</text>
-            </g>
-
-            <g class="hex-node full-swarm-node" data-agent="weaver1">
-              <polygon points="382,146 455,164 455,196 382,214 310,196 310,164" fill="#1D4ED8" stroke="#1D4ED8" stroke-width="1.5"/>
-              <text x="382" y="178" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="#FFFFFF">weaver #1 · L2 拓扑补齐</text>
-              <text x="382" y="193" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#DBEAFE">11→14 步 · 安全提示弹窗</text>
-            </g>
-
-            <g class="hex-node full-swarm-node" data-agent="weaver2">
-              <polygon points="382,230 455,248 455,280 382,298 310,280 310,248" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.5"/>
-              <text x="382" y="262" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="#1E3A8A">weaver #2/#3 · 并行回归</text>
-              <text x="382" y="277" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#047857">3/3 边界测试单 PASS</text>
-            </g>
-
-            <g class="hex-node full-swarm-node" data-agent="runner">
-              <polygon points="635,80 685,100 685,140 635,160 585,140 585,100" fill="#047857" stroke="#047857" stroke-width="1.5"/>
-              <text x="635" y="118" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="#FFFFFF">runner ×3</text>
-              <text x="635" y="134" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="9.5" fill="#D1FAE5">0 Token 编译池</text>
-            </g>
-
-            <g class="hex-node full-swarm-node" data-agent="auditor">
-              <polygon points="635,225 685,245 685,285 635,305 585,285 585,245" fill="#FFFFFF" stroke="#047857" stroke-width="1.8"/>
-              <text x="635" y="263" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="#065F46">auditor</text>
-              <text x="635" y="279" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="9.5" fill="#047857">三方对账 + 存证</text>
-            </g>
-          </svg>
-        </div>
-
-        <div id="swarmAgentDetail" class="p-3.5 rounded-lg bg-[#FAFAF8] border border-[#E4E4E0] flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div>
-            <span class="font-mono-code font-bold text-[#111111]">weaver #1</span>
-            <span class="text-zinc-500 ml-2">AgentGroup 专家子代理 · 上下文严格隔离，仅暴露影子孪生 DOM/VLM 探针工具</span>
-          </div>
-          <span class="font-mono-code text-[11px] px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">权限: sandbox_only</span>
-        </div>
-      </div>
-
-      <div class="xl:col-span-4 studio-pane rounded-xl p-5 flex flex-col justify-between gap-4">
-        <div class="flex items-center justify-between pb-3 border-b border-[#E4E4E0]">
-          <span class="text-sm font-bold text-[#111111]">蜂群通信总线 · /swarmflows</span>
-          <span class="font-mono-code text-[11px] text-emerald-700 font-semibold">实时交接</span>
-        </div>
-
-        <div class="space-y-2.5 text-xs font-mono-code flex-1 overflow-y-auto">
-          <div class="p-3 rounded-lg bg-[#FAFAF8] border border-[#E4E4E0] space-y-1">
-            <div class="flex justify-between text-[10.5px] text-zinc-500"><span>leader → runner#1</span><span>00:00.2</span></div>
-            <div class="text-[#111111]">派发 erp.create_voucher (Tier1 编译热路径)</div>
-          </div>
-          <div class="p-3 rounded-lg bg-orange-50/70 border border-orange-200 space-y-1">
-            <div class="flex justify-between text-[10.5px] text-orange-800"><span>runner#1 → guardian</span><span>00:45.1</span></div>
-            <div class="text-orange-950">触发 AmbiguityHaltError (余量 0.06)，请求熔断</div>
-          </div>
-          <div class="p-3 rounded-lg bg-blue-50/60 border border-blue-200 space-y-1">
-            <div class="flex justify-between text-[10.5px] text-blue-800"><span>scout → weaver#1,#2,#3</span><span>00:52.4</span></div>
-            <div class="text-blue-950">广播脱敏 TwinSnapshot，并行启动 L2 自愈与回归</div>
-          </div>
-          <div class="p-3 rounded-lg bg-emerald-50/60 border border-emerald-200 space-y-1">
-            <div class="flex justify-between text-[10.5px] text-emerald-800"><span>weaver#2 → auditor</span><span>01:22.0</span></div>
-            <div class="text-emerald-950">3/3 边界单据不变量回归 PASS，提交补丁 Diff</div>
-          </div>
-          <div class="p-3 rounded-lg bg-[#FAFAF8] border border-[#E4E4E0] space-y-1">
-            <div class="flex justify-between text-[10.5px] text-zinc-500"><span>auditor → /evolve</span><span>02:15.3</span></div>
-            <div class="text-[#111111]">生产对账 100%，热更新 SKILL.md v1.2.0 至全蜂群</div>
+          <div id="auditChainActions" class="topbar-controls">
+            <span id="auditVerifyBadge" class="pill live">哈希链完整</span>
+            <button id="reverifyBtn" class="btn btn-sm" type="button" data-i18n="btnReverify">重新验真</button>
+            <button id="tamperVerifyDemoBtn" class="btn btn-sm" type="button" data-i18n="btnTamperSim">模拟篡改检测</button>
           </div>
         </div>
-
-        <button id="backToCinemaBtn" type="button" class="w-full py-2 rounded-lg text-xs font-semibold bg-[#111111] text-white hover:bg-zinc-800 transition">返回双屏孪生剧场观看实况 →</button>
+        <div id="auditBundlesList" class="audit-list"></div>
+        <div id="ecoTelemetryView" class="eco-grid" style="display:none;"></div>
       </div>
     </section>
-
-    <!-- ==================== MODE 3: VIRTUAL MCP TOPOLOGY & JIT DIFF ==================== -->
-    <section id="mode-compiler" class="hidden flex-1 space-y-4">
-      <div class="studio-pane rounded-xl p-5">
-        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <div>
-            <h2 class="text-base font-bold text-[#111111]">Legacy-to-MCP 神经桥接拓扑（无接口老系统 → 标准微服务）</h2>
-            <p class="text-xs text-zinc-500 mt-0.5">任意上游 AI Agent 只需调用标准 MCP Tool，底层由蜂桥自动完成三层冷热路由、零明文凭据注入与 Saga 事务兜底。</p>
-          </div>
-          <span class="font-mono-code text-xs px-2.5 py-1 rounded-md bg-[#F2F2EF] text-zinc-800 border border-[#E4E4E0]">openjiuwen-legacy-mcp v0.4</span>
-        </div>
-
-        <div class="overflow-x-auto">
-          <svg viewBox="0 0 960 220" class="w-full min-w-[680px] h-auto" role="img" aria-label="Legacy-to-MCP 神经桥接拓扑图">
-            <line x1="190" y1="55" x2="310" y2="110" stroke="#111111" stroke-width="1.5" stroke-dasharray="4 3"/>
-            <line x1="190" y1="165" x2="310" y2="110" stroke="#71717A" stroke-width="1.5" stroke-dasharray="4 3"/>
-            <line x1="510" y1="110" x2="620" y2="55" stroke="#047857" stroke-width="1.8"/>
-            <line x1="510" y1="110" x2="620" y2="165" stroke="#1D4ED8" stroke-width="1.5" stroke-dasharray="4 3"/>
-            <line x1="780" y1="55" x2="840" y2="110" stroke="#047857" stroke-width="1.5"/>
-            <line x1="780" y1="165" x2="840" y2="110" stroke="#1D4ED8" stroke-width="1.5"/>
-
-            <rect x="20" y="25" width="170" height="60" rx="8" fill="#FAFAF8" stroke="#D4D4D0" stroke-width="1.2"/>
-            <text x="105" y="51" text-anchor="middle" font-family="Inter, sans-serif" font-size="12.5" font-weight="600" fill="#111111">WorkSwarm Agent</text>
-            <text x="105" y="70" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#047857">call: erp.create_voucher</text>
-
-            <rect x="20" y="135" width="170" height="60" rx="8" fill="#FAFAF8" stroke="#D4D4D0" stroke-width="1.2"/>
-            <text x="105" y="161" text-anchor="middle" font-family="Inter, sans-serif" font-size="12.5" font-weight="600" fill="#111111">企业财务 / OA 系统</text>
-            <text x="105" y="180" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#52525B">POST /openapi/v1/voucher</text>
-
-            <rect x="310" y="65" width="200" height="90" rx="10" fill="#111111"/>
-            <text x="410" y="98" text-anchor="middle" font-family="Inter, sans-serif" font-size="13.5" font-weight="700" fill="#FFFFFF">蜂桥虚拟 MCP 网关</text>
-            <text x="410" y="118" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#D4D4D8">幂等键 · 策略门控 · Saga</text>
-            <text x="410" y="137" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#A1A1AA">openJiuwen Core Rail</text>
-
-            <rect x="620" y="20" width="160" height="70" rx="8" fill="#ECFDF5" stroke="#047857" stroke-width="1.5"/>
-            <text x="700" y="48" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#065F46">Tier 0/1 热路径</text>
-            <text x="700" y="68" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#047857">0 Token · 99.2% 命中</text>
-
-            <rect x="620" y="130" width="160" height="70" rx="8" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.5"/>
-            <text x="700" y="158" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#1E3A8A">Conch 影子孪生</text>
-            <text x="700" y="178" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#1D4ED8">离线自愈 → JIT 回编译</text>
-
-            <rect x="840" y="65" width="105" height="90" rx="8" fill="#FAFAF8" stroke="#111111" stroke-width="1.4"/>
-            <text x="892" y="102" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="12" font-weight="700" fill="#111111">无接口老系统</text>
-            <text x="892" y="124" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#52525B">若依 ERP</text>
-            <text x="892" y="140" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#52525B">财务 / 社保</text>
-          </svg>
-        </div>
-      </div>
-
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div class="studio-pane rounded-xl p-4 space-y-2">
-          <div class="flex items-center justify-between text-xs font-mono-code">
-            <span class="text-orange-700 font-semibold">- SKILL.md v1.1.0（周末改版前，11 步）</span>
-            <span class="text-zinc-400">已失效</span>
-          </div>
-          <pre class="p-3.5 rounded-lg bg-[#FAFAF8] border border-[#E4E4E0] font-mono-code text-xs text-zinc-700 leading-relaxed overflow-x-auto">steps:
-  - id: 10
-    intent: fill_voucher_amount
-    selector: "#amount-input"
-  - id: 11
-    intent: submit_voucher
-    selector: "#btn-submit-voucher"  # &lt;-- F01 改版失效</pre>
-        </div>
-        <div class="studio-pane rounded-xl p-4 space-y-2 border-emerald-600/50">
-          <div class="flex items-center justify-between text-xs font-mono-code">
-            <span class="text-emerald-800 font-semibold">+ SKILL.md v1.2.0（JIT 自动回编译，14 步）</span>
-            <span class="text-emerald-700 font-semibold">0 Token 已热更新</span>
-          </div>
-          <pre class="p-3.5 rounded-lg bg-emerald-50/50 border border-emerald-200 font-mono-code text-xs text-emerald-950 leading-relaxed overflow-x-auto">steps:
-  - id: 11 [L2_HEALED]: dismiss_security_modal()
-  - id: 12 [L2_HEALED]: check_compliance_consent()
-  - id: 13 [L2_HEALED]: verify_pre_invariants(route="/voucher/new")
-  - id: 14 [L1_HEALED]: click(fp="name=saveSubmit|margin=0.96")
-  - post_assert: reconcile_three_way(rate == 1.0)</pre>
-        </div>
-      </div>
-    </section>
-
-    <!-- ==================== MODE 4: 12-FAULT CHAOSBENCH ARENA ==================== -->
-    <section id="mode-bench" class="hidden flex-1 space-y-4">
-      <div class="studio-pane rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 class="text-base font-bold text-[#111111]">LegacyUI-ChaosBench · 12 类真实改版对抗评测（演示预置样例）</h2>
-          <p class="text-xs text-zinc-500 mt-0.5">基于真实开源老系统 + CDP 实时劫持代理的 WorkSwarm /auto-harness 四组同台对比。</p>
-        </div>
-        <div class="flex flex-wrap gap-1.5" id="benchFilterGroup">
-          <button type="button" data-cat="all" class="bench-filter px-3 py-1.5 rounded-md text-xs font-semibold bg-[#111111] text-white">全部 12 类</button>
-          <button type="button" data-cat="dom" class="bench-filter px-3 py-1.5 rounded-md text-xs font-medium bg-[#F2F2EF] text-zinc-700 hover:bg-zinc-200">元素结构</button>
-          <button type="button" data-cat="flow" class="bench-filter px-3 py-1.5 rounded-md text-xs font-medium bg-[#F2F2EF] text-zinc-700 hover:bg-zinc-200">流程弹窗</button>
-          <button type="button" data-cat="nonstd" class="bench-filter px-3 py-1.5 rounded-md text-xs font-medium bg-[#F2F2EF] text-zinc-700 hover:bg-zinc-200">非标准异步</button>
-          <button type="button" data-cat="biz" class="bench-filter px-3 py-1.5 rounded-md text-xs font-medium bg-[#F2F2EF] text-zinc-700 hover:bg-zinc-200">跨系统异常</button>
-        </div>
-      </div>
-
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div class="lg:col-span-5 studio-pane rounded-xl p-5">
-          <h3 class="text-xs font-mono-code text-zinc-500 mb-3">12 类改版平均业务对账成功率 (%)</h3>
-          <div class="relative h-72">
-            <canvas id="benchChart"></canvas>
-          </div>
-        </div>
-        <div class="lg:col-span-7 studio-pane rounded-xl overflow-hidden">
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs sm:text-sm">
-              <thead class="bg-[#FAFAF8] text-[11px] font-mono-code text-zinc-500 border-b border-[#E4E4E0]">
-                <tr>
-                  <th class="px-4 py-3">故障编号与场景</th>
-                  <th class="px-3 py-3">传统 RPA</th>
-                  <th class="px-3 py-3">纯 Agent</th>
-                  <th class="px-3 py-3">Stagehand</th>
-                  <th class="px-4 py-3 text-[#111111]">蜂桥 4.0</th>
-                </tr>
-              </thead>
-              <tbody id="benchTableBody" class="divide-y divide-[#E4E4E0] text-zinc-700"></tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </section>
-
   </main>
 
-  <!-- SHA-256 AUDIT LEDGER MODAL -->
-  <div id="auditModal" class="hidden fixed inset-0 z-50 bg-zinc-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-    <div class="studio-pane rounded-xl max-w-lg w-full overflow-hidden shadow-xl">
-      <div class="px-5 py-4 border-b border-[#E4E4E0] flex items-center justify-between">
-        <h3 class="font-bold text-[#111111] text-sm flex items-center gap-2"><i data-lucide="shield-check" class="w-4 h-4 text-emerald-700"></i>SHA-256 不可篡改金融级审计存证包</h3>
-        <button id="closeAuditBtn" type="button" class="text-zinc-400 hover:text-zinc-900"><i data-lucide="x" class="w-4 h-4"></i></button>
+  <!-- SLIDE-OVER DRAWER FOR MANUAL DISPATCH & 12-FAULT INJECTION -->
+  <div id="manualDrawerBackdrop" class="drawer-backdrop" aria-hidden="true">
+    <aside id="manualDrawer" class="drawer-panel" role="dialog" aria-label="Manual Dispatch and Fault Injection">
+      <div class="drawer-head">
+        <strong class="pane-title" data-i18n="advTitle">手动派单 &amp; 12 类故障注入</strong>
+        <button id="closeManualDrawerBtn" class="btn btn-sm" type="button" data-i18n="btnCloseDrawer">关闭</button>
       </div>
-      <div class="p-5 space-y-3 text-xs">
-        <div class="grid grid-cols-2 gap-2.5 font-mono-code">
-          <div class="p-3 rounded-lg bg-[#FAFAF8] border border-[#E4E4E0]"><div class="text-zinc-500">幂等单号</div><div class="text-[#111111] font-semibold mt-1">VCH-20261126-089</div></div>
-          <div class="p-3 rounded-lg bg-[#FAFAF8] border border-[#E4E4E0]"><div class="text-zinc-500">生产在线试错</div><div class="text-emerald-700 font-semibold mt-1">0 次（孪生隔离）</div></div>
-          <div class="p-3 rounded-lg bg-[#FAFAF8] border border-[#E4E4E0]"><div class="text-zinc-500">三方对账率</div><div class="text-emerald-700 font-semibold mt-1">100.0% 一致</div></div>
-          <div class="p-3 rounded-lg bg-[#FAFAF8] border border-[#E4E4E0]"><div class="text-zinc-500">审批人签名</div><div class="text-[#111111] font-semibold mt-1">ops_lead_ecdsa</div></div>
-        </div>
-        <div class="p-3.5 rounded-lg bg-[#F6F6F4] border border-[#E4E4E0] font-mono-code text-[11px] break-all">
-          <div class="text-zinc-500 mb-1">// 链式存证哈希 (含前后截图 + DOM Diff + 孪生回归报告)</div>
-          <div class="text-emerald-800 font-semibold">sha256:9f84c2e17a09d3b8c51e4a02b77f8e1a6c30d92f</div>
+
+      <div class="drawer-top-actions">
+        <button id="openProfileModalBtn" class="btn btn-profile-add" type="button" data-i18n="btnOpenProfileModal">+ 导入新老系统 Profile</button>
+      </div>
+
+      <div class="auth-bar">
+        <div class="field auth-field">
+          <label for="inpConsoleApiKey" data-i18n="lblApiKey">控制台访问令牌（X-API-Key）</label>
+          <div class="auth-input-row">
+            <input id="inpConsoleApiKey" type="password" placeholder="输入控制台访问令牌" autocomplete="off" />
+            <button id="saveApiKeyBtn" class="btn btn-ink btn-sm" type="button" data-i18n="btnVerifyKey">鉴权</button>
+            <span id="authStatusPill" class="pill warn" data-i18n="authUnverified">未鉴权</span>
+          </div>
         </div>
       </div>
-      <div class="px-5 py-3.5 bg-[#FAFAF8] border-t border-[#E4E4E0] flex items-center justify-between">
-        <span id="auditVerifyLabel" class="font-mono-code text-xs text-emerald-700 font-semibold">完整性验真通过 · 0 篡改</span>
-        <button id="reverifyBtn" type="button" class="px-3.5 py-1.5 rounded-md text-xs font-semibold bg-[#111111] text-white hover:bg-zinc-800 transition">重新计算哈希</button>
+
+      <form id="mcpTriggerForm">
+        <div class="form-grid">
+          <div class="field">
+            <label for="inpIdemKey" data-i18n="lblIdemKey">幂等单号（留空自动）</label>
+            <input id="inpIdemKey" type="text" placeholder="自动生成唯一单号" />
+          </div>
+          <div class="field">
+            <label for="inpVendor" data-i18n="lblVendor">供应商名称</label>
+            <input id="inpVendor" type="text" value="阿里云华东节点" required />
+          </div>
+          <div class="field">
+            <label for="inpAmount" data-i18n="lblAmount">核定金额（>=50000 挂起）</label>
+            <input id="inpAmount" type="number" step="0.01" value="15800" required />
+          </div>
+          <div class="field">
+            <label for="inpTaxId" data-i18n="lblTaxId">税号</label>
+            <input id="inpTaxId" type="text" value="91330100MA2800001X" required />
+          </div>
+        </div>
+        <div class="chaos-row">
+          <button id="triggerMcpBtn" class="btn btn-ink" type="submit" data-i18n="btnTrigger">触发虚拟 MCP 建单</button>
+          <button id="btnChaosReset" class="btn" type="button" data-i18n="btnChaosReset">常态纯净</button>
+          <button id="btnChaosWeekend" class="btn" type="button" data-i18n="btnChaosWeekend">周末改版</button>
+          <button id="btnChaosCanvas" class="btn" type="button" data-i18n="btnChaosCanvas">F08 画布</button>
+          <button id="btnChaosTamper" class="btn" type="button" data-i18n="btnChaosTamper">F12 篡改</button>
+        </div>
+      </form>
+
+      <div class="pane-title" data-i18n="faultMatrixTitle">12 类混沌故障多选注入</div>
+      <div class="fault-checklist">
+        <label><input type="checkbox" class="fault-cb" value="F01" /> <span data-i18n="faultF01">F01 ID/类名漂移</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F02" /> <span data-i18n="faultF02">F02 同义文案替换</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F03" /> <span data-i18n="faultF03">F03 表格列序调换</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F04" /> <span data-i18n="faultF04">F04 嵌套 iframe 包裹</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F05" /> <span data-i18n="faultF05">F05 合规提示弹窗</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F06" /> <span data-i18n="faultF06">F06 二次金额确认</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F07" /> <span data-i18n="faultF07">F07 双保存按钮歧义</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F08" /> <span data-i18n="faultF08">F08 Canvas 图形按钮</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F09" /> <span data-i18n="faultF09">F09 异步延迟抖动</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F10" /> <span data-i18n="faultF10">F10 图形验证码门控</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F11" /> <span data-i18n="faultF11">F11 下游 500 故障</span></label>
+        <label><input type="checkbox" class="fault-cb" value="F12" /> <span data-i18n="faultF12">F12 假成功篡改</span></label>
+      </div>
+      <button id="btnApplyCustomFaults" class="btn" type="button" data-i18n="btnApplyFaults">应用勾选故障集合</button>
+      <div id="drawerFeedback" class="feedback-line" data-i18n="drawerHint">提示：勾选或预设后点击“触发虚拟 MCP 建单”。</div>
+      <div class="drawer-footer">
+        <button id="btnDemoReset" class="btn btn-reject btn-demo-reset" type="button" data-i18n="btnDemoReset">重置演示环境</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- MODAL 1: NO-CODE LEGACY PROFILE IMPORT WIZARD -->
+  <div id="profileImportModalBackdrop" class="modal-backdrop" aria-hidden="true">
+    <div id="profileImportModal" class="modal-card" role="dialog" aria-modal="true" aria-label="Import Target System Profile">
+      <div class="modal-head">
+        <strong class="pane-title" data-i18n="profileModalTitle">+ 零代码接入新老系统 Profile（FastMCP 热注册）</strong>
+        <button id="closeProfileModalBtn" class="btn btn-sm" type="button" data-i18n="btnCloseDrawer">关闭</button>
+      </div>
+      <div class="modal-row">
+        <label class="modal-lbl" for="profileTemplateSelect" data-i18n="lblProfileTemplate">选择内置模板</label>
+        <select id="profileTemplateSelect" class="target-select">
+          <option value="internal-expense-ticket">internal-expense-ticket（通用内部报销工单模板）</option>
+          <option value="legacy-expense-portal">legacy-expense-portal（SSR 报销与资金门户）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="profileJsonInput" data-i18n="lblProfileJson">声明式 TargetSystemProfile JSON</label>
+        <textarea id="profileJsonInput" class="modal-textarea mono" rows="9" spellcheck="false"></textarea>
+      </div>
+      <div class="modal-actions">
+        <button id="btnSubmitProfileImport" class="btn btn-ink" type="button" data-i18n="btnImportProfile">校验并热注册为 MCP Tool</button>
+        <span id="profileImportStatus" class="pill pill-quiet" data-i18n="profileStatusReady">等待校验注册</span>
+      </div>
+      <pre id="profileMcpSchemaOut" class="modal-code-box mono">{ "hint": "注册成功后在此回显标准 FastMCP InputSchema" }</pre>
+    </div>
+  </div>
+
+  <!-- MODAL 2: SHADOW TWIN 3/3 FORMAL INVARIANT & ZERO-OUTBOUND PROOF -->
+  <div id="twinVerifyModalBackdrop" class="modal-backdrop" aria-hidden="true">
+    <div id="twinVerifyModal" class="modal-card" role="dialog" aria-modal="true" aria-label="Shadow Twin 3/3 Verification Details">
+      <div class="modal-head">
+        <div class="audit-head-left">
+          <strong class="pane-title" data-i18n="twinModalTitle">Conch 影子数字孪生 · 3/3 形式化回归与断网实证</strong>
+          <span id="modalOutboundBadge" class="pill live mono">outbound_prod_calls == 0</span>
+          <span id="modalTwinVersion" class="pill info mono">v1.0.0 → v1.1.0</span>
+        </div>
+        <button id="closeTwinModalBtn" class="btn btn-sm" type="button" data-i18n="btnCloseDrawer">关闭</button>
+      </div>
+      <div id="modalInterceptSummary" class="feedback-line mono">拦截写请求：0 条外发生产（100% 路由至本地 ShadowWriteStub）</div>
+      <div class="modal-table-wrap">
+        <table class="modal-table">
+          <thead>
+            <tr>
+              <th>用例</th>
+              <th>Pre-condition</th>
+              <th>Payload</th>
+              <th>Post-condition</th>
+              <th>状态</th>
+            </tr>
+          </thead>
+          <tbody id="modalTwinCasesBody"></tbody>
+        </table>
+      </div>
+      <div class="field">
+        <label data-i18n="lblModalDiff">PlanPatch Diff &amp; openJiuwen EvolutionStore 演进记录</label>
+        <pre id="modalTwinDiff" class="modal-code-box mono"></pre>
       </div>
     </div>
   </div>
 
-  <!-- Toast Stack -->
-  <div id="toastStack" class="fixed bottom-5 right-5 z-50 space-y-2 max-w-sm"></div>
-
   <script>
-    const agentSpecs = {
-      leader: { name: 'leader · SwarmFlow 调度中枢', desc: '负责单据拆解、SOP 路由与 --budget 团队 Token 预算分配', perm: 'orchestrate' },
-      scout: { name: 'scout · 只读站点勘探代理', desc: '改版熔断时抓取脱敏 DOM、可访问性树与 18 条 HAR 载荷', perm: 'read_only' },
-      weaver: { name: 'weaver ×3 · 孪生并行自愈蜂群', desc: '在 Conch 隔离沙箱并行执行 L1 定位消解、L2 拓扑补齐与 3 组回归', perm: 'sandbox_only' },
-      weaver1: { name: 'weaver #1 · L2 拓扑补齐专家', desc: '识别新增周末安全提示弹窗，自动生成 11→14 步结构化 PlanPatch', perm: 'sandbox_only' },
-      weaver2: { name: 'weaver #2/#3 · 并行不变量验证', desc: '用 3 组边界测试单据在影子状态机并发重放，100% 校验金额与幂等', perm: 'sandbox_only' },
-      runner: { name: 'runner ×3 · 0 Token 热路径执行池', desc: '执行 JIT 编译后的确定性 Playwright 技能，Conch 零明文代填凭据', perm: 'compiled_exec' },
-      guardian: { name: 'guardian · 策略闸门与断点守护', desc: '执行 /permissions (allow/ask/deny)，高风险触发 GraphInterrupt 挂起', perm: 'policy_gate' },
-      auditor: { name: 'auditor · 三方对账与审计账本', desc: '跨系统列表反查 100% 对账，生成 SHA-256 存证并触发 /evolve 写回', perm: 'audit_verify' }
-    };
-
-    const keyframes = [
-      {
-        label: 'FRAME 1 / 7',
-        summary: 'T0 · leader 调度 runner 走编译热路径，0 Token 1.7 秒录入凭证，auditor 回查列表页对账 100%。',
-        prodChip: 'TIER 1 · 0 TOKEN',
-        prodChipCls: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-        prodToken: '0 tok · 1.7s',
-        chaosModal: false, ambigBtn: false,
-        primaryTag: '目标 99分', primaryWarn: false, primaryText: '提交财务凭证',
-        marginHtml: '定位余量: <span class="text-emerald-700 font-semibold">0.81 (唯一锁定)</span>',
-        recon: '对账 100%',
-        ledgerText: '✓ 已入账 · 金额一致',
-        ledgerCls: 'bg-emerald-50/60',
-        ledgerTextCls: 'text-emerald-700',
-        twinChip: 'STANDBY',
-        twinBridge: '常态热路径 0 Token 直通中，影子孪生待命',
-        stepHighlight: false,
-        skillVer: 'SKILL v1.1.0',
-        jitStatus: 'SKILL.md v1.1.0',
-        jitCode: `async def erp_create_voucher_v1_1(page, p):\n    await page.fill("#voucher-no", p.key)\n    await page.fill("#amount", p.amount)\n    await page.click("#btn-submit-voucher")\n    return await audit_reconcile(page, p.key)`,
-        roles: ['leader', 'runner', 'auditor'],
-        edges: ['se-leader-runner', 'se-runner-auditor'],
-        swarmCount: '×3 热跑',
-        bees: [
-          { who: 'leader', act: '派发 VCH-089 至热路径编译池', tag: '0 tok' },
-          { who: 'runner#1', act: 'Conch 代填口令并提交表单 (1.7s)', tag: '完成' },
-          { who: 'auditor', act: '反查凭证列表第 1 行金额一致', tag: '100%' }
-        ],
-        paneFocus: 'prod'
-      },
-      {
-        label: 'FRAME 2 / 7',
-        summary: 'T1 · 遭遇周末改版：弹出「安全须知」且出现两个相似保存按钮（84分 vs 78分），guardian 精准熔断拒绝盲点。',
-        prodChip: '熔断拦截 · 0 试错',
-        prodChipCls: 'bg-orange-50 text-orange-800 border-orange-300',
-        prodToken: '0 tok · 0.12s',
-        chaosModal: true, ambigBtn: true,
-        primaryTag: '歧义 84分', primaryWarn: true, primaryText: '保存并提交',
-        marginHtml: '定位余量: <span class="text-orange-700 font-semibold">0.06 &lt; 0.12 (拒绝盲点)</span>',
-        recon: '生产已熔断',
-        ledgerText: '⏸ 尚未写入生产（0 错账）',
-        ledgerCls: 'bg-orange-50/50',
-        ledgerTextCls: 'text-orange-800',
-        twinChip: 'TRIGGERED',
-        twinBridge: '收到生产熔断信号 → 正在拉起 Conch 隔离影子孪生',
-        stepHighlight: false,
-        skillVer: 'SKILL v1.1.0 (熔断)',
-        jitStatus: 'v1.1.0 (已熔断)',
-        jitCode: `# [BREAKER] AmbiguityHaltError\n# Top1: 保存并提交 (84分)\n# Top2: 保存并新增 (78分)\n# 余量 0.06 < 0.12 -> 立即熔断生产`,
-        roles: ['leader', 'guardian', 'scout'],
-        edges: ['se-guardian-runner', 'se-leader-scout'],
-        swarmCount: '熔断拦截',
-        bees: [
-          { who: 'guardian', act: '拦截双按钮歧义，锁死生产写权限', tag: 'HALT' },
-          { who: 'leader', act: '切换任务至 Record-to-Twin 离线通道', tag: '转孪生' },
-          { who: 'scout', act: '准备只读抓取改版后页面快照', tag: '就绪' }
-        ],
-        paneFocus: 'warn'
-      },
-      {
-        label: 'FRAME 3 / 7',
-        summary: 'T2 · scout 只读抓取脱敏 DOM 与 18 条 HAR 网络请求，在隔离 Conch 沙箱 1:1 克隆出改版老系统。',
-        prodChip: '生产冻结 · 只读取证',
-        prodChipCls: 'bg-orange-50 text-orange-800 border-orange-300',
-        prodToken: '0 tok · 0.6s',
-        chaosModal: true, ambigBtn: true,
-        primaryTag: '歧义 84分', primaryWarn: true, primaryText: '保存并提交',
-        marginHtml: '脱敏校验: <span class="text-emerald-700 font-semibold">0 明文凭据泄露 (PASS)</span>',
-        recon: '已生成脱敏镜像',
-        ledgerText: '⏸ 生产冻结中（镜像已导出）',
-        ledgerCls: 'bg-zinc-50',
-        ledgerTextCls: 'text-zinc-600',
-        twinChip: 'MIRRORING',
-        twinBridge: '18 条脱敏 HAR + DOM 已克隆进 Conch 沙箱，外发写请求全阻断',
-        stepHighlight: false,
-        skillVer: '构建影子桩...',
-        jitStatus: '构建影子状态机桩...',
-        jitCode: `# TwinSnapshot(sha256="7d30e8a6...")\n# 生产写接口: BLOCKED\n# 影子写状态机: ACTIVE\n# 正在广播至 weaver x3 蜂群`,
-        roles: ['scout', 'weaver'],
-        edges: ['se-leader-scout', 'se-scout-weaver'],
-        swarmCount: '镜像广播',
-        bees: [
-          { who: 'scout', act: '抓取 18 条 HAR 并完成 Cookie/口令脱敏', tag: 'PASS' },
-          { who: 'weaver#1', act: '接收镜像，启动安全弹窗结构分析', tag: '运行中' },
-          { who: 'weaver#2', act: '挂载 3 组边界测试单据到影子桩', tag: '就绪' }
-        ],
-        paneFocus: 'twin'
-      },
-      {
-        label: 'FRAME 4 / 7',
-        summary: 'T3 · weaver ×3 蜂群在影子孪生并行进化：自动补齐安全须知 3 步（11→14步），并用上下文意图锁定「保存并提交」。',
-        prodChip: '生产隔离 · 0 触碰',
-        prodChipCls: 'bg-zinc-100 text-zinc-700 border-zinc-200',
-        prodToken: '孪生离线自愈中',
-        chaosModal: true, ambigBtn: true,
-        primaryTag: '孪生锁定 96分', primaryWarn: false, primaryText: '保存并提交',
-        marginHtml: '孪生消解: <span class="text-emerald-700 font-semibold">96分锁定「保存并提交」</span>',
-        recon: '孪生自愈 11→14步',
-        ledgerText: '⏸ 生产全程零触碰',
-        ledgerCls: 'bg-zinc-50',
-        ledgerTextCls: 'text-zinc-500',
-        twinChip: 'SWARM ×3',
-        twinBridge: 'weaver ×3 正在影子孪生并行补齐 11→14 步并消解歧义按钮',
-        stepHighlight: true,
-        skillVer: 'SKILL v1.2.0-rc1',
-        jitStatus: '生成候选补丁 v1.2.0-rc1',
-        jitCode: `# L2 PlanPatch (+3 steps, 11 -> 14)\n+ open_modal("财务合规安全须知")\n+ check("我已阅读并同意")\n+ assert_route("/voucher/new")\n~ click(fp="name=saveSubmit")`,
-        roles: ['scout', 'weaver'],
-        edges: ['se-scout-weaver'],
-        swarmCount: 'weaver×3',
-        bees: [
-          { who: 'weaver#1', act: '补齐第 11–13 步安全须知勾选流程', tag: '+3步' },
-          { who: 'weaver#2', act: '结合业务意图锁定「保存并提交」(96分)', tag: 'L1修复' },
-          { who: 'weaver#3', act: '生成结构化 PlanPatch 等待回归', tag: '18.4K' }
-        ],
-        paneFocus: 'twin'
-      },
-      {
-        label: 'FRAME 5 / 7',
-        summary: 'T4 · 孪生沙箱用 3 组不同金额/税号的真实边界单据离线重放，载荷与幂等 3/3 全部 PASS。',
-        prodChip: '生产隔离 · 待签批',
-        prodChipCls: 'bg-zinc-100 text-zinc-700 border-zinc-200',
-        prodToken: '0 tok · 2.1s',
-        chaosModal: true, ambigBtn: true,
-        primaryTag: '回归 PASS', primaryWarn: false, primaryText: '保存并提交',
-        marginHtml: '回归验证: <span class="text-emerald-700 font-semibold">3/3 测试单金额与幂等 100% 通过</span>',
-        recon: '孪生 3/3 PASS',
-        ledgerText: '⏸ 等待人工签批后写入生产',
-        ledgerCls: 'bg-blue-50/40',
-        ledgerTextCls: 'text-blue-800',
-        twinChip: '3/3 PASS',
-        twinBridge: '3 组边界单据在影子状态机全部验证通过，推送 Diff 给 guardian',
-        stepHighlight: true,
-        skillVer: 'v1.2.0-rc1 (已验)',
-        jitStatus: '3/3 不变量通过',
-        jitCode: `assert test1.amount == 12000.00  # PASS\nassert test2.amount == 68500.00  # PASS\nassert test3.tax_id_ok is True   # PASS\n# 准许进入人工签批上线`,
-        roles: ['weaver', 'auditor', 'guardian'],
-        edges: ['se-weaver-guardian'],
-        swarmCount: '3/3 PASS',
-        bees: [
-          { who: 'weaver#2', act: '完成 3 组边界单据离线重放', tag: '3/3' },
-          { who: 'auditor', act: '核验影子列表无重复单、无丢字段', tag: 'PASS' },
-          { who: 'guardian', act: '打包 Diff 证据链准备发起人工签批', tag: '待审' }
-        ],
-        paneFocus: 'twin'
-      },
-      {
-        label: 'FRAME 6 / 7',
-        summary: 'T5 · guardian 触发 GraphInterrupt 冻结至 Redis；现在点击右侧「批准·断点续跑」或「驳回·Saga 冲销」。',
-        prodChip: 'HITL 断点挂起',
-        prodChipCls: 'bg-orange-50 text-orange-800 border-orange-300',
-        prodToken: '等待人工签批',
-        chaosModal: true, ambigBtn: true,
-        primaryTag: '待签批', primaryWarn: true, primaryText: '保存并提交',
-        marginHtml: '风控策略: <span class="text-orange-700 font-semibold">ask (大额 ¥68,500 + L2首次上线)</span>',
-        recon: 'Redis 断点挂起',
-        ledgerText: '⏸ 等待值班员签批续跑',
-        ledgerCls: 'bg-orange-50/50',
-        ledgerTextCls: 'text-orange-800',
-        twinChip: 'AWAITING SIGN',
-        twinBridge: '← 请点击右侧「批准·断点续跑」灰度发布至生产',
-        stepHighlight: true,
-        skillVer: '待签批 /evolve',
-        jitStatus: '等待签批上线',
-        jitCode: `raise GraphInterrupt(\n  interrupt_id="INT-9041",\n  twin_regression="3/3 PASS",\n  saga_fallback="erp.void_voucher"\n)`,
-        roles: ['guardian'],
-        edges: ['se-weaver-guardian', 'se-guardian-runner'],
-        swarmCount: 'HITL 冻结',
-        bees: [
-          { who: 'guardian', act: '图状态已落盘 Redis，支持 24h 跨端续跑', tag: '挂起' },
-          { who: 'runner#1', act: '待命中，收到批准信号即从断点续跑', tag: '等待' }
-        ],
-        paneFocus: 'warn'
-      },
-      {
-        label: 'FRAME 7 / 7',
-        summary: 'T6 · 批准续跑并对账 100% 后，/evolve 将 v1.2.0 广播热更新至全蜂群 runner 池，改版页立刻重归 0 Token 直通！',
-        prodChip: 'JIT v1.2.0 · 0 TOKEN',
-        prodChipCls: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-        prodToken: '0 tok · 1.8s',
-        chaosModal: false, ambigBtn: true,
-        primaryTag: 'JIT v1.2.0', primaryWarn: false, primaryText: '保存并提交',
-        marginHtml: '经济复利: <span class="text-emerald-700 font-semibold">次单 0 Token · 较纯 Agent 省 98.7%</span>',
-        recon: '对账 100% + SHA-256',
-        ledgerText: '✓ 已入账 · 100% 对账一致',
-        ledgerCls: 'bg-emerald-50/60',
-        ledgerTextCls: 'text-emerald-700',
-        twinChip: 'HOT RELOADED',
-        twinBridge: '← /evolve 已将 v1.2.0 广播热更新至全蜂群 runner 池',
-        stepHighlight: true,
-        skillVer: 'SKILL v1.2.0 (LIVE)',
-        jitStatus: 'SKILL.md v1.2.0 (LIVE)',
-        jitCode: `async def erp_create_voucher_v1_2(page, p):\n    await dismiss_security_modal(page)\n    await page.fill("#voucher-no", p.key)\n    await page.click("[name='saveSubmit']")\n    return await audit_reconcile(page, p.key) # 0 tok`,
-        roles: ['leader', 'runner', 'auditor'],
-        edges: ['se-guardian-runner', 'se-runner-auditor', 'se-leader-runner'],
-        swarmCount: '全群热更',
-        bees: [
-          { who: 'runner×3', act: '全群已热加载 v1.2.0，改版页 0 Token 直通', tag: '0 tok' },
-          { who: 'auditor', act: '生产列表回查 100% 一致，写入 SHA-256 账本', tag: '存证' },
-          { who: 'leader', act: '触发 /teamskills pack 沉淀行业复用资产', tag: '复利' }
-        ],
-        paneFocus: 'prod'
-      }
-    ];
-
-    const benchRows = [
-      { cat: 'dom', name: 'F01 · 随机重写 ID/Class', rpa: '0%', react: '92%', stagehand: '90%', bee: '100% (0 tok)' },
-      { cat: 'dom', name: 'F02 · 同义按钮文案替换', rpa: '0%', react: '95%', stagehand: '92%', bee: '100% (多信号)' },
-      { cat: 'dom', name: 'F03 · 表格列序动态调换', rpa: '20%', react: '88%', stagehand: '85%', bee: '100% (语义锚)' },
-      { cat: 'dom', name: 'F04 · 嵌套 Iframe 包裹', rpa: '0%', react: '70%', stagehand: '88%', bee: '100% (跨帧)' },
-      { cat: 'flow', name: 'F05 · 插入安全提示页 (11→14)', rpa: '0%', react: '76%', stagehand: '40%', bee: '100% (L2孪生)' },
-      { cat: 'flow', name: 'F06 · 二次金额确认弹窗', rpa: '0%', react: '84%', stagehand: '65%', bee: '100% (站点图)' },
-      { cat: 'flow', name: 'F07 · 双"保存"按钮歧义', rpa: '0%', react: '58%', stagehand: '60%', bee: '100% (余量熔断)' },
-      { cat: 'nonstd', name: 'F08 · Canvas 无 DOM 按钮', rpa: '0%', react: '72%', stagehand: '15%', bee: '96% (VLM穿透)' },
-      { cat: 'nonstd', name: 'F09 · 异步延迟与抖动', rpa: '40%', react: '80%', stagehand: '82%', bee: '100% (不变量)' },
-      { cat: 'nonstd', name: 'F10 · 图形验证码门控', rpa: '0%', react: '20%', stagehand: '10%', bee: '100% (HITL)' },
-      { cat: 'biz', name: 'F11 · 跨系统下游 500 失败', rpa: '0% 脏账', react: '0% 脏账', stagehand: '0% 脏账', bee: '100% (Saga冲销)' },
-      { cat: 'biz', name: 'F12 · 前端假成功静默丢字段', rpa: '0% 漏检', react: '12% 漏检', stagehand: '0% 漏检', bee: '100% (三方对账)' }
-    ];
-
-    let currentFrame = 0;
-    let playTimer = null;
-    let benchChart = null;
-    let benchCat = 'all';
-
-    function toast(msg, tone = 'ink') {
-      const stack = document.getElementById('toastStack');
-      const el = document.createElement('div');
-      const cls = tone === 'warn' ? 'bg-orange-950 text-orange-50 border-orange-600' : 'bg-[#111111] text-white border-zinc-700';
-      el.className = `px-4 py-3 rounded-lg border shadow-lg text-xs font-medium ${cls}`;
-      el.textContent = msg;
-      stack.appendChild(el);
-      setTimeout(() => el.remove(), 3400);
-    }
-
-    function updateHoneycomb(activeRoles, activeEdges, paneFocus) {
-      const allRoles = ['leader', 'scout', 'weaver', 'runner', 'guardian', 'auditor'];
-      const allEdges = ['se-leader-runner', 'se-leader-scout', 'se-scout-weaver', 'se-weaver-guardian', 'se-runner-auditor', 'se-guardian-runner'];
-      const accentFill = paneFocus === 'warn' ? '#C2410C' : paneFocus === 'twin' ? '#1D4ED8' : '#111111';
-
-      allRoles.forEach(r => {
-        const g = document.getElementById(`hex-${r}`);
-        if (!g) return;
-        const poly = g.querySelector('polygon');
-        const texts = g.querySelectorAll('text');
-        const isActive = activeRoles.includes(r);
-        if (isActive) {
-          poly.setAttribute('fill', accentFill);
-          poly.setAttribute('stroke', accentFill);
-          texts[0].setAttribute('fill', '#FFFFFF');
-          texts[1].setAttribute('fill', '#E4E4E7');
-        } else {
-          poly.setAttribute('fill', '#FFFFFF');
-          poly.setAttribute('stroke', '#D4D4D0');
-          texts[0].setAttribute('fill', '#52525B');
-          texts[1].setAttribute('fill', '#71717A');
-        }
-      });
-
-      allEdges.forEach(eid => {
-        const line = document.getElementById(eid);
-        if (!line) return;
-        const isOn = activeEdges.includes(eid);
-        if (isOn) {
-          line.setAttribute('stroke', accentFill);
-          line.setAttribute('stroke-width', '1.8');
-          line.classList.add('swarm-edge-active');
-        } else {
-          line.setAttribute('stroke', '#E4E4E0');
-          line.setAttribute('stroke-width', '1.2');
-          line.classList.remove('swarm-edge-active');
-        }
-      });
-    }
-
-    function applyFrame(idx) {
-      currentFrame = idx;
-      const f = keyframes[idx];
-
-      document.getElementById('scrubberStepLabel').textContent = f.label;
-      document.getElementById('scrubberSummary').textContent = f.summary;
-
-      const chip = document.getElementById('prodStatusChip');
-      chip.textContent = f.prodChip;
-      chip.className = `font-mono-code text-[10px] px-2 py-0.5 rounded border font-semibold shrink-0 ${f.prodChipCls}`;
-
-      document.getElementById('prodTokenBadge').textContent = f.prodToken;
-      document.getElementById('prodChaosModal').classList.toggle('hidden', !f.chaosModal);
-      document.getElementById('prodAmbigBtn').classList.toggle('hidden', !f.ambigBtn);
-
-      const pWrap = document.getElementById('prodPrimaryWrap');
-      const pTag = document.getElementById('prodPrimaryTag');
-      pWrap.className = f.primaryWarn ? 'som-halt rounded-md' : 'som-target rounded-md';
-      pTag.className = f.primaryWarn ? 'som-badge som-badge-warn' : 'som-badge';
-      pTag.textContent = f.primaryTag;
-      document.getElementById('prodPrimaryBtn').textContent = f.primaryText;
-
-      document.getElementById('prodMarginText').innerHTML = f.marginHtml;
-      document.getElementById('prodReconBadge').textContent = f.recon;
-
-      const ledgerRow = document.getElementById('ledgerRowCurrent');
-      const ledgerSt = document.getElementById('ledgerRowStatus');
-      ledgerRow.className = f.ledgerCls;
-      ledgerSt.textContent = f.ledgerText;
-      ledgerSt.className = `px-3 py-1.5 text-right font-semibold ${f.ledgerTextCls}`;
-
-      document.getElementById('twinStateChip').textContent = f.twinChip;
-      document.getElementById('twinBridgeText').textContent = f.twinBridge;
-      document.getElementById('jitSkillBadge').textContent = f.skillVer;
-      document.getElementById('jitCodeStatus').textContent = f.jitStatus;
-      document.getElementById('jitCodeBlock').textContent = f.jitCode;
-
-      ['stepCard11', 'stepCard12', 'stepCard13'].forEach(id => {
-        document.getElementById(id).className = f.stepHighlight
-          ? 'px-2.5 py-1.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-950 font-medium flex justify-between transition'
-          : 'px-2.5 py-1.5 rounded-md bg-[#FAFAF8] border border-[#E4E4E0] text-zinc-400 flex justify-between transition';
-      });
-      document.getElementById('stepCard14').className = f.stepHighlight
-        ? 'px-2.5 py-1.5 rounded-md bg-blue-50 border border-blue-200 text-blue-950 font-medium flex justify-between transition'
-        : 'px-2.5 py-1.5 rounded-md bg-[#FAFAF8] border border-[#E4E4E0] text-zinc-400 flex justify-between transition';
-
-      document.getElementById('miniSwarmCount').textContent = f.swarmCount;
-      document.getElementById('liveBeeFeed').innerHTML = f.bees.map(b => `
-        <div class="px-2.5 py-1.5 rounded-md bg-[#FAFAF8] border border-[#E4E4E0] flex items-center justify-between gap-2">
-          <div class="truncate"><span class="font-mono-code font-bold text-[#111111]">${b.who}</span> <span class="text-zinc-600">${b.act}</span></div>
-          <span class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-white border border-[#E4E4E0] text-zinc-700 font-semibold shrink-0">${b.tag}</span>
-        </div>
-      `).join('');
-
-      updateHoneycomb(f.roles, f.edges, f.paneFocus);
-
-      const prodPane = document.getElementById('prodPane');
-      const twinPane = document.getElementById('twinPane');
-      prodPane.classList.remove('studio-pane-active-prod', 'studio-pane-active-warn');
-      twinPane.classList.remove('studio-pane-active-twin');
-      if (f.paneFocus === 'prod') prodPane.classList.add('studio-pane-active-prod');
-      if (f.paneFocus === 'warn') prodPane.classList.add('studio-pane-active-warn');
-      if (f.paneFocus === 'twin') twinPane.classList.add('studio-pane-active-twin');
-
-      document.querySelectorAll('.kf-node').forEach(btn => {
-        btn.classList.toggle('kf-active', Number(btn.dataset.frame) === idx);
-      });
-    }
-
-    function stopAutoPlay() {
-      if (playTimer) { clearInterval(playTimer); playTimer = null; }
-      document.getElementById('playCinemaText').textContent = '演练 7 步闭环';
-    }
-
-    function switchMode(mode) {
-      ['cinema', 'swarm', 'compiler', 'bench'].forEach(m => {
-        document.getElementById(`mode-${m}`).classList.toggle('hidden', m !== mode);
-      });
-      document.querySelectorAll('.mode-pill').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.mode === mode);
-      });
-      if (mode === 'bench' && benchChart) benchChart.resize();
-    }
-
-    function renderBench() {
-      const tbody = document.getElementById('benchTableBody');
-      const rows = benchCat === 'all' ? benchRows : benchRows.filter(r => r.cat === benchCat);
-      tbody.innerHTML = rows.map(r => `
-        <tr class="hover:bg-[#FAFAF8]">
-          <td class="px-4 py-2.5 font-medium text-[#111111]">${r.name}</td>
-          <td class="px-3 py-2.5 font-mono-code text-orange-700">${r.rpa}</td>
-          <td class="px-3 py-2.5 font-mono-code text-zinc-500">${r.react}</td>
-          <td class="px-3 py-2.5 font-mono-code text-zinc-600">${r.stagehand}</td>
-          <td class="px-4 py-2.5 font-mono-code font-semibold text-emerald-700">${r.bee}</td>
-        </tr>
-      `).join('');
-    }
-
-    function initBenchChart() {
-      const ctx = document.getElementById('benchChart').getContext('2d');
-      benchChart = new Chart(ctx, {
-        type: 'bar',
-        data: {
-          labels: ['传统固定 RPA', '纯 Browser Agent', 'Stagehand 开源', '蜂桥 4.0 (0在线试错)'],
-          datasets: [{
-            label: '12 类改版平均业务成功率 (%)',
-            data: [5.0, 62.9, 53.3, 99.6],
-            backgroundColor: ['#D4D4D8', '#A1A1AA', '#71717A', '#111111'],
-            borderRadius: 5
-          }]
-        },
-        options: {
-          indexAxis: 'y',
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: { legend: { display: false } },
-          scales: {
-            x: { beginAtZero: true, max: 100, ticks: { color: '#71717A' }, grid: { color: '#F2F2EF' } },
-            y: { ticks: { color: '#111111', font: { size: 11, weight: '600' } }, grid: { display: false } }
-          }
-        }
-      });
-    }
-
-    document.addEventListener('DOMContentLoaded', () => {
-      if (window.lucide) lucide.createIcons();
-      applyFrame(0);
-      initBenchChart();
-      renderBench();
-
-      document.querySelectorAll('.mode-pill').forEach(btn => btn.addEventListener('click', () => switchMode(btn.dataset.mode)));
-      document.getElementById('openFullSwarmBtn').addEventListener('click', () => switchMode('swarm'));
-      document.getElementById('backToCinemaBtn').addEventListener('click', () => switchMode('cinema'));
-
-      // Visual vs Code Toggle in Center Twin Pane
-      const tabVis = document.getElementById('twinTabVisual');
-      const tabCode = document.getElementById('twinTabCode');
-      tabVis.addEventListener('click', () => {
-        document.getElementById('twinVisualPanel').classList.remove('hidden');
-        document.getElementById('twinCodePanel').classList.add('hidden');
-        tabVis.className = 'px-2 py-0.5 rounded bg-white text-[#111111] font-semibold';
-        tabCode.className = 'px-2 py-0.5 rounded text-zinc-600';
-      });
-      tabCode.addEventListener('click', () => {
-        document.getElementById('twinVisualPanel').classList.add('hidden');
-        document.getElementById('twinCodePanel').classList.remove('hidden');
-        tabCode.className = 'px-2 py-0.5 rounded bg-white text-[#111111] font-semibold';
-        tabVis.className = 'px-2 py-0.5 rounded text-zinc-600';
-      });
-
-      document.querySelectorAll('.kf-node').forEach(btn => {
-        btn.addEventListener('click', () => {
-          stopAutoPlay();
-          applyFrame(Number(btn.dataset.frame));
-        });
-      });
-
-      document.querySelectorAll('[data-swarm-role]').forEach(el => {
-        el.addEventListener('click', () => {
-          const spec = agentSpecs[el.dataset.swarmRole];
-          if (spec) toast(`${spec.name}：${spec.desc}`);
-        });
-      });
-
-      document.querySelectorAll('.full-swarm-node').forEach(el => {
-        el.addEventListener('click', () => {
-          const spec = agentSpecs[el.dataset.agent];
-          if (!spec) return;
-          document.getElementById('swarmAgentDetail').innerHTML = `
-            <div>
-              <span class="font-mono-code font-bold text-[#111111]">${spec.name}</span>
-              <span class="text-zinc-500 ml-2">${spec.desc}</span>
-            </div>
-            <span class="font-mono-code text-[11px] px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">权限: ${spec.perm}</span>
-          `;
-        });
-      });
-
-      document.getElementById('playCinemaBtn').addEventListener('click', () => {
-        switchMode('cinema');
-        if (playTimer) { stopAutoPlay(); return; }
-        applyFrame(0);
-        document.getElementById('playCinemaText').textContent = '演练中 · 暂停';
-        let step = 0;
-        playTimer = setInterval(() => {
-          step += 1;
-          if (step >= keyframes.length) {
-            stopAutoPlay();
-            toast('7 步全链路演练完成：蜂群已完成孪生自愈并热更新至 0 Token v1.2.0');
-            return;
-          }
-          applyFrame(step);
-        }, 1700);
-      });
-
-      document.getElementById('hitlApproveBtn').addEventListener('click', () => {
-        stopAutoPlay();
-        document.getElementById('hitlStatusText').textContent = '已批准 · 续跑完成';
-        applyFrame(6);
-        toast('已批准断点续跑：老 ERP 已入账 VCH-089 且列表对账 100%，全蜂群已热更新至 v1.2.0');
-      });
-
-      document.getElementById('hitlRejectBtn').addEventListener('click', () => {
-        stopAutoPlay();
-        document.getElementById('hitlStatusText').textContent = '已驳回 · Saga 冲销';
-        document.getElementById('prodReconBadge').textContent = '已冲销 (0 脏账)';
-        document.getElementById('ledgerRowCurrent').className = 'bg-orange-50/70';
-        document.getElementById('ledgerRowStatus').textContent = '↺ 已 Saga 作废冲销';
-        document.getElementById('ledgerRowStatus').className = 'px-3 py-1.5 text-right font-semibold text-orange-800';
-        toast('已驳回高风险单据：自动执行 erp.void_voucher 完成跨系统 Saga 逆向冲销（0 脏账）', 'warn');
-      });
-
-      document.querySelectorAll('.bench-filter').forEach(btn => {
-        btn.addEventListener('click', () => {
-          benchCat = btn.dataset.cat;
-          document.querySelectorAll('.bench-filter').forEach(b => {
-            b.className = b === btn
-              ? 'bench-filter px-3 py-1.5 rounded-md text-xs font-semibold bg-[#111111] text-white'
-              : 'bench-filter px-3 py-1.5 rounded-md text-xs font-medium bg-[#F2F2EF] text-zinc-700 hover:bg-zinc-200';
-          });
-          renderBench();
-        });
-      });
-
-      const auditModal = document.getElementById('auditModal');
-      document.getElementById('openAuditDrawerBtn').addEventListener('click', () => auditModal.classList.remove('hidden'));
-      document.getElementById('closeAuditBtn').addEventListener('click', () => auditModal.classList.add('hidden'));
-      document.getElementById('reverifyBtn').addEventListener('click', () => {
-        document.getElementById('auditVerifyLabel').textContent = 'SHA-256 链式重算 100% 匹配';
-        toast('金融级加密审计包验真通过');
-      });
-    });
+    (function () {
+      var p = location.protocol === "file:" ? "./" : "/static/";
+      var s1 = document.createElement("script");
+      s1.src = p + "demo_replay.js?v=4.0.6";
+      s1.onload = function () {
+        var s2 = document.createElement("script");
+        s2.src = p + "app.js?v=4.0.6";
+        document.body.appendChild(s2);
+      };
+      document.body.appendChild(s1);
+    })();
   </script>
 </body>
 </html>

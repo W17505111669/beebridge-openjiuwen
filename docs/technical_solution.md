@@ -1,0 +1,80 @@
+# 蜂桥 BeeBridge 4.0 技术方案报告（`docs/technical_solution.md`）
+
+> **开源与组件隔离合规声明**：本仓库 BeeBridge 4.0 自主研发代码全部采用 **Apache-2.0** 许可证开源。本方案适配并验证的两类遗留目标系统中，Dolibarr ERP 24.0.3（**GPL-3.0**）仅以官方隔离 Docker 容器运行、仅经 HTTP/Playwright 浏览器交互，**零行 GPL 源码合入本仓**；`apps/legacy_expense_portal` 为团队自研 SSR HTML+SQLite 合成演示靶机；全部单据与凭据均为脱敏测试夹具（Synthetic Fixtures）。
+
+---
+
+## 一、背景痛点与工程设计原则
+
+企业生产中大量政务、ERP 与费用报销老系统既**缺乏写操作 API**，又禁止直连底层数据库。直接套用“在线大模型视觉试错 Agent”或传统静态 RPA 面临三大顽疾：
+
+1. **脆弱性**：元素 ID 随机漂移（F01）、属性移除（F02）、嵌套 `iframe`（F03）、安全确认窗（F05/F06）、`<canvas>` 自绘按钮（F08）一旦出现，静态脚本即全面中断。
+2. **高成本与高延迟**：在线纯 VLM 循环同底座实测均值 **16,362.6 tokens/单**（外开源 `browser-use==1.0.9` 实测均值 **25,260.9 tokens/单、78,661.2 ms/单**），无法承载企业常态并发。
+3. **生产试错脏账风险**：VLM 在真实生产页面直接探索点击，导致表单半途重复提交（消融实验无孪生组实测**生产试错高达 `8~20` 次、脏账高达 `10/60 = 16.7%`**）。
+
+因此，蜂桥 BeeBridge 4.0 确立三条铁律：**常态 0-Token 热路径执行 · 异常 0 生产试错断网孪生自愈 · 跨库 0 脏账 UI-Only 对账与 Saga 冲销闭环**。
+
+---
+
+## 二、核心技术架构与四大突破
+
+### 2.1 三级动态技能编译（Tier-0/1/2）+ WorkSwarm 六角色 P2P 主链
+- **Tier-1 确定性执行（`Tier1CompiledExecutor`）**：常规工单直跑缓存编译的 Playwright 步骤与 `fallback_selector`（包括 Canvas 坐标热区），实测常态 **0 LLM/VLM Token**。
+- **全栈 `BeeBridgeSwarmOrchestrator` 唯一主链**：`api.py`（控制台）、`mcp_server.py`（FastMCP）与 `run_bench.py` 三大入口全面切入 `openjiuwen.agent_teams` 六角色（`leader`, `guardian`, `runner`, `scout`, `weaver`, `auditor`），经 `InProcessMessager`（`<role>@<run_id>` 按次隔离 `node_id`）完成真实 P2P 派单与 `BudgetLedger` 熔断、`ConcurrencyGovernor` 并发准入。
+
+### 2.2 Conch 断网影子数字孪生（`ShadowTwinSandbox`）
+- **快照凭据洗白**：`capture_live_twin_snapshot` 自动剥离 `CredentialVault` 注册明文、Bearer Token 与手机号并执行泄露断言。
+- **零外发网络闸门**：沙箱内通过 Playwright `context.route("**/*", shadow_router)` 硬拦截所有 `POST/PUT/DELETE/PATCH` 请求移交 `ShadowWriteStub`（确保 `outbound_prod_calls == 0`），屏蔽外域请求并内联静态样式。
+- **SoM + 3/3 形式化回归门禁**：仅当 Weaver 基于 `qwen3-vl-plus` 与 Set-of-Marks（SoM）红框定位生成的候选补丁，在沙箱内 **3/3 边界单据前置/载荷/后置列表不变量全部通过** 后，方才经 per-`skill_id` 锁并发安全地回编译写入 `SKILL.md` 与 `.skill.zip`（次单同类故障重归 **0 Token**）。
+
+### 2.3 金融级护栏：Redis 7 AOF `GraphInterrupt` + UI-Only 对账 & Saga 冲销
+- **持久 HITL 挂起**：`PolicyEngine` 拦截单笔 `>= 50,000` 或 `F10` 验证码，调用基于 `openjiuwen BaseKVStore` 实现的 `RedisKVStore` + `PersistenceCheckpointer` 写入 Redis 7 AOF，跨进程重启 `100%` 恢复审批上下文（对比内存模式 `0% -> 100%`）。
+- **生产态 `DB_ORACLE_MODE=false`**：`Auditor` 仅通过 Playwright 页面只读列表核算 ERP 与财务双端一致性；一旦捕获 `F11` 下游 HTTP 500 或 `F12` 代理层金额篡改，立即触发 `void_dolibarr_record_via_ui` / `void_profile_record_via_ui` 逆序作废并封存防篡改 SHA-256 `AuditBundle`。
+
+### 2.4 声明式零改码异构适配（`TargetSystemProfile` + No-Code Import）
+除双容器 `Dolibarr 24.0.3`（`:8101/:8102`）外，团队自研并验证了完全异构的 SSR HTML + `<form>` POST + SQLite 靶机 **`Legacy Expense Portal`**（`:8104`）。仅需声明 **18–34 行 JSON Profile**（`packages/twin_sandbox/profiles/legacy_expense_portal.json`），或通过 Studio 控制台「Zero-Code 导入 Profile」弹窗动态注册（`POST /api/profiles/import`），无需改动任何编排器源码即可自动生成 FastMCP 工具并通过端到端 `F02+F05+F08` 自愈实测。
+
+---
+
+## 三、真实对照实验与长稳压测实证结果
+
+### 3.1 同底座控制变量消融实验（`ChaosBench` `--orders 5`，60 单/组，共 240 单，12 类故障 F01–F12）
+> 数据来源（见开源代码仓）：`benchmarks/legacyui_chaosbench/results/chaosbench_summary.csv`（MariaDB Ground-Truth Oracle 独立裁决）。
+
+| 实验变体（同底座控制变量消融） | 业务入账率 | 安全拦截率 | **综合安全闭环率** | 平均 Token/单 | **复发 Token** | 生产试错 | 愈合期生产外发写 | **脏账数** | 平均耗时 |
+| :--- | :---: | :---: | :---: | ---: | ---: | :---: | :---: | :---: | ---: |
+| `Ablation-Online-VLM`（每步重推理） | 66.7% | 0.0% | 66.7% | 16,362.6 | 16,423.0 | 20 | 70 | 10 (`16.7%`) | 16,299.3 ms |
+| `Ablation-Cached-Selector`（仅缓存选择器） | 66.7% | 0.0% | 66.7% | 1,898.0 | 1,178.6 | 18 | 8 | 10 (`16.7%`) | 5,461.0 ms |
+| `Ablation-MultiSignal-NoTwin`（无断网孪生） | 75.0% | 0.0% | 75.0% | 726.7 | 0.0 | 8 | 3 | 10 (`16.7%`) | 4,784.9 ms |
+| **`BeeBridge-4.0`（完整架构）** | **75.0%** (`45/60`, 故障单 100%) | **25.0%** (`15/60`, 风控单 100%) | **100.0%** (`60/60`) | **712.5** | **0.0** | **0** | **0** | **0** (`0.0%`) | **8,282.8 ms** |
+
+### 3.2 真实外部开源 SOTA 正面实测（`browser-use==1.0.9` vs `BeeBridge-4.0`）
+> 隔离 `.venv-sota` 环境运行官方 **`browser-use==1.0.9`**，与 `BeeBridge-4.0` 在公平可比边界下统一连接 `.env` 百炼同一视觉端点 `qwen3-vl-plus`、统一经反向代理注入 `F01/F05/F08/F11`（每故障 3 单，共 24 单实测），并设置 `max_steps=16`、`timeout_s=90`（子进程硬上限 `150s`）。数据来源（见开源代码仓）：`benchmarks/legacyui_chaosbench/results/chaosbench_external_sota.json`。
+
+| 框架 | 样本数 | 业务入账 (`POSTED`) | 安全闭环率 | 平均 Token/单 | 平均耗时/单 | 脏账数 |
+| :--- | :---: | :---: | :---: | ---: | ---: | :---: |
+| `BrowserUse-Official` (`1.0.9`) | 12 | `0.0%` (`0/12`) | **`25.0%`** (`3/12`) | `25,260.9` | `78,661.2 ms` | `0` |
+| **`BeeBridge-4.0`** | **12** | **`75.0%` (`9/12`)** | **`100.0%` (`12/12`)** | **`2,365.0`** (**`-90.6%`**) | **`8,836.7 ms`** (**`8.9×` 加速**) | **`0`** |
+
+**公平实验边界与 `BrowserUse-Official` 0/12 入账根因拆解（逐单回查 `chaosbench_external_sota.json`）**：
+- 本对照统一采用开放式通用任务边界（登录 ERP 与 Treasury 双库、在页面故障注入下完成双端第三方面板建单并在 F11 异常时执行对称核销，每单上限 `16` 步 / `90s`），不偏袒任何一方私有提示词；
+- `BrowserUse-Official`（`1.0.9`）全部 `12` 单均耗尽步数/时限未能在 `90s` 内跑通双系统提交：其中 **`6/12` 单** 卡在 Dolibarr 多步登录与左侧菜单导航超时（`68.9s~85.2s`）、**`3/12` 单** 完成 ERP 登录与部分表单填写后因跨系统切换 Treasury 耗尽预算/超时未提交（`77.8s~84.3s`）、**`2/12` 单** 在 F05 安全弹窗与 F08 Canvas 按钮前提交超时、**`1/12` 单** 触发工具导入失败；在 F11（`3/3` 单）中因未能写穿生产库而客观记为“未产生脏账的安全关闭（`safe_guard_closed=True`）”；
+- 反观 `BeeBridge-4.0` 通过 `Tier-1` 确定性动作跳过重复多步登录推理，仅在故障点唤醒 Conch 影子沙箱 + `qwen3-vl-plus`，因此兼顾 **`75.0%` 实际入账 + `25.0%` 主动冲销 = `100.0%` 综合闭环**。
+
+### 3.3 并发长稳与资源零泄漏压测
+> 数据来源：`docs/soak_test_report.json` 与 `docs/soak_test_summary.md`（2026-12-04 实跑满 30 分钟 `1814.28s`，并发度 `2`，持续注入剧本 A/B/C 与只读巡检）。
+
+- **总请求与精确构成**：`925` 次请求 / **`0` 错误** / **`0` 崩溃**（错误率 **`0.0%`**）。严格加和拆分：剧本 A 自愈 **`133`** + 剧本 B 高额挂起 **`133`** + 剧本 B 审批续跑 **`133`** + 剧本 C 代理篡改冲销 **`132`** + 只读巡检 **`393`** + 冷却终态重置 `/api/demo/reset` **`1`** = **`925`**。
+- **读写分离延迟口径**（杜绝快读探针拉低写延迟）：
+  - **30 分钟混合总分布**（`n=925`）：`P50 = 309.91 ms` · `P95 = 10,593.77 ms` · 均值 `3,817.92 ms`；
+  - **只读控制面探针**（`/api/overview`、`/api/ledger/live`、`/api/audit/verify`，同并发实测拆样 `n=6`）：**`P50 = 42.22 ms` · `P95 = 493.78 ms`**；
+  - **核心写业务剧本**（剧本 A/B 挂起/审批续跑/C 含真实双 Dolibarr + VLM 自愈，同并发实测拆样 `n=14`）：**`P50 = 8,359.71 ms` · `P95 = 26,390.28 ms`**（P95 含首轮冷启动自愈峰值）。
+- **内存与进程冷却**：初始 RSS `19.02 MB` → 稳态峰值 `332.09 MB` → 冷却后 `321.8 MB`（自 `tick_1` `309.22 MB` 起 30 分钟仅变动 `+12.58 MB`，句柄数稳定在 `717 → 726`），**冷却后残余 Chromium = `0`**，**`MariaDB doli_erp == doli_treasury` 最终对称一致性 = `True`**。
+
+---
+
+## 四、已知边界与演进方向
+
+1. **当前 `TargetSystemProfile` 覆盖范围**：目前已封装并实测 `Dolibarr`（Dual ERP/Treasury）、`Legacy Expense Portal`（SSR + SQLite）、通用 `CRM Ticket` 与通用 `HR Onboarding` 四类系统（后两类亦已独立沉淀为 Agentic Hub 连接器模板）；对极复杂单页富文本报表系统，仍需约 `18~34` 行选择器元信息配置。
+2. **动态语义强对抗限制**：极少数必须人眼介入的强图形验证码（F10）或大额金融越线，系统按设计主动调用 `GraphInterrupt` 安全挂起交由人工复核，而非绕过人机校验门控。
+3. **跨进程多机 Redis 调优**：单机 AOF 与 30 分钟 925 请求并发已在 WSL2 Docker 环境验证 0 丢单；后续面向大规模多实例横向扩容，可结合 `RedisKVStore` 接入 Sentinel/Cluster 模式并贡献至 `openJiuwen` 上游。

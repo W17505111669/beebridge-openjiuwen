@@ -1,0 +1,18 @@
+version: "1.0"
+token_budget:
+  default_limit: 50000
+  leader_reserve: 4000
+  scout_diagnose_max: 8000
+  weaver_heal_max: 18000
+  runner_exec_max: 12000
+  guardian_check_max: 4000
+  auditor_verify_max: 4000
+  abort_on_exhaustion: true
+concurrency:
+  max_concurrent_workflows: 4
+  max_concurrent_shadow_sandboxes: 2
+  max_concurrent_live_runners: 2
+safety_rails:
+  zero_outbound_during_weaver_heal: true
+  require_guardian_before_live_write: true
+  per_run_node_id_isolation: true

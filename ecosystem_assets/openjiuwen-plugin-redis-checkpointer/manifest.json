@@ -1,0 +1,14 @@
+{
+  "asset_type": "plugin",
+  "name": "openjiuwen-plugin-redis-checkpointer",
+  "version": "1.0.0",
+  "display_name": "Production RedisKVStore(BaseKVStore) & CheckpointerFactory('redis') Plugin",
+  "description": "Implements openjiuwen.core.foundation.store.base_kv_store.BaseKVStore over redis.asyncio with binary/text prefix tags, namespace isolation, pipelining, distributed locks, and CheckpointerFactory registration for GraphInterrupt survival across restarts.",
+  "openjiuwen_compatibility": {
+    "agent_core": ">=0.1.21",
+    "redis": ">=5.0.0",
+    "python": ">=3.11"
+  },
+  "license": "Apache-2.0",
+  "entrypoint": "openjiuwen_plugin_redis_checkpointer:register_redis_checkpointer_provider"
+}

@@ -1,0 +1,15 @@
+{
+  "repo_url": "TODO: <https://atomgit.com/YOUR_ORG/beebridge-openjiuwen>",
+  "demo_url": "TODO: <https://demo.beebridge.example.com>",
+  "agentic_hub_assets": {
+    "openjiuwen-connector-legacy-mcp": "TODO: <https://openjiuwen.hub.example.com/assets/openjiuwen-connector-legacy-mcp>",
+    "openjiuwen-plugin-redis-checkpointer": "TODO: <https://openjiuwen.hub.example.com/assets/openjiuwen-plugin-redis-checkpointer>",
+    "openjiuwen-plugin-conch-shadow-twin": "TODO: <https://openjiuwen.hub.example.com/assets/openjiuwen-plugin-conch-shadow-twin>",
+    "openjiuwen-swarmskill-self-healing-ops": "TODO: <https://openjiuwen.hub.example.com/assets/openjiuwen-swarmskill-self-healing-ops>"
+  },
+  "community_prs": {
+    "01_bugfix_pr_mcp_stdio_stdout_pollution": "TODO: <https://github.com/openJiuwen-ai/agent-core/pull/PENDING>",
+    "02_feature_pr_redis_base_kv_store": "TODO: <https://github.com/openJiuwen-ai/agent-core/pull/PENDING>",
+    "03_feature_rfc_shadow_sandbox_rail": "TODO: <https://github.com/openJiuwen-ai/jiuwenswarm/issues/PENDING>"
+  }
+}

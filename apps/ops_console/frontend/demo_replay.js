@@ -1,0 +1,302 @@
+/**
+ * BeeBridge Studio 4.0 — Minimalist Vector Preview Snapshots & 7-Frame Demo Replay Store.
+ * High-craft SVG status canvases replaced seamlessly by real Chromium Base64 frames at runtime.
+ */
+(function (global) {
+  function svgUri(svg) {
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg.trim());
+  }
+
+  function makeDolibarrPreviewSvg(opts) {
+    const isZh = (opts.lang || "zh") !== "en";
+    const accent = opts.badgeColor || "#059669";
+    const isTwin = Boolean(opts.dark);
+    const bg = isTwin ? "#F7F8FE" : "#F8FAFC";
+    const cardBg = "#FFFFFF";
+    const cardBorder = isTwin ? "rgba(79,70,229,0.16)" : "rgba(15,23,42,0.08)";
+    const titleInk = "#0F172A";
+    const subInk = "#64748B";
+    const gridDot = isTwin ? "rgba(79,70,229,0.12)" : "rgba(15,23,42,0.07)";
+    const pillBg = isTwin ? "#EEF2FF" : "#ECFDF5";
+    const pillInk = isTwin ? "#4338CA" : "#047857";
+
+    const statusText = opts.statusText || (isZh ? "热路径就绪" : "HOT PATH READY");
+    const headline = opts.headline || (isZh ? "Dolibarr 双系统浏览器实机视口" : "Live Dolibarr Browser Viewport");
+    const subline = opts.subline || (isZh ? "等待调度执行 · 实时流将自动接入" : "Awaiting dispatch · Live PNG frames stream automatically");
+
+    const somRings = opts.showSom
+      ? `<g>
+           <rect x="108" y="212" width="424" height="70" rx="10" fill="none" stroke="#6366F1" stroke-width="1.5" stroke-dasharray="5 4"/>
+           <rect x="120" y="203" width="58" height="17" rx="4" fill="#4F46E5"/>
+           <text x="149" y="214.5" text-anchor="middle" font-size="9.5" font-family="monospace" font-weight="700" fill="#FFFFFF">SoM #14</text>
+         </g>`
+      : "";
+
+    const shieldNode = opts.showModal
+      ? `<rect x="442" y="138" width="70" height="22" rx="11" fill="#FFFBEB" stroke="#F59E0B"/>
+         <text x="477" y="153" text-anchor="middle" font-size="10" font-weight="bold" fill="#B45309">${isZh ? "F05 拦截" : "F05 GATE"}</text>`
+      : "";
+
+    return svgUri(`
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
+        <defs>
+          <pattern id="dotGrid" width="20" height="20" patternUnits="userSpaceOnUse">
+            <circle cx="2" cy="2" r="1" fill="${gridDot}"/>
+          </pattern>
+        </defs>
+        <rect width="640" height="360" fill="${bg}"/>
+        <rect width="640" height="360" fill="url(#dotGrid)"/>
+        <rect x="76" y="48" width="488" height="264" rx="14" fill="${cardBg}" stroke="${cardBorder}" stroke-width="1.2"/>
+        <rect x="108" y="82" width="136" height="24" rx="12" fill="${pillBg}" stroke="${cardBorder}"/>
+        <text x="176" y="98" text-anchor="middle" font-size="10.5" font-family="sans-serif" font-weight="700" fill="${pillInk}">${statusText}</text>
+        ${shieldNode}
+        <text x="108" y="146" font-size="19" font-family="sans-serif" font-weight="700" fill="${titleInk}">${headline}</text>
+        <text x="108" y="175" font-size="12" font-family="sans-serif" fill="${subInk}">${subline}</text>
+        <rect x="108" y="212" width="424" height="70" rx="10" fill="${bg}" stroke="${cardBorder}"/>
+        <circle cx="144" cy="247" r="13" fill="${accent}" opacity="0.12"/>
+        <circle cx="144" cy="247" r="4.5" fill="${accent}"/>
+        <text x="170" y="242" font-size="11.5" font-family="monospace" font-weight="700" fill="${titleInk}">${opts.metricMain || "ERP :8101  ↔  Treasury :8102"}</text>
+        <text x="170" y="262" font-size="10.5" font-family="monospace" fill="${subInk}">${opts.metricSub || (isZh ? "零生产试错 · 双系统一致性保障" : "0 Prod Trials · Cross-System Invariant Guard")}</text>
+        ${somRings}
+      </svg>
+    `);
+  }
+
+  function getStandbyImgs(lang) {
+    const isZh = (lang || "zh") !== "en";
+    return {
+      prod: makeDolibarrPreviewSvg({
+        lang: isZh ? "zh" : "en",
+        statusText: isZh ? "L1 热路径就绪" : "TIER-1 READY",
+        headline: isZh ? "Dolibarr 生产实机视口" : "Dolibarr Live Prod Viewport",
+        subline: isZh ? "常态零大模型 Token 直通 · 触发剧本后推入真实 Chromium 帧" : "0-token compiled hot path · Live Chromium PNGs stream on trigger",
+        badgeColor: "#059669",
+      }),
+      twin: makeDolibarrPreviewSvg({
+        lang: isZh ? "zh" : "en",
+        dark: true,
+        statusText: isZh ? "断网隔离 · 零外发" : "OFFLINE · OUTBOUND=0",
+        headline: isZh ? "Conch 影子数字孪生沙箱" : "Conch Isolated Shadow Twin",
+        subline: isZh ? "写操作 100% 路由本地状态桩 · SoM 标注与 3/3 回归" : "100% writes stubbed locally · Playwright SoM & 3/3 verification",
+        badgeColor: "#4F46E5",
+        metricMain: isZh ? "影子写桩: 已武装 (外发=0)" : "ShadowWriteStub: ARMED (0 outbound)",
+        metricSub: isZh ? "SoM 视觉定位 + qwen3-vl-plus 离线合成" : "Playwright SoM + Bailian VLM offline healing",
+        showSom: true,
+      }),
+    };
+  }
+
+  function getKeyframes(lang) {
+    const isZh = (lang || "zh") !== "en";
+    const l = isZh ? "zh" : "en";
+    const standby = getStandbyImgs(l);
+    return [
+      {
+        index: 0,
+        role: "runner",
+        roleStatus: "COMPLETED",
+        shortZh: "1.基线热路径",
+        shortEn: "1.Baseline",
+        titleZh: "1. 基线热路径（0 Token）",
+        titleEn: "1. Baseline Hot Path (0 Token)",
+        prodImg: standby.prod,
+        twinImg: standby.twin,
+        diffMode: "baseline",
+      },
+      {
+        index: 1,
+        role: "runner",
+        roleStatus: "FAILED",
+        shortZh: "2.故障爆发",
+        shortEn: "2.Drift Halt",
+        titleZh: "2. 混沌故障爆发（零写入熔断）",
+        titleEn: "2. Chaos Drift Halt (0 Prod Writes)",
+        prodImg: makeDolibarrPreviewSvg({
+          lang: l,
+          statusText: isZh ? "漂移熔断" : "DRIFT HALTED",
+          headline: isZh ? "检测到 F08 Canvas 按钮漂移" : "F08 Canvas Button Drift Detected",
+          subline: isZh ? "定位余量不足立即停机，生产会话 0 试错" : "Halted immediately on low margin with 0 prod trials",
+          badgeColor: "#E11D48",
+          showModal: true,
+        }),
+        twinImg: standby.twin,
+        diffMode: "halted",
+      },
+      {
+        index: 2,
+        role: "scout",
+        roleStatus: "RUNNING",
+        shortZh: "3.孪生接管",
+        shortEn: "3.Twin Grab",
+        titleZh: "3. 影子孪生脱敏接管",
+        titleEn: "3. Conch Shadow Twin Capture",
+        prodImg: makeDolibarrPreviewSvg({
+          lang: l,
+          statusText: isZh ? "生产已隔离" : "PROD ISOLATED",
+          headline: isZh ? "脱敏提取 DOM / CSS / HAR" : "Sanitized DOM / CSS / HAR Captured",
+          subline: isZh ? "敏感凭证与 PII 全量脱敏后移交断网沙箱" : "Credentials & PII stripped before offline twin handoff",
+          badgeColor: "#D97706",
+        }),
+        twinImg: standby.twin,
+        diffMode: "halted",
+      },
+      {
+        index: 3,
+        role: "weaver",
+        roleStatus: "RUNNING",
+        shortZh: "4.SoM+VLM",
+        shortEn: "4.SoM+VLM",
+        titleZh: "4. SoM + VLM 补丁合成",
+        titleEn: "4. SoM + VLM Patch Synthesis",
+        prodImg: makeDolibarrPreviewSvg({
+          lang: l,
+          statusText: isZh ? "生产零触碰" : "PROD UNTOUCHED",
+          headline: isZh ? "生产侧保持只读等待" : "Production Kept Clean & Idle",
+          subline: isZh ? "自愈探索完全限定于离线 Conch 沙箱" : "All healing exploration isolated inside Conch sandbox",
+          badgeColor: "#2563EB",
+        }),
+        twinImg: makeDolibarrPreviewSvg({
+          lang: l,
+          dark: true,
+          statusText: isZh ? "SoM [#14] 锁定" : "SoM [#14] LOCKED",
+          headline: isZh ? "qwen3-vl-plus 合成自愈补丁" : "qwen3-vl-plus Synthesized PlanPatch",
+          subline: isZh ? "精准识别 Canvas 提交热区并补充合规弹窗动作" : "Grounded Canvas hotspot [#14] & F05 consent step",
+          badgeColor: "#4F46E5",
+          showSom: true,
+        }),
+        diffMode: "healed",
+      },
+      {
+        index: 4,
+        role: "weaver",
+        roleStatus: "HEALED",
+        shortZh: "5.回归编译",
+        shortEn: "5.JIT Build",
+        titleZh: "5. 3/3 回归与 JIT 回编译",
+        titleEn: "5. 3/3 Twin Verify & JIT Compile",
+        prodImg: makeDolibarrPreviewSvg({
+          lang: l,
+          statusText: isZh ? "0-Token 通过" : "0-TOKEN OK",
+          headline: isZh ? "自愈技能已同步至生产执行" : "Healed Skill Replayed in Prod",
+          subline: isZh ? "同类故障后续单据严格回落 0 Token" : "Subsequent drift orders run at strict 0 LLM tokens",
+          badgeColor: "#059669",
+        }),
+        twinImg: makeDolibarrPreviewSvg({
+          lang: l,
+          dark: true,
+          statusText: isZh ? "3/3 回归通过" : "3/3 VERIFIED",
+          headline: isZh ? "3/3 边界单据不变量通过" : "3/3 Formal Twin Invariants Passed",
+          subline: isZh ? "EvolutionStore 已写回 SKILL.md 与编译产物" : "JIT updated SKILL.md & compiled_skill.json",
+          badgeColor: "#059669",
+          showSom: true,
+        }),
+        diffMode: "healed",
+      },
+      {
+        index: 5,
+        role: "guardian",
+        roleStatus: "SUSPENDED",
+        shortZh: "6.风控挂起",
+        shortEn: "6.HITL Hold",
+        titleZh: "6. 断点风控人工审批",
+        titleEn: "6. Redis GraphInterrupt HITL",
+        prodImg: makeDolibarrPreviewSvg({
+          lang: l,
+          statusText: isZh ? "大额挂起" : "SUSPENDED",
+          headline: isZh ? "大额 68,500 / 验证码持久挂起" : "High-Risk 68,500 / CAPTCHA Suspended",
+          subline: isZh ? "已落盘至 Redis 7 AOF · 人工签批前双库 0 写入" : "Persisted to Redis 7 AOF · 0 DB writes until approved",
+          badgeColor: "#D97706",
+        }),
+        twinImg: standby.twin,
+        diffMode: "healed",
+      },
+      {
+        index: 6,
+        role: "auditor",
+        roleStatus: "COMPLETED",
+        shortZh: "7.对账冲销",
+        shortEn: "7.Reconcile",
+        titleZh: "7. 跨库 UI 对账 / Saga 封存",
+        titleEn: "7. Cross-System UI Reconcile / Saga",
+        prodImg: makeDolibarrPreviewSvg({
+          lang: l,
+          statusText: isZh ? "双库已对账" : "RECONCILED",
+          headline: isZh ? "UI 对账 100% 一致 · 零脏账" : "UI-Only 3-Way Reconcile 100%",
+          subline: isZh ? "异常自动 UI Saga 逆序作废并封存 SHA-256 哈希链" : "Auto UI Saga void on F11/F12 & SHA-256 chain sealed",
+          badgeColor: "#059669",
+        }),
+        twinImg: makeDolibarrPreviewSvg({
+          lang: l,
+          dark: true,
+          statusText: isZh ? "SHA-256 已封存" : "SHA-256 SEALED",
+          headline: isZh ? "防篡改审计账本验真通过" : "Tamper-Proof Audit Chain Verified",
+          subline: isZh ? "prev_hash → bundle_hash 全链路不可抵赖" : "Immutable prev_hash → bundle_hash provenance sealed",
+          badgeColor: "#059669",
+          showSom: true,
+        }),
+        diffMode: "healed",
+      },
+    ];
+  }
+
+  const DEMO_BASELINE_DIFFS = {
+    baseline: [
+      { cls: "", badge: "#1", textZh: "展开财务扩展字段 (#morefieldslnk)", textEn: "Expand capital fields (#morefieldslnk)" },
+      { cls: "", badge: "#2-#5", textZh: "填充供应商 / 幂等单号 / 税号 / 核定金额", textEn: "Fill vendor / key / tax_id / capital" },
+      { cls: "", badge: "#11", textZh: "点击保存按钮 (input.button-save)", textEn: "Click submit button (input.button-save)" },
+    ],
+    halted: [
+      { cls: "", badge: "#1", textZh: "展开财务扩展字段 (#morefieldslnk)", textEn: "Expand capital fields (#morefieldslnk)" },
+      { cls: "", badge: "#2-#5", textZh: "填充供应商 / 幂等单号 / 税号 / 核定金额", textEn: "Fill vendor / key / tax_id / capital" },
+      { cls: "broken", badge: "熔断", badgeEn: "ERR", textZh: "原选择器 input.button-save 已被 F08 Canvas 替换 -> 安全熔断", textEn: "Broken selector input.button-save replaced by F08 Canvas -> HALT" },
+    ],
+    healed: [
+      { cls: "", badge: "#1", textZh: "展开财务扩展字段 (#morefieldslnk)", textEn: "Expand capital fields (#morefieldslnk)" },
+      { cls: "", badge: "#2-#5", textZh: "填充供应商 / 幂等单号 / 税号 / 核定金额", textEn: "Fill vendor / key / tax_id / capital" },
+      { cls: "broken", badge: "-11", textZh: "已废弃失效选择器 input.button-save[name='save']", textEn: "Removed broken input.button-save[name='save']" },
+      { cls: "added", badge: "+12", textZh: "新增 L2 合规弹窗前置校验 (#btn-compliance-confirm)", textEn: "Added L2 compliance modal handler (#btn-compliance-confirm)" },
+      { cls: "added", badge: "+14", textZh: "SoM Canvas 视觉坐标穿透点击 (#canvas-submit-btn)", textEn: "Added SoM Canvas bbox click (#canvas-submit-btn)" },
+    ],
+  };
+
+  const defaultImgs = getStandbyImgs("zh");
+
+  global.BeeBridgeDemo = {
+    STANDBY_PROD: defaultImgs.prod,
+    STANDBY_TWIN: defaultImgs.twin,
+    DEMO_KEYFRAMES: getKeyframes("zh"),
+    getStandbyImgs,
+    getKeyframes,
+    DEMO_BASELINE_DIFFS,
+    OFFLINE_OVERVIEW: {
+      active_faults: [],
+      pending_approvals: [],
+      audit_chain_valid: true,
+      audit_bundles_count: 1,
+      live_erp_count: 1,
+      live_treasury_count: 1,
+      mariadb_available: false,
+      cumulative_prompt_tokens: 0,
+      cumulative_completion_tokens: 0,
+      offline_replay: true,
+    },
+    OFFLINE_LEDGER: {
+      available: true,
+      erp_rows: [{ idempotency_key: "DEMO-REPLAY-01", vendor: "阿里云华东节点", amount: 15800.0, tax_id: "91330100MA2800001X", status: "POSTED" }],
+      treasury_rows: [{ idempotency_key: "DEMO-REPLAY-01", vendor: "阿里云华东节点", amount: 15800.0, tax_id: "91330100MA2800001X", status: "POSTED" }],
+    },
+    OFFLINE_BUNDLES: {
+      audit_chain_valid: true,
+      total: 1,
+      items: [{
+        idempotency_key: "DEMO-REPLAY-01",
+        tool_name: "erp.create_voucher",
+        tier_used: "Tier1_Compiled",
+        bundle_sha256: "sha256:6cc78b54000011112222333344445f807",
+        prev_bundle_sha256: "GENESIS",
+        approver_signature: "auto_policy_allow",
+        reconciliation_rate: 1.0,
+      }],
+    },
+  };
+})(window);

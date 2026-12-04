@@ -1,31 +1,56 @@
-"""Step 9 示例：任意 openJiuwen 开发者 3 行代码接入 LegacyMCPSelfHealingRail 调用无接口老系统。"""
+"""openJiuwen 原生插件快速接入示例：3 行将无接口 Dolibarr ERP/Treasury 挂载为自愈 MCP Rail。"""
+from __future__ import annotations
+
 import asyncio
 import sys
+import tempfile
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from packages.openjiuwen_legacy_mcp.mcp_server import LegacyMCPServer, LegacyMCPSelfHealingRail
-from packages.openjiuwen_legacy_mcp.schemas import VirtualMCPToolSpec
+from packages.openjiuwen_legacy_mcp.dolibarr_adapter import (
+    ERP_DB_NAME,
+    TREASURY_DB_NAME,
+    delete_dolibarr_test_records,
+    ensure_legacy_stack_ready,
+)
+from packages.openjiuwen_legacy_mcp.mcp_server import BeeBridgeMCPGateway
+from packages.openjiuwen_legacy_mcp.rail import build_beebridge_rail_stack
 
 
 async def main() -> None:
-    server = LegacyMCPServer()
-    server.register_tool(
-        VirtualMCPToolSpec(
-            tool_name="erp.create_voucher",
-            description="在无接口老 ERP 中创建记账凭证（0 Token 热路径 + 改版孪生自愈）",
-            skill_id="erp-voucher-entry",
-            input_schema={"type": "object", "required": ["idempotency_key", "amount"]},
-            saga_compensate_tool="erp.void_voucher",
-        ),
-        lambda args: asyncio.sleep(0, result={"status": "POSTED", "idempotency_key": args["idempotency_key"], "token_used": 0}),
-    )
-    rail = LegacyMCPSelfHealingRail(server)
-    res = await rail.invoke("erp.create_voucher", {"idempotency_key": "VCH-DEMO-001", "amount": 12000.0})
-    print("MCP RAIL CALL RESULT:", res)
+    live = "--live" in sys.argv
+    with tempfile.TemporaryDirectory() as tmpdir:
+        gateway = BeeBridgeMCPGateway(runtime_dir=Path(tmpdir))
+        rails = build_beebridge_rail_stack(
+            skills_dir=gateway.skills_root,
+            policy_engine=gateway.policy_engine,
+            checkpointer=gateway.checkpointer,
+            memory_store=gateway.memory_store,
+            audit_ledger=gateway.audit_ledger,
+            evolution_store=gateway.evolver.evolution_store,
+        )
+        tools = [t["tool_name"] for t in gateway.legacy_server.list_tools()]
+        print("BEEBRIDGE RAILS:", {k: type(v).__name__ for k, v in rails.items()})
+        print("VIRTUAL MCP TOOLS:", tools)
+
+        if live:
+            ensure_legacy_stack_ready(wait_seconds=20.0)
+            key = f"QS-{uuid.uuid4().hex[:6].upper()}"
+            try:
+                res = await gateway.erp_create_voucher(
+                    idempotency_key=key,
+                    vendor="Quickstart-Dolibarr-Partner",
+                    amount=12000.0,
+                    tax_id="91330100MA28QS01",
+                )
+                print("LIVE DOLIBARR MCP RESULT:", res)
+            finally:
+                delete_dolibarr_test_records([key], ERP_DB_NAME)
+                delete_dolibarr_test_records([key], TREASURY_DB_NAME)
 
 
 if __name__ == "__main__":

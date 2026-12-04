@@ -1,0 +1,23 @@
+{
+  "schema_version": "openjiuwen-hub/v1",
+  "name": "openjiuwen-swarmskill-self-healing-ops",
+  "version": "1.0.0",
+  "kind": "SwarmSkill",
+  "display_name": "Self-Healing 6-Role SwarmOps Skill",
+  "description": "Reusable 6-role JiuwenSwarm / openJiuwen.agent_teams expert team package (Leader, Scout, Weaver, Runner, Guardian, Auditor) with InProcessMessager P2P handoffs, ConcurrencyGovernor admission control, BudgetLedger enforcement, and zero-outbound shadow verification protocol.",
+  "license": "Apache-2.0",
+  "homepage": "https://gitcode.com/openJiuwen/agent-core",
+  "runtime": {
+    "python": ">=3.11",
+    "openjiuwen_min": "0.1.5"
+  },
+  "entrypoints": {
+    "skill_md": "SKILL.md",
+    "team_spec": "team_spec.yaml",
+    "handoff_protocol": "handoff_protocol.json",
+    "budget_policy": "budget_policy.yaml",
+    "python_package": "openjiuwen_swarmskill_ops",
+    "skill_archive": "dist/self-healing-ops-v1.0.0.skill.zip"
+  },
+  "tags": ["swarmskill", "multi-agent", "p2p-messager", "self-healing", "hitl", "ops"]
+}

@@ -48,6 +48,9 @@ class CandidateMatch(BaseModel):
     attrs: Dict[str, str] = Field(default_factory=dict)
     total_score: float
     breakdown: Dict[str, float] = Field(default_factory=dict)
+    frame_index: int = 0
+    frame_selector: str = ""
+    bounding_box: Optional[Tuple[float, float, float, float]] = None
 
 
 class DisambiguationResult(BaseModel):
@@ -62,13 +65,63 @@ class DisambiguationResult(BaseModel):
 class SOPStep(BaseModel):
     step_id: int
     intent: str
-    action: Literal["goto", "fill", "fill_secret", "click", "check", "dismiss_modal", "assert"]
+    action: Literal[
+        "goto",
+        "login",
+        "fill",
+        "fill_secret",
+        "click",
+        "click_canvas",
+        "check",
+        "dismiss_modal",
+        "confirm_dialog",
+        "wait",
+        "assert",
+    ]
     selector: str = ""
+    fallback_selector: str = ""
+    frame_selector: str = ""
+    visual_bbox: Optional[Tuple[float, float, float, float]] = None
+    wait_for_selector: str = ""
     value_key: str = ""
     fingerprint: Optional[ElementFingerprint] = None
     pre_assertion: str = ""
     post_assertion: str = ""
     origin: Literal["baseline", "L1_healed", "L2_healed"] = "baseline"
+
+
+class TargetSystemProfile(BaseModel):
+    """通用老系统业务表单画像：解耦表单路径、写接口路由、字段映射与影子回放列表模板。"""
+
+    profile_id: str
+    display_name: str
+    entry_path: str
+    write_endpoint_paths: List[str] = Field(default_factory=list)
+    list_path: str
+    form_selector: str = "form"
+    expand_trigger_selector: str = ""
+    expand_row_selector: str = ""
+    save_hidden_field_name: str = "save"
+    save_hidden_field_value: str = "Submit"
+    idempotency_field_aliases: List[str] = Field(default_factory=lambda: ["idempotency_key"])
+    entity_field_aliases: List[str] = Field(default_factory=lambda: ["vendor"])
+    amount_field_aliases: List[str] = Field(default_factory=lambda: ["amount"])
+    secondary_field_aliases: List[str] = Field(default_factory=lambda: ["tax_id"])
+    list_table_id: str = "twin-records-table"
+    list_columns: List[str] = Field(
+        default_factory=lambda: ["AliasKey", "Entity", "Amount", "SecondaryID", "Status"]
+    )
+    base_url: str = ""
+    login_path: str = ""
+    login_username: str = ""
+    login_user_selector: str = "#username"
+    login_password_selector: str = "#password"
+    login_submit_selector: str = "button[type='submit'], input[type='submit']"
+    detail_url_pattern: str = ""
+    void_button_selector: str = ""
+    submit_button_selector: str = ""
+    receipt_selector: str = ""
+    field_selectors: Dict[str, str] = Field(default_factory=dict)
 
 
 class CompiledSkillSpec(BaseModel):
@@ -95,6 +148,13 @@ class TwinSnapshot(BaseModel):
     failed_step_id: int
     error_code: str
     sanitized_html: str
+    inline_css: str = ""
+    frame_html_map: Dict[str, str] = Field(default_factory=dict)
+    canvas_bitmaps: Dict[str, str] = Field(default_factory=dict)
+    screenshot_b64: str = ""
+    som_screenshot_b64: str = ""
+    som_marks: List[Dict[str, Any]] = Field(default_factory=list)
+    viewport: Dict[str, int] = Field(default_factory=lambda: {"width": 1280, "height": 800})
     accessibility_tree: List[Dict[str, Any]] = Field(default_factory=list)
     har_entries: List[HAREntry] = Field(default_factory=list)
     content_sha256: str = ""
@@ -117,8 +177,12 @@ class ExecutionTraceEvent(BaseModel):
     tier: ExecutionTier
     step_index: int
     token_used: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
     latency_ms: float = 0.0
     status: str
+    fault_code: Optional[str] = None
+    screenshot_b64: Optional[str] = None
     evidence: Dict[str, Any] = Field(default_factory=dict)
     timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 

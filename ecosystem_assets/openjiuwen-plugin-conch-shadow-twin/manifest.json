@@ -1,0 +1,14 @@
+{
+  "asset_type": "plugin",
+  "name": "openjiuwen-plugin-conch-shadow-twin",
+  "version": "1.0.0",
+  "display_name": "Conch Offline Shadow Digital Twin Sandbox for Web/GUI Agents",
+  "description": "Zero-trial offline Playwright shadow twin plugin: DOM/HAR sanitizer with zero-secret leak guard, network-isolated route() write stub asserting outbound_prod_calls == 0, Playwright SoM visual annotator, and N-case formal invariant verification gate.",
+  "openjiuwen_compatibility": {
+    "agent_core": ">=0.1.21",
+    "playwright": ">=1.48.0",
+    "python": ">=3.11"
+  },
+  "license": "Apache-2.0",
+  "entrypoint": "openjiuwen_plugin_conch_shadow_twin:ConchShadowTwinSandbox"
+}

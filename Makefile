@@ -1,4 +1,4 @@
-.PHONY: install up-target test bench e2e pack-submission
+.PHONY: install up-target test bench bench-4 e2e console chaos mcp pack-submission
 
 install:
 	pip install -e ".[full,dev]"
@@ -9,13 +9,25 @@ up-target:
 	bash scripts/healthcheck.sh
 
 test:
-	python3 -m unittest discover -s tests -v
+	pytest tests/ -v --timeout=120
 
 bench:
-	python3 benchmarks/legacyui_chaosbench/run_bench.py
+	python benchmarks/legacyui_chaosbench/run_bench.py --orders 3
+
+bench-4:
+	python benchmarks/legacyui_chaosbench/run_4_baselines.py --orders 3
 
 e2e:
-	python3 scripts/verify_e2e_demo.py
+	python scripts/verify_e2e_demo.py
+
+console:
+	uvicorn apps.ops_console.backend.api:app --host 127.0.0.1 --port 8100 --env-file .env
+
+chaos:
+	uvicorn apps.chaos_proxy.server:app --host 127.0.0.1 --port 8103
+
+mcp:
+	python -m packages.openjiuwen_legacy_mcp.mcp_server --transport streamable-http --host 127.0.0.1 --port 8120
 
 pack-submission:
-	python3 scripts/pack_submission.py
+	python scripts/pack_submission.py

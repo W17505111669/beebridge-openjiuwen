@@ -1,0 +1,18 @@
+{
+  "asset_type": "connector",
+  "name": "openjiuwen-connector-legacy-mcp",
+  "version": "1.0.0",
+  "display_name": "Zero-Code Legacy Web System -> Idempotent FastMCP Connector",
+  "description": "Converts declarative JSON TargetSystemProfiles of API-less legacy web apps into idempotent FastMCP tools with opaque credential-vault injection hooks and automatic Schema generation.",
+  "openjiuwen_compatibility": {
+    "agent_core": ">=0.1.21",
+    "mcp": ">=1.20.0",
+    "python": ">=3.11"
+  },
+  "license": "Apache-2.0",
+  "entrypoint": "openjiuwen_connector_legacy_mcp.server:LegacyMCPConnector",
+  "profiles": [
+    "profiles/generic_crm_ticket.json",
+    "profiles/generic_hr_onboarding.json"
+  ]
+}

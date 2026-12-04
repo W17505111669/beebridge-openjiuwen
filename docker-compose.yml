@@ -1,37 +1,94 @@
-version: "3.9"
-
 services:
   redis:
     image: redis:7-alpine
+    container_name: beebridge-redis
     command: ["redis-server", "--appendonly", "yes"]
     ports:
       - "6379:6379"
+    volumes:
+      - redis-data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 5
 
-  target-erp:
-    image: python:3.11-slim
-    working_dir: /app
-    volumes:
-      - .:/app
-    command: ["uvicorn", "apps.legacy_targets.erp_app:erp_app", "--host", "0.0.0.0", "--port", "8101"]
+  mariadb:
+    image: mariadb:10.11
+    container_name: beebridge-mariadb
+    environment:
+      - MARIADB_ROOT_PASSWORD=${MARIADB_ROOT_PASSWORD:-beebridge_root_2026}
+      - MARIADB_USER=${MARIADB_USER:-doli}
+      - MARIADB_PASSWORD=${MARIADB_PASSWORD:-doli_pass_2026}
+      - DOLIBARR_ERP_DB=${DOLIBARR_ERP_DB:-doli_erp}
+      - DOLIBARR_TREASURY_DB=${DOLIBARR_TREASURY_DB:-doli_treasury}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
     ports:
-      - "8101:8101"
+      - "33060:3306"
+    volumes:
+      - mariadb-data:/var/lib/mysql
+      - ./docker/mariadb-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 -uroot -p\"$$MARIADB_ROOT_PASSWORD\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
-  target-finance:
-    image: python:3.11-slim
-    working_dir: /app
-    volumes:
-      - .:/app
-    command: ["uvicorn", "apps.legacy_targets.erp_app:finance_app", "--host", "0.0.0.0", "--port", "8102"]
+  dolibarr-erp:
+    image: dolibarr/dolibarr:latest
+    container_name: beebridge-dolibarr-erp
+    depends_on:
+      mariadb:
+        condition: service_healthy
     ports:
-      - "8102:8102"
+      - "8101:80"
+    environment:
+      - DOLI_INSTALL_AUTO=1
+      - DOLI_PROD=1
+      - DOLI_DB_TYPE=mysqli
+      - DOLI_DB_HOST=mariadb
+      - DOLI_DB_HOST_PORT=3306
+      - DOLI_DB_NAME=${DOLIBARR_ERP_DB:-doli_erp}
+      - DOLI_DB_USER=${MARIADB_USER:-doli}
+      - DOLI_DB_PASSWORD=${MARIADB_PASSWORD:-doli_pass_2026}
+      - DOLI_ADMIN_LOGIN=${DOLIBARR_ADMIN_USER:-admin}
+      - DOLI_ADMIN_PASSWORD=${DOLIBARR_ADMIN_PASSWORD:-BeeBridgeAdmin2026}
+      - DOLI_URL_ROOT=http://127.0.0.1:8101
+      - DOLI_COMPANY_NAME=StarSea_ERP
+      - DOLI_ENABLE_MODULES=Societe,Fournisseur,Commande,Facture
+      - PHP_INI_DATE_TIMEZONE=Asia/Shanghai
+    volumes:
+      - doli-erp-docs:/var/www/documents
+
+  dolibarr-treasury:
+    image: dolibarr/dolibarr:latest
+    container_name: beebridge-dolibarr-treasury
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    ports:
+      - "8102:80"
+    environment:
+      - DOLI_INSTALL_AUTO=1
+      - DOLI_PROD=1
+      - DOLI_DB_TYPE=mysqli
+      - DOLI_DB_HOST=mariadb
+      - DOLI_DB_HOST_PORT=3306
+      - DOLI_DB_NAME=${DOLIBARR_TREASURY_DB:-doli_treasury}
+      - DOLI_DB_USER=${MARIADB_USER:-doli}
+      - DOLI_DB_PASSWORD=${MARIADB_PASSWORD:-doli_pass_2026}
+      - DOLI_ADMIN_LOGIN=${DOLIBARR_ADMIN_USER:-admin}
+      - DOLI_ADMIN_PASSWORD=${DOLIBARR_ADMIN_PASSWORD:-BeeBridgeAdmin2026}
+      - DOLI_URL_ROOT=http://127.0.0.1:8102
+      - DOLI_COMPANY_NAME=StarSea_Treasury
+      - DOLI_ENABLE_MODULES=Societe,Banque,Facture
+      - PHP_INI_DATE_TIMEZONE=Asia/Shanghai
+    volumes:
+      - doli-treasury-docs:/var/www/documents
 
   chaos-proxy:
-    image: python:3.11-slim
+    build: .
+    container_name: beebridge-chaos-proxy
     working_dir: /app
     volumes:
       - .:/app
@@ -39,19 +96,65 @@ services:
     ports:
       - "8103:8103"
 
-  ops-console:
-    image: python:3.11-slim
+  legacy-expense-portal:
+    build: .
+    container_name: beebridge-expense-portal
     working_dir: /app
     volumes:
       - .:/app
     environment:
+      - EXPENSE_PORTAL_USER=${EXPENSE_PORTAL_USER:-finance_ops}
+      - EXPENSE_PORTAL_PASSWORD=${EXPENSE_PORTAL_PASSWORD:-ExpensePass2026!}
+    command: ["python", "-m", "apps.legacy_expense_portal.server", "--host", "0.0.0.0", "--port", "8104"]
+    ports:
+      - "8104:8104"
+
+  ops-console:
+    build: .
+    container_name: beebridge-ops-console
+    working_dir: /app
+    volumes:
+      - .:/app
+    depends_on:
+      redis:
+        condition: service_healthy
+      mariadb:
+        condition: service_healthy
+    environment:
       - REDIS_URL=redis://redis:6379/0
-      - TARGET_ERP_URL=http://target-erp:8101
-      - TARGET_FINANCE_URL=http://target-finance:8102
+      - DOLIBARR_ERP_URL=http://dolibarr-erp:80
+      - DOLIBARR_TREASURY_URL=http://dolibarr-treasury:80
+      - DOLIBARR_ADMIN_USER=${DOLIBARR_ADMIN_USER:-admin}
+      - DOLIBARR_ADMIN_PASSWORD=${DOLIBARR_ADMIN_PASSWORD:-BeeBridgeAdmin2026}
+      - MARIADB_HOST=mariadb
+      - MARIADB_PORT=3306
+      - MARIADB_USER=${MARIADB_USER:-doli}
+      - MARIADB_PASSWORD=${MARIADB_PASSWORD:-doli_pass_2026}
+      - DOLIBARR_ERP_DB=${DOLIBARR_ERP_DB:-doli_erp}
+      - DOLIBARR_TREASURY_DB=${DOLIBARR_TREASURY_DB:-doli_treasury}
+      - CHAOS_PROXY_URL=http://chaos-proxy:8103
+      - CREDENTIAL_VAULT_KEY=${CREDENTIAL_VAULT_KEY:-beebridge_dev_vault_master_key_change_in_prod}
+      - OPS_CONSOLE_API_KEY=${OPS_CONSOLE_API_KEY:-beebridge_console_dev_token_2026}
+      - OPS_CONSOLE_CORS_ORIGINS=${OPS_CONSOLE_CORS_ORIGINS:-http://127.0.0.1:8100,http://localhost:8100}
+      - DB_ORACLE_MODE=${DB_ORACLE_MODE:-false}
+      - PUBLIC_DEMO_MODE=${PUBLIC_DEMO_MODE:-false}
+      - DEMO_RATE_LIMIT_PER_MIN=${DEMO_RATE_LIMIT_PER_MIN:-12}
+      - MAX_CONCURRENT_BROWSERS=${MAX_CONCURRENT_BROWSERS:-2}
+      - LEGACY_EXPENSE_PORTAL_URL=http://legacy-expense-portal:8104
+      - EXPENSE_PORTAL_USER=${EXPENSE_PORTAL_USER:-finance_ops}
+      - EXPENSE_PORTAL_PASSWORD=${EXPENSE_PORTAL_PASSWORD:-ExpensePass2026!}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+      - LLM_BASE_URL=${LLM_BASE_URL:-}
+      - LLM_MODEL_NAME=${LLM_MODEL_NAME:-qwen-plus}
+      - VLM_API_KEY=${VLM_API_KEY:-}
+      - VLM_BASE_URL=${VLM_BASE_URL:-}
+      - VLM_MODEL_NAME=${VLM_MODEL_NAME:-qwen3-vl-plus}
     command: ["uvicorn", "apps.ops_console.backend.api:app", "--host", "0.0.0.0", "--port", "8100"]
     ports:
       - "8100:8100"
-    depends_on:
-      - redis
-      - target-erp
-      - target-finance
+
+volumes:
+  redis-data:
+  mariadb-data:
+  doli-erp-docs:
+  doli-treasury-docs:

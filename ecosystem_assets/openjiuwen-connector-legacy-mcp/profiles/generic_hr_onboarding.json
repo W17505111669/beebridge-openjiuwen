@@ -1,0 +1,24 @@
+{
+  "profile_id": "generic-hr-onboarding",
+  "display_name": "Generic Internal HR Payroll & Onboarding Approval Portal",
+  "base_url": "http://127.0.0.1:9102",
+  "login_path": "/sso/login",
+  "entry_path": "/hr/allowance/new.html",
+  "write_endpoint_paths": ["/hr/allowance/create"],
+  "list_path": "/hr/allowance/records.html",
+  "form_selector": "form#hr-allowance-form",
+  "submit_button_selector": "#btn-hr-save",
+  "void_button_selector": "#btn-hr-cancel",
+  "field_selectors": {
+    "idempotency_key": "#req_no",
+    "entity_name": "#employee_name",
+    "amount": "#grant_amount",
+    "reference_code": "#cost_center"
+  },
+  "idempotency_field_aliases": ["req_no", "idempotency_key"],
+  "entity_field_aliases": ["employee_name", "entity_name"],
+  "amount_field_aliases": ["grant_amount", "amount"],
+  "secondary_field_aliases": ["cost_center", "reference_code"],
+  "list_table_id": "hr-allowance-table",
+  "list_columns": ["ReqNo", "Employee", "GrantAmount", "CostCenter", "Status"]
+}

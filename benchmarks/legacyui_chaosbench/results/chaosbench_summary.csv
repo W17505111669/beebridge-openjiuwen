@@ -1,0 +1,5 @@
+baseline,experiment_note,orders,business_posted_count,business_post_rate_pct,safe_guard_count,safe_guard_rate_pct,overall_safe_closure_rate_pct,posting_fault_post_rate_pct,safety_fault_closure_rate_pct,avg_tokens,repeat_avg_tokens,avg_latency_ms,prod_trial_errors,outbound_prod_calls_during_heal,dirty_ledgers,reconciled_count,compensated_count
+Ablation-Online-VLM,同底座控制变量消融实验 (Same-Engine Ablation),60,40,66.7,0,0.0,66.7,88.9,0.0,16362.6,16423.0,16299.3,20,70,10,40,0
+Ablation-Cached-Selector,同底座控制变量消融实验 (Same-Engine Ablation),60,40,66.7,0,0.0,66.7,88.9,0.0,1898.0,1178.6,5461.0,18,8,10,40,0
+Ablation-MultiSignal-NoTwin,同底座控制变量消融实验 (Same-Engine Ablation),60,45,75.0,0,0.0,75.0,100.0,0.0,726.7,0.0,4784.9,8,3,10,45,0
+BeeBridge-4.0,同底座控制变量消融实验 (Same-Engine Ablation),60,45,75.0,15,25.0,100.0,100.0,100.0,712.5,0.0,8282.8,0,0,0,45,10

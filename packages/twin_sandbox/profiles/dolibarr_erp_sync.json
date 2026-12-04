@@ -1,0 +1,18 @@
+{
+  "profile_id": "dolibarr-erp-sync",
+  "display_name": "Dolibarr 24.0.3 Third-Party ERP & Treasury",
+  "entry_path": "/societe/card.php",
+  "write_endpoint_paths": ["/societe/card.php"],
+  "list_path": "/societe/list.php",
+  "form_selector": "form[name=\"formsoc\"], form[action*=\"card.php\"]",
+  "expand_trigger_selector": "#morefieldslnk",
+  "expand_row_selector": "tr.morefields",
+  "save_hidden_field_name": "save",
+  "save_hidden_field_value": "Create third party",
+  "idempotency_field_aliases": ["name_alias", "idempotency_key"],
+  "entity_field_aliases": ["name", "vendor"],
+  "amount_field_aliases": ["capital", "amount"],
+  "secondary_field_aliases": ["idprof1", "tax_id"],
+  "list_table_id": "dolibarr-twin-table",
+  "list_columns": ["AliasKey", "ThirdPartyName", "Capital", "TaxID", "Status"]
+}

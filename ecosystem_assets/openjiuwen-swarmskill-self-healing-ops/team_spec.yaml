@@ -1,0 +1,59 @@
+team_name: self-healing-ops-swarm
+display_name: Self-Healing 6-Role Operations SwarmSkill
+version: "1.0.0"
+progressive_tool_exposure: true
+token_budget: 50000
+members:
+  - role: leader
+    member_id: leader
+    persona: Leader Coordinator
+    responsibility: Decomposes incoming operational tasks, assigns the execution DAG, monitors BudgetLedger headroom, and emits the final completion status.
+    scope: global_coordination
+    allowed_tools:
+      - plan.decompose_task
+      - policy.check_budget
+    parallel_workers: 1
+  - role: scout
+    member_id: scout
+    persona: Fault & Anomaly Scout
+    responsibility: Diagnoses selector drift, schema mismatches, network timeouts, or UI regressions when the deterministic runner hits a fault.
+    scope: failure_diagnosis
+    allowed_tools:
+      - telemetry.inspect_failure
+      - dom.capture_context
+    parallel_workers: 1
+  - role: weaver
+    member_id: weaver
+    persona: Shadow Twin Skill Weaver
+    responsibility: Synthesizes candidate selector/workflow patches and validates them offline inside an isolated shadow sandbox before touching production.
+    scope: offline_twin_repair
+    allowed_tools:
+      - sandbox.run_shadow_verify
+      - skill.compile_patch
+    parallel_workers: 1
+  - role: runner
+    member_id: runner
+    persona: Deterministic Execution Runner
+    responsibility: Executes compiled deterministic skills against the live target system and routes failed steps to Scout + Weaver via P2P handoff.
+    scope: production_execution
+    allowed_tools:
+      - ops.execute_compiled_skill
+    parallel_workers: 1
+  - role: guardian
+    member_id: guardian
+    persona: Risk & HITL Guardian
+    responsibility: Enforces idempotency, financial/privileged thresholds, and GraphInterrupt human approval suspension before irreversible mutations.
+    scope: policy_and_hitl
+    allowed_tools:
+      - guardrail.evaluate_risk
+      - checkpointer.suspend_hitl
+    parallel_workers: 1
+  - role: auditor
+    member_id: auditor
+    persona: Post-Write & Ledger Auditor
+    responsibility: Verifies post-execution cross-system consistency and triggers deterministic compensation when partial writes diverge.
+    scope: reconciliation_and_audit
+    allowed_tools:
+      - audit.verify_cross_system
+      - audit.compensate_divergence
+    parallel_workers: 1

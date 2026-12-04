@@ -1,0 +1,18 @@
+{
+  "profile_id": "internal-expense-ticket",
+  "display_name": "Generic Internal Expense Reimbursement Ticket Portal",
+  "entry_path": "/expense/submit.html",
+  "write_endpoint_paths": ["/expense/api/submit"],
+  "list_path": "/expense/ledger.html",
+  "form_selector": "form#expense-ticket-form",
+  "expand_trigger_selector": "#toggle-cost-center",
+  "expand_row_selector": ".cost-center-row",
+  "save_hidden_field_name": "submit_action",
+  "save_hidden_field_value": "Submit Expense Ticket",
+  "idempotency_field_aliases": ["ticket_ref", "idempotency_key"],
+  "entity_field_aliases": ["applicant", "vendor"],
+  "amount_field_aliases": ["reimburse_total", "amount"],
+  "secondary_field_aliases": ["department_code", "tax_id"],
+  "list_table_id": "expense-ledger-table",
+  "list_columns": ["TicketRef", "Applicant", "TotalAmount", "DeptCode", "Status"]
+}

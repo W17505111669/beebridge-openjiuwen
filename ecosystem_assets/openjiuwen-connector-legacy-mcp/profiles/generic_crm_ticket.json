@@ -1,0 +1,24 @@
+{
+  "profile_id": "generic-crm-ticket",
+  "display_name": "Generic Legacy CRM Support & Rebate Ticket Portal",
+  "base_url": "http://127.0.0.1:9101",
+  "login_path": "/auth/login",
+  "entry_path": "/crm/ticket/new.html",
+  "write_endpoint_paths": ["/crm/ticket/submit"],
+  "list_path": "/crm/ticket/list.html",
+  "form_selector": "form#crm-ticket-form",
+  "submit_button_selector": "#btn-crm-submit",
+  "void_button_selector": "#btn-crm-void",
+  "field_selectors": {
+    "idempotency_key": "#ticket_ref",
+    "entity_name": "#customer_org",
+    "amount": "#credit_amount",
+    "reference_code": "#contract_code"
+  },
+  "idempotency_field_aliases": ["ticket_ref", "idempotency_key"],
+  "entity_field_aliases": ["customer_org", "entity_name"],
+  "amount_field_aliases": ["credit_amount", "amount"],
+  "secondary_field_aliases": ["contract_code", "reference_code"],
+  "list_table_id": "crm-ticket-table",
+  "list_columns": ["TicketRef", "CustomerOrg", "CreditAmount", "ContractCode", "Status"]
+}
