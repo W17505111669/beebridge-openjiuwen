@@ -1,6 +1,6 @@
 {
   "title": "openJiuwen (agent-core + JiuwenSwarm) 接入前后量化收益实证报告",
-  "generated_at": "2026-12-04T01:52:42.573232+00:00",
+  "generated_at": "2026-12-04T07:32:58.943358+00:00",
   "data_sources": [
     "benchmarks/legacyui_chaosbench/results/chaosbench_summary.csv",
     "benchmarks/legacyui_chaosbench/results/chaosbench_external_sota.json",
@@ -8,12 +8,12 @@
     "packages/twin_sandbox/profiles/*.json"
   ],
   "key_metrics": {
-    "repeat_tokens_before": 16423.0,
+    "repeat_tokens_before": 5956.4,
     "repeat_tokens_after": 0.0,
     "repeat_tokens_drop_pct": 100.0,
-    "ablation_avg_tokens_before": 16362.6,
-    "ablation_avg_tokens_after": 712.5,
-    "ablation_token_reduction_pct": 95.6,
+    "ablation_avg_tokens_before": 5955.7,
+    "ablation_avg_tokens_after": 713.0,
+    "ablation_token_reduction_pct": 88.0,
     "sota_token_reduction_pct": 90.6,
     "sota_speedup_x": 8.9,
     "dirty_rate_before_pct": 16.7,
@@ -29,16 +29,16 @@
     {
       "dimension": "故障自愈后复发单均 Token 消耗",
       "openjiuwen_component": "agent-core EvolutionStore + SkillUseRail (JIT 0-Token)",
-      "without_openjiuwen": "16,423.0 tokens/单",
+      "without_openjiuwen": "5,956.4 tokens/单",
       "with_openjiuwen": "0.0 tokens/单",
       "improvement": "-100.0%（复发 0-Token 直通）"
     },
     {
       "dimension": "240 单同底座消融均单 Token 消耗",
       "openjiuwen_component": "EvolutionStore + Conch Shadow Twin + JiuwenSwarm",
-      "without_openjiuwen": "16,362.6 tokens/单",
-      "with_openjiuwen": "712.5 tokens/单",
-      "improvement": "-95.6%"
+      "without_openjiuwen": "5,955.7 tokens/单",
+      "with_openjiuwen": "713.0 tokens/单",
+      "improvement": "-88.0%"
     },
     {
       "dimension": "官方 browser-use 1.0.9 外部 SOTA 正面对照",

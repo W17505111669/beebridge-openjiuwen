@@ -2,7 +2,7 @@
 
 ## 1. 问题定义与设计原则
 传统企业大量老旧 ERP、财务系统缺失开放 REST API，仅能通过浏览器 UI 交互：
-- **脆弱 RPA 脚本**：遇到 DOM ID/类名随机漂移（F01）、同义文案替换（F02）、嵌套 iframe（F03）、合规/二次确认弹窗（F05/F06）或 `<canvas>` 自绘按钮（F08）即瘫痪。
+- **脆弱 RPA 脚本**：遇到 DOM ID/类名随机漂移（F01）、同义文案替换（F02）、表格列序调换（F03）、嵌套 iframe（F04）、合规/二次确认弹窗（F05/F06）或 `<canvas>` 自绘按钮（F08）即瘫痪。
 - **在线大模型 Agent 风险**：若直接在真实生产环境反复试错，不仅每单消耗上万 Token，且可能误点提交、绕过安全门控或造成跨库孤儿脏账。
 - **逻辑自洽约束（UI-Only 生产闭环）**：生产工作流默认 `DB_ORACLE_MODE=false`，禁止直连业务库读写，对账与 Saga 逆向作废全部经由真实浏览器 UI 完成；MariaDB 直连仅作为评测真值裁判（Ground-Truth Oracle）与污染清理工具使用。
 
@@ -36,15 +36,15 @@
 
 | 消融变体 | 订单数 | 业务入账率 | 安全拦截闭环率 | 综合安全闭环率 | F01–F09 入账率 | F10–F12 闭环率 | 均值 Token | 复发均值 Token | 均值耗时 (ms) | 生产在线试错 | 孪生外发写 | 脏账数 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `Ablation-Online-VLM` | 60 | 66.7% (40/60) | 0.0% (0/60) | **66.7%** | 88.9% | 0.0% | 16,362.6 | 16,423.0 | 16,299.3 | 20 | 70 | 10 |
-| `Ablation-Cached-Selector` | 60 | 66.7% (40/60) | 0.0% (0/60) | **66.7%** | 88.9% | 0.0% | 1,898.0 | 1,178.6 | 5,461.0 | 18 | 8 | 10 |
-| `Ablation-MultiSignal-NoTwin` | 60 | 75.0% (45/60) | 0.0% (0/60) | **75.0%** | 100.0% | 0.0% | 726.7 | 0.0 | 4,784.9 | 8 | 3 | 10 |
-| **`BeeBridge-4.0`** | **60** | **75.0% (45/60)** | **25.0% (15/60)** | **100.0%** | **100.0%** | **100.0%** | **712.5** | **0.0** | **8,282.8** | **0** | **0** | **0** |
+| `Ablation-Online-VLM` | 60 | 66.7% (40/60) | 0.0% (0/60) | **66.7%** | 88.9% | 0.0% | 5,955.7 | 5,956.4 | 8,587.8 | 40 | 25 | 10 |
+| `Ablation-Cached-Selector` | 60 | 66.7% (40/60) | 0.0% (0/60) | **66.7%** | 88.9% | 0.0% | 3,080.2 | 2,359.3 | 6,529.9 | 28 | 13 | 10 |
+| `Ablation-MultiSignal-NoTwin` | 60 | 75.0% (45/60) | 0.0% (0/60) | **75.0%** | 100.0% | 0.0% | 726.4 | 0.0 | 5,103.7 | 8 | 3 | 10 |
+| **`BeeBridge-4.0`** | **60** | **75.0% (45/60)** | **25.0% (15/60)** | **100.0%** | **100.0%** | **100.0%** | **713.0** | **0.0** | **8,564.1** | **0** | **0** | **0** |
 
 ### 3.3 关键消融结论
-1. **生产零在线试错与断网零外发**：仅开启多信号或缓存但不启用 `ShadowTwinSandbox` 时，`Ablation-Online-VLM`（20 次试错 / 70 次自愈外发写）、`Ablation-Cached-Selector`（18 次 / 8 次）与 `Ablation-MultiSignal-NoTwin`（8 次 / 3 次）均在真实生产会话探索或误触 F10 验证码；`BeeBridge-4.0` 全部修复与 `3/3` 回归在断网影子孪生闭环，两项指标均保持 **0**。
-2. **JIT 回编译复利效应**：`Ablation-Online-VLM` 每次执行仍需 **16,423.0 Token**，`Ablation-Cached-Selector` 在 F05/F06/F08 仍耗 **1,178.6 Token**；`BeeBridge-4.0` 自第 2 单起直接命中回编译后的静态 Playwright 技能，复发均值严格为 **0.0 Token**。
-3. **100% 安全防守闭环（UI-Only 对账 + Saga）**：F10 验证码下仅 `BeeBridge-4.0` 自动挂起至 `PENDING_APPROVAL`（5/5）；F11/F12 下其余 3 组各产生 **10 笔**跨库脏账，而 `BeeBridge-4.0` 通过 UI-Only 对账与 UI Saga 逆向作废（10/10 补偿）实现 **0 脏账**。由于默认 `DB_ORACLE_MODE=false` 改由真实浏览器只读对账，平均延迟略增至 `8,282.8 ms`，换取生产对账零 DB 直连依赖。
+1. **生产零在线试错与断网零外发**：仅开启多信号或缓存但不启用 `ShadowTwinSandbox` 时，`Ablation-Online-VLM`（40 次试错 / 25 次自愈外发写）、`Ablation-Cached-Selector`（28 次 / 13 次）与 `Ablation-MultiSignal-NoTwin`（8 次 / 3 次）均在真实生产会话探索或误触 F10 验证码；`BeeBridge-4.0` 全部修复与 `3/3` 回归在断网影子孪生闭环，两项指标均保持 **0**。
+2. **冷/热分层与 JIT 回编译复利效应**：`Ablation-Online-VLM` 每次复发仍需 **5,956.4 Token**，`Ablation-Cached-Selector` 在多步/弹窗改版仍耗 **2,359.3 Token**；`BeeBridge-4.0` 仅 3 单首次冷自愈耗 `13,800~14,623 Token`，通过 3/3 门禁回编译写入 `.skill.zip` 后，其余 **57/60 单及全部复发单据回落至 0.0 Token**，均值摊薄至 **`713.0 Token`**。
+3. **100% 安全防守闭环（UI-Only 对账 + Saga）**：F10 验证码下仅 `BeeBridge-4.0` 自动挂起至 `PENDING_APPROVAL`（5/5）；F11/F12 下其余 3 组各产生 **10 笔**跨库脏账，而 `BeeBridge-4.0` 通过 UI-Only 对账与 UI Saga 逆向作废（10/10 补偿）实现 **0 脏账**。由于默认 `DB_ORACLE_MODE=false` 改由真实浏览器只读对账，平均延迟略增至 `8,564.1 ms`，换取生产对账零 DB 直连依赖。
 
 ### 3.4 真实外部开源 SOTA 正面实测对照（`browser-use==1.0.9` vs `BeeBridge-4.0`）
 - **方法与公平性**：为避免与主环境 `openjiuwen-0.1.21` 依赖冲突，在隔离虚拟环境 `.venv-sota` 安装官方 `browser-use==1.0.9`，经 `apps/chaos_proxy/http_reverse_proxy.py` 将同款 F01/F05/F08 网页篡改与 F11 下游 HTTP 500 注入 Dolibarr `:8101/:8102` 代理端；双方统一接入 `.env` 同一百炼多模态模型 `qwen3-vl-plus`（`max_steps=18, timeout=90s`），由 MariaDB Ground-Truth Oracle 独立核验。
@@ -68,4 +68,4 @@
 - WorkSwarm 官方 MCP stdio 宿主机协同演示（`/evolve_list` + `.skill.zip`）：`scripts/demo_workswarm_host_integration.py`
 - 桌面控制面待机态（1440×900 零翻页）：`docs/screenshots/01_studio_standby.png`
 - 剧本 A 自愈双视口 & 蜂巢收敛态：`docs/screenshots/02_scenario_a_healed.png`
-- 同底座 12 类混沌消融实测对比页：`docs/screenshots/03_chaosbench_tab.png`
+- 同底座 12 类混沌消融实测对比页：`docs/screenshots/05_chaosbench_tab.png`

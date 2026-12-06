@@ -3,7 +3,7 @@
 > **面向无 API 遗留系统的零试错自愈型可信 MCP 网关（2026 openJiuwen 智能体创新大赛决赛作品 · 参赛团队：`U一点难队`）**
 >
 > - **GitHub 开源代码仓地址**：[https://github.com/W17505111669/beebridge-openjiuwen](https://github.com/W17505111669/beebridge-openjiuwen)
-> - **公网可体验在线 Demo 地址**：[https://w17505111669.github.io/beebridge-openjiuwen/](https://w17505111669.github.io/beebridge-openjiuwen/)（GitHub Pages 交互演练台，全功能 7 帧断网孪生回放/HITL 挂起/ChaosBench SOTA/openJiuwen 生态遥测；完整实机写库可通过 `PUBLIC_DEMO_MODE=true docker compose up -d` 启动）
+> - **公网静态交互演练台（离线回放版）**：[https://w17505111669.github.io/beebridge-openjiuwen/](https://w17505111669.github.io/beebridge-openjiuwen/)（静态交互回放前端，覆盖 7 帧断网孪生回放/HITL 挂起/ChaosBench SOTA/openJiuwen 生态遥测；完整实时后端写库请按第 5 节执行 `docker compose up -d` 本地一键拉起）
 
 > **开源与合规隔离声明**：本项目自研主控代码与通用生态资产均以 **Apache-2.0** 协议开源。验证对象之一 Dolibarr ERP 24.0.3（**GPL-3.0**）严格运行于独立隔离的 Docker 官方容器中，仅通过 HTTP 页面与 Playwright 浏览器协议进行无侵入交互，**零行 GPL 代码并入本仓库**；`apps/legacy_expense_portal` 为自研合成 SSR 靶机；所有预置账号、税号、流水均为脱敏测试夹具（Synthetic Fixtures）。
 
@@ -23,8 +23,8 @@
 | 维度 / 对比对象 | 对照组 / 基线表现 | BeeBridge 4.0（实测表现） | 关键数据来源 |
 | :--- | :--- | :--- | :--- |
 | **vs 官方外部 SOTA `browser-use==1.0.9`**<br/>（`max_steps=16, timeout=90s`, `qwen3-vl-plus`, 24 单） | `25.0%` 安全闭环（`0.0%` 入账）<br/>均值 **`25,260.9 tok`** · `78,661.2 ms` | **`100.0%`** 安全闭环（`75.0%` 入账）<br/>均值 **`2,365.0 tok`（`-90.6%`）** · **`8,836.7 ms`（`8.9×` 提速）** | `benchmarks/legacyui_chaosbench/results/chaosbench_external_sota.json`（见开源代码仓） |
-| **vs 同底座控制变量 3 组消融**<br/>（12 类故障 × 5 单 × 4 变体 = 240 单） | 闭环 `66.7%~75.0%` · 脏账 **`16.7%`** (`10/60`)<br/>愈合外发写 `3~70` 次 · 复发高达 `16,423 tok` | **`100.0%`** 安全闭环 · **`0` 脏账 (`0.0%`)**<br/>**`0` 愈合期生产外发写** · 均值 **`712.5 tok`** · **复发 `0.0 tok`** | `benchmarks/legacyui_chaosbench/results/chaosbench_summary.csv`（见开源代码仓） |
-| **并发长稳与资源零泄漏压测**<br/>（`1814.28s` 满 30 分钟混合压测，`133A+133B挂+133B批+132C+393读+1重置=925`） | 并发浏览器句柄与全局总线冲突隐患 | **`925/925` 请求 0 错误（`0.0%`）** · 混合 P50 `309.91 ms`（只读 P50 `42.22 ms` / 写剧本 P50 `8,359.71 ms`）<br/>冷却残余 Chromium **`0`** · 双库对称 `True` | [docs/soak_test_summary.md](docs/soak_test_summary.md) · [docs/soak_test_report.json](docs/soak_test_report.json) |
+| **vs 同底座控制变量 3 组消融**<br/>（12 类故障 × 5 单 × 4 变体 = 240 单） | 闭环 `66.7%~75.0%` · 脏账 **`16.7%`** (`10/60`)<br/>愈合外发写 `3~25` 次 · 复发高达 `5,956.4 tok` | **`100.0%`** 安全闭环 · **`0` 脏账 (`0.0%`)**<br/>**`0` 愈合期生产外发写** · 均值 **`713.0 tok` (`-88.0%`)** · **复发 `0.0 tok`** | `benchmarks/legacyui_chaosbench/results/chaosbench_summary.csv`（见开源代码仓） |
+| **并发长稳与资源零泄漏压测**<br/>（`1819.5s` 满 30 分钟混合压测，`130A+130B挂+130B批+128C+384读=902`） | 并发浏览器句柄与全局总线冲突隐患 | **`902/902` 请求 0 错误（`0.0%`）** · 混合 P50 `390.44 ms`（全量只读 `n=384` P50 `48.53 ms` / 写剧本 `n=518` P50 `7,549.95 ms`）<br/>无末尾重置全表对账 `389/389` (`261/261 POSTED`) 对称 `True` · 冷却残余 Chromium **`0`** | [docs/soak_test_summary.md](docs/soak_test_summary.md) · [docs/soak_test_report.json](docs/soak_test_report.json) |
 | **HITL 跨进程断点重启恢复** | 内存 Checkpointer 重启丢失 (`0.0%`) | `RedisKVStore` (`BaseKVStore`) + Redis 7 AOF **`100.0%`** | `benchmarks/legacyui_chaosbench/results/ecosystem_impact_report.json`（见开源代码仓） |
 
 ---
@@ -48,7 +48,7 @@
   2. `ecosystem_assets/openjiuwen-plugin-redis-checkpointer/` — `RedisKVStore(BaseKVStore)` 与 `@CheckpointerFactory.register("redis")` 插件
   3. `ecosystem_assets/openjiuwen-plugin-conch-shadow-twin/` — `ConchShadowTwinSandbox` 0-外发安全沙箱与 SoM 标注插件
   4. `ecosystem_assets/openjiuwen-swarmskill-self-healing-ops/` — 6 角色通用自愈 SwarmSkill（附预打包 `.skill.zip`）
-- **3 份社区上游 PR/RFC 贡献包（`openjiuwen==0.1.21`，见 `ecosystem/contributions/`）**：[01_bugfix_pr_mcp_stdio_stdout_pollution.md](docs/community_contributions/01_bugfix_pr_mcp_stdio_stdout_pollution.md) · [02_feature_pr_redis_base_kv_store.md](docs/community_contributions/02_feature_pr_redis_base_kv_store.md) · [03_feature_rfc_shadow_sandbox_rail.md](docs/community_contributions/03_feature_rfc_shadow_sandbox_rail.md)
+- **3 份社区上游 Issue / Patch 提案（`openjiuwen==0.1.21`，附完整 Unified Diff 与回归测试，已提交至官方仓库，见 `ecosystem/contributions/`）**：[01_bugfix_pr_mcp_stdio_stdout_pollution.md](docs/community_contributions/01_bugfix_pr_mcp_stdio_stdout_pollution.md)（`agent-core#3358`） · [02_feature_pr_redis_base_kv_store.md](docs/community_contributions/02_feature_pr_redis_base_kv_store.md)（`agent-core#3359`） · [03_feature_rfc_shadow_sandbox_rail.md](docs/community_contributions/03_feature_rfc_shadow_sandbox_rail.md)（`jiuwenswarm#14405`）
 
 ---
 

@@ -361,6 +361,7 @@ def _connect_mariadb(db_name: str) -> pymysql.connections.Connection:
 def query_dolibarr_records(
     db_name: str = ERP_DB_NAME,
     idempotency_key: Optional[str] = None,
+    limit: Optional[int] = 200,
 ) -> List[Dict[str, Any]]:
     """[GROUND-TRUTH ORACLE FOR CHAOSBENCH & TESTS ONLY] 直连 MariaDB llx_societe 反查独立真值账本。"""
     conn = _connect_mariadb(db_name)
@@ -372,10 +373,16 @@ def query_dolibarr_records(
                     "FROM llx_societe WHERE name_alias = %s ORDER BY rowid DESC",
                     (idempotency_key,),
                 )
+            elif limit is not None:
+                cur.execute(
+                    "SELECT rowid, nom, name_alias, capital, siren, status "
+                    "FROM llx_societe WHERE name_alias IS NOT NULL AND name_alias != '' ORDER BY rowid DESC LIMIT %s",
+                    (max(1, int(limit)),),
+                )
             else:
                 cur.execute(
                     "SELECT rowid, nom, name_alias, capital, siren, status "
-                    "FROM llx_societe WHERE name_alias IS NOT NULL AND name_alias != '' ORDER BY rowid DESC LIMIT 200"
+                    "FROM llx_societe WHERE name_alias IS NOT NULL AND name_alias != '' ORDER BY rowid DESC"
                 )
             rows = cur.fetchall()
         out: List[Dict[str, Any]] = []
@@ -392,6 +399,34 @@ def query_dolibarr_records(
                 }
             )
         return out
+    finally:
+        conn.close()
+
+
+def query_posted_ledger(db_name: str = ERP_DB_NAME) -> Dict[str, Any]:
+    """[GROUND-TRUTH ORACLE] 全表无 LIMIT 截断聚合全部 status=1 (POSTED) 幂等单号与金额集合，并检出重复单号。"""
+    conn = _connect_mariadb(db_name)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT name_alias, capital FROM llx_societe "
+                "WHERE status = 1 AND name_alias IS NOT NULL AND name_alias != '' "
+                "ORDER BY rowid ASC"
+            )
+            rows = cur.fetchall()
+        posted: Dict[str, float] = {}
+        duplicate_keys: List[str] = []
+        for name_alias, capital in rows:
+            key = str(name_alias or "")
+            amt = float(capital or 0.0)
+            if key in posted:
+                duplicate_keys.append(key)
+            posted[key] = amt
+        return {
+            "posted": posted,
+            "duplicate_keys": sorted(set(duplicate_keys)),
+            "row_count": len(rows),
+        }
     finally:
         conn.close()
 

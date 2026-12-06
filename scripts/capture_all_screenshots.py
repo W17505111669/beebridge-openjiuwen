@@ -129,6 +129,10 @@ async def main(only_ids: Optional[set[str]] = None) -> None:
         # 5. ChaosBench Tab (4-variant ablation + external SOTA + 10k savings strip)
         if _want("05"):
             await page.click("#tabBtnBench")
+            await page.wait_for_function(
+                "() => document.querySelectorAll('#benchMatrixBody tr').length >= 12",
+                timeout=15000,
+            )
             await page.wait_for_timeout(350)
             await _assert_zero_scroll(page, 1366, 768, "chaosbench")
             await _assert_zero_scroll(page, 1440, 900, "chaosbench")

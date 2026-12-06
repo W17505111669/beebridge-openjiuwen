@@ -227,7 +227,13 @@ def _generate_charts(tmp_dir: Path) -> Tuple[Path, Path]:
     ax2.set_ylim(200, 400)
     ax2.set_ylabel("服务内存 RSS (MB)", color="#047857", fontsize=10)
     ax2.tick_params(axis="y", labelcolor="#047857")
-    ax1.set_title("30 分钟 (1814.28s) 并发长稳压测：925 请求 / 0 错误 / 0 内存泄漏", fontsize=11, fontweight="bold", pad=10)
+    ax1.set_title(
+        f"30 分钟 ({soak['actual_duration_sec']}s) 并发长稳压测：{soak['summary']['total_requests']} 请求 / "
+        f"{soak['summary']['error_count']} 错误 / 无 reset 洗白全表对称",
+        fontsize=10.5,
+        fontweight="bold",
+        pad=10,
+    )
     fig.tight_layout()
     chart_soak = tmp_dir / "chart_soak.png"
     fig.savefig(chart_soak, dpi=220)
@@ -270,8 +276,24 @@ def build_deck() -> Path:
     blank = prs.slide_layouts[6]
 
     ab_rows = list(csv.DictReader((ROOT / "benchmarks" / "legacyui_chaosbench" / "results" / "chaosbench_summary.csv").open(encoding="utf-8")))
+    ab_map = {r["baseline"]: r for r in ab_rows}
     sota = json.loads((ROOT / "benchmarks" / "legacyui_chaosbench" / "results" / "chaosbench_external_sota.json").read_text(encoding="utf-8"))["summary"]
-    soak = json.loads((ROOT / "docs" / "soak_test_report.json").read_text(encoding="utf-8"))["summary"]
+    soak_full = json.loads((ROOT / "docs" / "soak_test_report.json").read_text(encoding="utf-8"))
+    soak = soak_full["summary"]
+    soak_cycles = soak.get("cycles", {})
+    soak_dur_s = soak_full["actual_duration_sec"]
+    mc_final = soak.get("mariadb_final_counts", {})
+    online_ab = ab_map.get("Ablation-Online-VLM", {})
+    online_tok = float(online_ab.get("avg_tokens", 0))
+    online_trials = int(online_ab.get("prod_trial_errors", 0))
+    online_outbound = int(online_ab.get("outbound_prod_calls_during_heal", 0))
+    online_dirty = int(online_ab.get("dirty_ledgers", 0))
+    online_orders = int(online_ab.get("orders", 60))
+    online_dirty_pct = (online_dirty / max(1, online_orders)) * 100.0
+    bu_sota = sota["BrowserUse-Official"]
+    bb_ab = ab_map.get("BeeBridge-4.0", {})
+    bb_tok = float(bb_ab.get("avg_tokens", 0))
+    ab_drop_pct = ((online_tok - bb_tok) / online_tok * 100.0) if online_tok > 0 else 0.0
 
     with tempfile.TemporaryDirectory() as td:
         chart_soak, chart_sota = _generate_charts(Path(td))
@@ -326,7 +348,7 @@ def build_deck() -> Path:
             1.02,
             "参赛队伍：U一点难队（北京邮电大学）    |    队长：王凯    |    队员：柴宇航、刘书凯、陈方琳、李晨鑫\n"
             "开源代码仓：https://github.com/W17505111669/beebridge-openjiuwen\n"
-            "公网 Demo：https://w17505111669.github.io/beebridge-openjiuwen/",
+            "公网静态交互演练台（离线回放版，完整实时后端请按 README Docker 一键拉起）：https://w17505111669.github.io/beebridge-openjiuwen/",
             size=11.5,
             bold=False,
             color=RGBColor(0xE2, 0xE8, 0xF0),
@@ -337,7 +359,14 @@ def build_deck() -> Path:
         _add_header(s2, 2, "01 · 痛点与设计边界", "无 API 遗留系统的三大工程顽疾与合规边界", "从真实业务约束出发，界定开源代码（Apache-2.0）与靶机容器（GPL-3.0）严格隔离边界")
         cards2 = [
             ("顽疾 1：静态 RPA 遇改版即瘫痪", "老旧 ERP/报销/政务系统无写接口且禁直连库。ID 漂移（F01）、同义文案替换（F02）、表格列序调换（F03）、嵌套 iframe（F04）、安全弹窗（F05/F06）及 Canvas 自绘按钮（F08）一旦触发，固定脚本即崩溃。", PRIMARY_SOFT, PRIMARY),
-            ("顽疾 2：在线 VLM 试错烧钱且产生脏账", "让视觉模型直接在生产网页摸索点击：同底座 Ablation-Online-VLM 实测均值 16,362.6 tok/单、愈合期外发写 70 次、脏账 10/60（16.7%）；官方 browser-use==1.0.9 实测闭环仅 25.0%、均值 78.7s。", AMBER_SOFT, AMBER),
+            (
+                "顽疾 2：在线 VLM 试错烧钱且产生脏账",
+                f"让视觉模型直接在生产网页摸索点击：同底座 Ablation-Online-VLM 实测均值 {online_tok:,.1f} tok/单、"
+                f"{online_trials} 次生产试错（{online_outbound} 次外发写）、脏账 {online_dirty}/{online_orders}（{online_dirty_pct:.1f}%）；"
+                f"官方 browser-use==1.0.9（零先验通用探索）闭环 {bu_sota['safe_closed_rate']*100:.1f}%、均值 {bu_sota['avg_latency_ms']/1000:.1f}s。",
+                AMBER_SOFT,
+                AMBER,
+            ),
             ("顽疾 3：跨库失衡与商业许可隔离红线", "前端返回 200 但财务库被篡改或下游 500（F11/F12）极易留脏账；此外 Dolibarr 属 GPL-3.0，工程上必须保证零行 GPL 源码并入仓库，仅作外部独立 Docker 容器通过 HTTP 交互。", EMERALD_SOFT, EMERALD),
         ]
         for idx, (ct, cb, bgc, bdc) in enumerate(cards2):
@@ -418,21 +447,21 @@ def build_deck() -> Path:
 
         # --- Slide 7: 30-Minute Soak & Stability ---
         s7 = prs.slides.add_slide(blank)
-        _add_header(s7, 7, "06 · 技术稳定性", "并发资源治理与满 30 分钟连续长稳压测实证（925 请求 / 0 错误）", "严格遵循官方 2.3 节至少 30 分钟稳定运行要求，彻底分离快读与写业务延迟口径")
+        _add_header(s7, 7, "06 · 技术稳定性", f"并发资源治理与满 30 分钟长稳压测实证（{soak['total_requests']} 请求 / {soak['error_count']} 错误）", "严格遵循官方 2.3 节 30 分钟稳定运行要求，无末尾 demo/reset 洗白、全表无 LIMIT 直查对称")
         _add_card(s7, 0.55, 1.52, 5.45, 5.32, fill=WHITE, border=BORDER)
         _add_bullets(s7, 0.72, 1.68, 5.1, 5.0, [
-            ("并发防死锁防泄漏", "分离 live/twin BrowserSemaphore，移交 aud/guard 前先释放浏览器上下文，managed_playwright_browser 确保异常 0 泄漏。"),
-            ("30 分钟精确请求构成", f"实跑 {soak['p95_latency_ms'] and '1814.28s'}，总请求 {soak['total_requests']} = 133 A + 133 B挂起 + 133 B审批 + 132 C + 393 只读 + 1 重置，错误 {soak['error_count']}（0.0%）。"),
-            ("读写分离真实延迟", "只读探针 P50 = 42.22 ms / P95 = 493.78 ms；核心写剧本 P50 = 8,359.71 ms / P95 = 26,390.28 ms（含首轮 VLM 冷自愈）。"),
-            ("内存句柄与双库收口", f"稳态 RSS 309.22 → 321.80 MB（FDs 717→726），冷却残余 Chromium = {soak['post_cooldown_chromium_count']}，MariaDB 双库对称 = {soak['mariadb_dual_balanced_final']}。"),
-        ], size=11.2)
-        _add_picture_fit(s7, chart_soak, 6.2, 1.58, 6.58, 4.95, caption="数据源：docs/soak_test_report.json（2026-12-04 实跑 30 分钟 / 32 个周期采样点）")
+            ("并发防死锁防泄漏", "分离 live/twin BrowserSemaphore（各上限 2），移交前先释放上下文，managed_playwright_browser 确保异常 0 泄漏。"),
+            ("30 分钟精确请求构成", f"实跑 {soak_dur_s}s，总请求 {soak['total_requests']} = {soak_cycles.get('scenario_a',0)} A + {soak_cycles.get('scenario_b_suspend',0)} B挂起 + {soak_cycles.get('scenario_b_approve',0)} B审批 + {soak_cycles.get('scenario_c',0)} C + {soak_cycles.get('read_probes',0)} 只读，错误 {soak['error_count']}（0.0%）。"),
+            ("全量读写分离真实延迟", f"全量只读（n={soak['read_requests_count']}）P50 = {soak['read_p50_latency_ms']} ms / P95 = {soak['read_p95_latency_ms']} ms；核心写剧本（n={soak['write_requests_count']}）P50 = {soak['write_p50_latency_ms']:,.2f} ms / P95 = {soak['write_p95_latency_ms']:,.2f} ms。"),
+            ("内存、槽位与无重置双库", f"峰值 RSS {soak['peak_rss_mb']} → 冷却后 {soak['final_rss_mb']} MB；live/twin 峰值 {soak['peak_live_browsers']}/{soak['peak_twin_browsers']}（<=2），残余 Chromium = {soak['post_cooldown_chromium_count']}，无重置全表 {mc_final.get('erp_total',0)}/{mc_final.get('treasury_total',0)}（{mc_final.get('erp_posted',0)} 入账）对称 = {soak['mariadb_dual_balanced_final']}。"),
+        ], size=10.8)
+        _add_picture_fit(s7, chart_soak, 6.2, 1.58, 6.58, 4.95, caption="数据源：docs/soak_test_report.json（无 LIMIT 截断 / 无末尾 demo/reset 直查全表）")
 
         # --- Slide 8: External SOTA & 240-Order Ablation ---
         s8 = prs.slides.add_slide(blank)
         _add_header(s8, 8, "07 · 真实实验实证", "真实外部 SOTA 正面实测 & 240 单同底座消融对比", "同端点 qwen3-vl-plus + 同一代理注入；全部数值逐字对应 ChaosBench 原始 CSV/JSON")
-        _add_picture_fit(s8, chart_sota, 0.55, 1.5, 6.75, 3.28)
-        _add_picture_fit(s8, SHOTS / "05_chaosbench_tab.png", 7.5, 1.5, 5.28, 3.28, caption="实机截图 05：控制台 ChaosBench SOTA 条带与 12 类矩阵")
+        _add_picture_fit(s8, chart_sota, 0.55, 1.48, 6.75, 3.12)
+        _add_picture_fit(s8, SHOTS / "05_chaosbench_tab.png", 7.5, 1.48, 5.28, 3.12, caption="实机截图 05：控制台 ChaosBench SOTA 条带与 12 类矩阵")
 
         tbl_headers = ["对比基线 / 框架", "实验范围", "安全闭环率", "均值 Token", "复发 Token", "愈合外发写 / 脏账", "平均耗时"]
         tbl_rows = [
@@ -449,7 +478,19 @@ def build_deck() -> Path:
                 f"{row['outbound_prod_calls_during_heal']} / {row['dirty_ledgers']}笔",
                 f"{float(row['avg_latency_ms']):,.1f} ms",
             ])
-        _add_table(s8, 0.55, 4.92, 12.23, 2.02, tbl_headers, tbl_rows, col_widths=[2.75, 1.75, 1.55, 1.65, 1.1, 1.78, 1.65], font_size=9.5)
+        _add_table(s8, 0.55, 4.74, 12.23, 1.88, tbl_headers, tbl_rows, col_widths=[2.75, 1.75, 1.55, 1.65, 1.1, 1.78, 1.65], font_size=9.2)
+        _add_card(s8, 0.55, 6.68, 12.23, 0.55, fill=PRIMARY_SOFT, border=PRIMARY)
+        _add_text(
+            s8,
+            0.7,
+            6.72,
+            11.95,
+            0.48,
+            f"• 公平边界说明：BeeBridge 对比稳态预编译热路径+断网自愈（接入新系统前置编写 18~34 行 Profile+冷编译），browser-use 为零先验通用探索，二者属范式差异。\n"
+            f"• 冷/热 Token 分层：BeeBridge 仅 3/60 单冷自愈耗 13,800~14,623 Token，经 3/3 门禁回编译后其余 57/60 单归 0，均摊仅 {bb_tok:.1f} tok/单（较在线 VLM 降 {ab_drop_pct:.1f}%）。",
+            size=8.8,
+            color=INK,
+        )
 
         # --- Slide 9: Deep openJiuwen Ecosystem Usage ---
         s9 = prs.slides.add_slide(blank)
@@ -464,9 +505,9 @@ def build_deck() -> Path:
             ("EvolutionStore & Memory", "jit_compiler.py + audit_ledger.py + credential_vault.py 实现 0 泄露热进化与审计链。"),
         ], size=11.3)
 
-        # --- Slide 10: Ecosystem Contributions (4 Assets + 3 PRs) ---
+        # --- Slide 10: Ecosystem Contributions (4 Assets + 3 Issues) ---
         s10 = prs.slides.add_slide(blank)
-        _add_header(s10, 10, "09 · 社区生态反哺", "4 个零业务耦合开源 Hub 资产 + 3 份直击上游痛点 PR/RFC", "彻底剥离业务代码，ecosystem_assets/ 全量 0 Dolibarr 命中并附独立单测与运行示例")
+        _add_header(s10, 10, "09 · 社区生态反哺", "4 个零业务耦合开源 Hub 资产 + 3 份上游 Issue（Patch / RFC 提案）", "彻底剥离业务代码，ecosystem_assets/ 全量 0 Dolibarr 命中并附独立单测与运行示例")
         asset_headers = ["开源生态资产名称（ecosystem_assets/）", "类型", "通用核心能力", "自动化测试验证"]
         asset_rows = [
             ["openjiuwen-connector-legacy-mcp", "Connector", "声明式 JSON Profile 零代码转幂等 FastMCP 工具与凭据脱敏", "pytest + quickstart PASS"],
@@ -477,12 +518,12 @@ def build_deck() -> Path:
         _add_table(s10, 0.55, 1.52, 12.23, 2.52, asset_headers, asset_rows, col_widths=[3.75, 1.25, 5.23, 2.0], font_size=10.2)
 
         _add_card(s10, 0.55, 4.25, 12.23, 2.6, fill=PRIMARY_SOFT, border=PRIMARY)
-        _add_text(s10, 0.75, 4.38, 11.8, 0.38, "3 份社区上游 GitHub PR / RFC 贡献包（docs/community_contributions/ · 均已定位上游精确源码）", size=13, bold=True, color=PRIMARY)
+        _add_text(s10, 0.75, 4.38, 11.8, 0.38, "3 份已提交官方仓库的上游 Issue / 补丁提案（附完整 Unified Diff 与回归测试，待维护者评审）", size=13, bold=True, color=PRIMARY)
         _add_bullets(s10, 0.75, 4.8, 11.8, 1.95, [
-            ("PR #1 · Bugfix (openJiuwen-ai/agent-core)", "修复 default_impl.py:L350 与 loguru/constant.py:L15 默认日志输出到 sys.stdout 导致 MCP stdio JSON-RPC 帧崩溃问题（附 10 行复现与 Unified Diff）。"),
-            ("PR #2 · Feature (openJiuwen-ai/agent-core)", "为 openjiuwen.core 贡献生产级异步 RedisKVStore(BaseKVStore) 与 @CheckpointerFactory.register('redis')，填补持久层空白。"),
-            ("RFC #3 · Architecture (openJiuwen-ai/jiuwenswarm)", "提议原生 ShadowSandboxRail 断网自愈护栏协议，以 240 单实测证据论证预执行隔离可将在线试错与脏账降至 0。"),
-        ], size=10.8)
+            ("Issue #3358 · Bugfix 补丁提案 (openJiuwen-ai/agent-core)", "修复 default_impl.py:L350 与 loguru/constant.py:L15 默认输出至 sys.stdout 导致 MCP stdio 帧崩溃（附 10 行复现与 Unified Diff）。"),
+            ("Issue #3359 · Feature 补丁提案 (openJiuwen-ai/agent-core)", "为 openjiuwen.core 提议并附带完整异步 RedisKVStore(BaseKVStore) 与 @CheckpointerFactory.register('redis') 实现。"),
+            ("Issue #14405 · Architecture RFC (openJiuwen-ai/jiuwenswarm)", "提议原生 ShadowSandboxRail 断网自愈护栏协议，以 240 单实测证据论证预执行隔离可将外发试错与脏账降至 0。"),
+        ], size=10.6)
 
         # --- Slide 11: Team Roster & Closing ---
         s11 = prs.slides.add_slide(blank)
@@ -492,8 +533,8 @@ def build_deck() -> Path:
             ["队长 / 系统总架构师", "王凯", "北京邮电大学", "BeeBridgeSwarmOrchestrator 六角色协同拓扑、FastMCP 网关与多系统 TargetSystemProfile 协议"],
             ["核心研发 / 安全与孪生", "柴宇航", "北京邮电大学", "Conch 断网影子孪生沙箱、SoM + 多模态自愈闭环、JIT 技能热编译与 .skill.zip 演进"],
             ["金融风控 / 状态持久化", "刘书凯", "北京邮电大学", "RedisKVStore(BaseKVStore)、GraphInterrupt 跨重启断点、UI-Only 对账与 Saga 冲销"],
-            ["前端控制面 / 交互体验", "陈方琳", "北京邮电大学", "BeeBridge Studio 4.0 零翻页控制面、7 帧 Time-Travel、生态遥测与 GitHub Pages 在线演练台"],
-            ["混沌评测 / 开源生态共建", "李晨鑫", "北京邮电大学", "12 类混沌代理、ChaosBench SOTA 实测、30 分钟长稳压测与 4 个 Hub 资产 / 上游 PR 构建"],
+            ["前端控制面 / 交互体验", "陈方琳", "北京邮电大学", "BeeBridge Studio 4.0 零翻页控制面、7 帧 Time-Travel、生态遥测与 GitHub Pages 静态交互演练台"],
+            ["混沌评测 / 开源生态共建", "李晨鑫", "北京邮电大学", "12 类混沌代理、ChaosBench SOTA 实测、30 分钟长稳压测与 4 个 Hub 资产 / 上游 Issue 提案"],
         ]
         _add_table(s11, 0.55, 1.55, 12.23, 3.65, team_headers, team_rows, col_widths=[2.55, 1.35, 1.95, 6.38], font_size=10.5)
 
@@ -506,7 +547,7 @@ def build_deck() -> Path:
             1.2,
             "感谢各位评委老师审阅！欢迎线上交互体验与复现验证：\n"
             "• GitHub 开源代码仓：https://github.com/W17505111669/beebridge-openjiuwen\n"
-            "• 公网在线交互 Demo：https://w17505111669.github.io/beebridge-openjiuwen/",
+            "• 公网静态交互演练台（离线回放版，完整实时后端请按 README Docker 一键拉起）：https://w17505111669.github.io/beebridge-openjiuwen/",
             size=12.5,
             bold=True,
             color=WHITE,

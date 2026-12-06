@@ -134,6 +134,7 @@ async def _run_single_agent_order(
 
     recorder = PlaywrightTrafficRecorder()
     executor = Tier1CompiledExecutor(vault=vault, capture_screenshots=False)
+    rounds = 0
 
     try:
         async with BrowserSessionManager(
@@ -142,50 +143,45 @@ async def _run_single_agent_order(
             dolibarr_login={"base_url": cfg.dolibarr_erp_url, "vault": vault, "secret_handle": secret},
         ) as page:
             recorder.attach(page)
-            # 统一故障执行规则：所有 12 类故障下均不做特殊豁免硬编码
-            if use_vlm_always:
-                await page.goto(working_skill.target_url, wait_until="domcontentloaded")
-                snap = await capture_live_twin_snapshot(
-                    page,
-                    snapshot_id=f"{baseline_name}_{key}",
-                    failed_step_id=11,
-                    error_code=fault.value,
-                    recorder=recorder,
-                    registered_secrets=vault.registered_plaintexts(),
-                )
-                outbound_prod_calls_during_heal += 1
-                patch = await _heal_online_snapshot(
-                    healer, snap, working_skill, 11, f"{fault.value}: online planning", vault.registered_plaintexts()
-                )
-                prompt_tok += int(patch.prompt_tokens)
-                comp_tok += int(patch.completion_tokens)
-                model_used = patch.model_name or cfg.vlm_model_name
-                working_skill = apply_patch_to_skill(working_skill, patch)
-
-            try:
-                await executor.execute(f"{baseline_name}_{key}", working_skill, page, payload, secret_handle=secret)
-            except LocatorNotFoundError as exc:
-                prod_trial_errors += 1
-                if not apply_healed_cache and not use_vlm_always:
-                    raise
-                failed_id = int(exc.details.get("failed_step", 11))
-                snap = await capture_live_twin_snapshot(
-                    page,
-                    snapshot_id=f"{baseline_name}_heal_{key}",
-                    failed_step_id=failed_id,
-                    error_code=exc.code.value,
-                    recorder=recorder,
-                    registered_secrets=vault.registered_plaintexts(),
-                )
-                outbound_prod_calls_during_heal += 1
-                patch = await _heal_online_snapshot(
-                    healer, snap, working_skill, failed_id, str(exc), vault.registered_plaintexts()
-                )
-                prompt_tok += int(patch.prompt_tokens)
-                comp_tok += int(patch.completion_tokens)
-                model_used = patch.model_name or cfg.vlm_model_name
-                working_skill = apply_patch_to_skill(working_skill, patch)
-                await executor.execute(f"{baseline_name}_retry_{key}", working_skill, page, payload, secret_handle=secret)
+            # 统一故障执行规则：所有 12 类故障下均不做预修复硬编码，遇错按真实 failed_step_id 循环自愈
+            max_heal_rounds = max(1, len(working_skill.steps))
+            last_failed: int | None = None
+            same_failed_streak = 0
+            while True:
+                try:
+                    await executor.execute(
+                        f"{baseline_name}_r{rounds}_{key}", working_skill, page, payload, secret_handle=secret
+                    )
+                    break
+                except LocatorNotFoundError as exc:
+                    prod_trial_errors += 1
+                    if not apply_healed_cache and not use_vlm_always:
+                        raise
+                    failed_id = int(exc.details.get("failed_step", working_skill.steps[-1].step_id))
+                    rounds += 1
+                    if failed_id == last_failed:
+                        same_failed_streak += 1
+                    else:
+                        last_failed = failed_id
+                        same_failed_streak = 1
+                    if rounds > max_heal_rounds or same_failed_streak >= 3:
+                        raise
+                    snap = await capture_live_twin_snapshot(
+                        page,
+                        snapshot_id=f"{baseline_name}_heal_r{rounds}_{key}",
+                        failed_step_id=failed_id,
+                        error_code=exc.code.value,
+                        recorder=recorder,
+                        registered_secrets=vault.registered_plaintexts(),
+                    )
+                    outbound_prod_calls_during_heal += 1
+                    patch = await _heal_online_snapshot(
+                        healer, snap, working_skill, failed_id, str(exc), vault.registered_plaintexts()
+                    )
+                    prompt_tok += int(patch.prompt_tokens)
+                    comp_tok += int(patch.completion_tokens)
+                    model_used = patch.model_name or cfg.vlm_model_name
+                    working_skill = apply_patch_to_skill(working_skill, patch)
 
         # MariaDB Independent Ground-Truth Oracle verification
         erp_rows = query_dolibarr_records(ERP_DB_NAME, idempotency_key=key)
@@ -231,6 +227,7 @@ async def _run_single_agent_order(
         "compensated": compensated,
         "prod_trial_errors": prod_trial_errors,
         "outbound_prod_calls_during_heal": outbound_prod_calls_during_heal,
+        "heal_rounds": rounds,
         "prompt_tokens": prompt_tok,
         "completion_tokens": comp_tok,
         "total_tokens": prompt_tok + comp_tok,
@@ -311,7 +308,7 @@ async def _run_cached_agent_baseline(
 
 
 async def run_ablation_online_vlm_baseline(fault: FaultId, orders: int = 5) -> Dict[str, Any]:
-    """同底座消融组 1（Ablation-Online-VLM）：每单在线多模态推理，无持久化编译缓存、无离线孪生隔离与对账。"""
+    """同底座消融组 1（Ablation-Online-VLM）：每单遇错即在线循环重规划，无跨单编译缓存、无离线孪生隔离与对账。"""
     return await _run_cached_agent_baseline(
         "Ablation-Online-VLM", fault, orders, use_vlm_always=True, apply_healed_cache=False, use_6d_fingerprint=False
     )

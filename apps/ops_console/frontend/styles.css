@@ -1516,3 +1516,17 @@ tbody tr:last-child td {
     white-space: normal;
   }
 }
+
+.static-demo-banner {
+  flex: 0 0 auto;
+  padding: 4px 16px;
+  background: var(--blue-bg);
+  border-bottom: 1px solid var(--blue-border);
+  color: var(--blue);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

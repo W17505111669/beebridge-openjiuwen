@@ -42,7 +42,7 @@ class RedisCheckpointerProvider(CheckpointerProvider):
 | :--- | :---: | :---: |
 | 跨进程重启后 HITL 断点恢复率 | `0.0%`（重启即丢） | **`100.0%`**（已在服务重启与示例脚本实测通过） |
 | `BaseKVStore` 全量契约测试（`test_redis_kv_store.py`） | N/A | **100% 通过**（10 项接口全部覆盖） |
-| 30 分钟双并发长稳压测（`925` 次请求 / `1814.28s`） | 跨重启未验证 | **`0` 错误，`133/133` 挂起+审批 HITL 周期全部安全闭环** |
+| 30 分钟双并发长稳压测（`902` 次请求 / `1819.5s`） | 跨重启未验证 | **`0` 错误，`130/130` 挂起+审批 HITL 周期全部安全闭环** |
 
 ---
 
@@ -59,4 +59,4 @@ class RedisCheckpointerProvider(CheckpointerProvider):
 
 ## English Summary
 
-`openjiuwen.core.session.checkpointer` defines the 10-method `BaseKVStore` contract, yet ships no production async Redis backend—causing `0%` survival of `GraphInterrupt` HITL checkpoints across process restarts. We provide a complete `RedisKVStore` (`b"s:"`/`b"b:"` wire framing, `SCAN` prefix ops, `SET NX EX` locking, `MULTI/EXEC` pipelines) plus `@CheckpointerFactory.register("redis")`, proven with `100%` crash-restart HITL recovery and `0` errors across a 30-minute (`925`-request) concurrent soak test.
+`openjiuwen.core.session.checkpointer` defines the 10-method `BaseKVStore` contract, yet ships no production async Redis backend—causing `0%` survival of `GraphInterrupt` HITL checkpoints across process restarts. We provide a complete `RedisKVStore` (`b"s:"`/`b"b:"` wire framing, `SCAN` prefix ops, `SET NX EX` locking, `MULTI/EXEC` pipelines) plus `@CheckpointerFactory.register("redis")`, proven with `100%` crash-restart HITL recovery and `0` errors across a 30-minute (`902`-request) concurrent soak test.

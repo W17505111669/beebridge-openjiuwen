@@ -2,8 +2,8 @@
 
 | 评估维度 | 依托 openJiuwen 核心组件 | 无 openJiuwen（单体脚本 / 纯在线 ReAct） | 接入 openJiuwen 后（蜂桥 BeeBridge 4.0） | 实测收益 |
 | :--- | :--- | :--- | :--- | :--- |
-| 故障自愈后复发单均 Token 消耗 | `agent-core EvolutionStore + SkillUseRail (JIT 0-Token)` | 16,423.0 tokens/单 | 0.0 tokens/单 | **-100.0%（复发 0-Token 直通）** |
-| 240 单同底座消融均单 Token 消耗 | `EvolutionStore + Conch Shadow Twin + JiuwenSwarm` | 16,362.6 tokens/单 | 712.5 tokens/单 | **-95.6%** |
+| 故障自愈后复发单均 Token 消耗 | `agent-core EvolutionStore + SkillUseRail (JIT 0-Token)` | 5,956.4 tokens/单 | 0.0 tokens/单 | **-100.0%（复发 0-Token 直通）** |
+| 240 单同底座消融均单 Token 消耗 | `EvolutionStore + Conch Shadow Twin + JiuwenSwarm` | 5,955.7 tokens/单 | 713.0 tokens/单 | **-88.0%** |
 | 官方 browser-use 1.0.9 外部 SOTA 正面对照 | `JiuwenSwarm SwarmflowInfra + Conch + Tier-1` | 安全闭环 25.0% · 25,260.9 tok · 78,661.2ms | 安全闭环 100.0% · 2,365.0 tok · 8,836.7ms | **闭环 +75.0pp · 省 90.6% Token · 提速 8.9x** |
 | 高危业务中断（>=50,000）断点恢复能力 | `agent-core PersistenceCheckpointer(RedisKVStore) + GraphInterrupt` | 内存挂起，进程重启即丢失中断上下文（0% 恢复） | Redis 7 AOF 双写持久化，跨进程重启 100% 恢复放行/驳回 | **0% -> 100% 持久化断点续跑** |
 | 跨系统一致性与脏账控制率 | `JiuwenSwarm 6 角色 P2P (Guardian + Auditor Saga)` | 16.7%（10/60 单产生双库不一致脏账） | 0.0%（0/60 脏账，10/10 故障单精确补偿冲销） | **-16.7pp（100% 消除脏账）** |

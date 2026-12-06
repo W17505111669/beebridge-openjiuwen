@@ -229,3 +229,22 @@ async def test_real_playwright_dolibarr_safe_fill_secret_zero_leak(dolibarr_erp_
         assert secret not in cleaned_html
     finally:
         delete_dolibarr_test_records([key], ERP_DB_NAME)
+
+
+def test_production_env_rejects_default_weak_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    from packages.openjiuwen_legacy_mcp.config import get_settings
+
+    try:
+        monkeypatch.setenv("BEEBRIDGE_ENV", "production")
+        monkeypatch.setenv("CREDENTIAL_VAULT_KEY", "beebridge_dev_vault_master_key_change_in_prod")
+        monkeypatch.setenv("OPS_CONSOLE_API_KEY", "beebridge_console_dev_token_2026")
+        with pytest.raises(RuntimeError, match="BEEBRIDGE_ENV=production"):
+            get_settings(reload=True)
+
+        monkeypatch.setenv("CREDENTIAL_VAULT_KEY", "p9X4kM8vR2nL7wQ5tZ1cB6hJ3dF0yG4u")
+        monkeypatch.setenv("OPS_CONSOLE_API_KEY", "s8W2mN6qK9pR4vT1xZ7bC3jH5fD0gL2y")
+        prod_cfg = get_settings(reload=True)
+        assert prod_cfg.beebridge_env == "production"
+    finally:
+        monkeypatch.undo()
+        get_settings(reload=True)

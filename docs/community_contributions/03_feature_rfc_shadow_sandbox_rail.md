@@ -12,7 +12,7 @@
 在浏览器自动化与老旧系统（ERP/财税/报销门户）多智能体工作流中，页面 DOM/选择器漂移或表单响应畸变经常导致已编译技能或动作执行中途失败。若直接在**生产系统 URL 上唤起 VLM/LLM 在线试错自愈**，会触发两类致命生产风险：
 
 1. **生产脏账与副作用放大**：VLM 在线反复尝试点击或提交表单，极易产生重复付款单、半截入账单或破坏账务一致性的状态（无影子隔离消融实验中，60 单实测触发 **16.7% 跨库脏账率**）；
-2. **无验证门禁导致延迟与 Token 爆炸**：未经离线验证的修复补丁在回放时反复失败，使平均 Token 消耗放大至受控自愈的 **22.9 倍**（`16,362.6 tok/单` 对比 BeeBridge 4.0 的 `712.5 tok/单`）。
+2. **无验证门禁导致延迟与 Token 爆炸**：未经离线验证的修复补丁在回放时反复失败，使平均 Token 消耗放大至受控自愈的 **8.4 倍**（`5,955.7 tok/单` 对比 BeeBridge 4.0 的 `713.0 tok/单`）。
 
 ---
 
@@ -47,10 +47,10 @@ class ShadowSandboxRail(Protocol):
 
 | 消融配置变体 | 安全闭环率 | 愈合期生产试错次数 | 愈合期生产外发写 | 跨库脏账单数 | 单均 Token | 平均耗时 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `Ablation-Online-VLM` | 66.7% | 20 | 70 | 10 (16.7%) | 16,362.6 | 16,299.3 ms |
-| `Ablation-Cached-Selector` | 66.7% | 18 | 8 | 10 (16.7%) | 1,898.0 | 5,461.0 ms |
-| `Ablation-MultiSignal-NoTwin` | 75.0% | 8 | 3 | 10 (16.7%) | 726.7 | 4,784.9 ms |
-| **BeeBridge 4.0（`ShadowSandboxRail`）** | **100.0%** | **0** | **0** | **0 (0.0%)** | **712.5** | **8,282.8 ms** |
+| `Ablation-Online-VLM` | 66.7% | 40 | 25 | 10 (16.7%) | 5,955.7 | 8,587.8 ms |
+| `Ablation-Cached-Selector` | 66.7% | 28 | 13 | 10 (16.7%) | 3,080.2 | 6,529.9 ms |
+| `Ablation-MultiSignal-NoTwin` | 75.0% | 8 | 3 | 10 (16.7%) | 726.4 | 5,103.7 ms |
+| **BeeBridge 4.0（`ShadowSandboxRail`）** | **100.0%** | **0** | **0** | **0 (0.0%)** | **713.0** | **8,564.1 ms** |
 
 ### 3.2 真实外部 SOTA 正面对比（`browser-use==1.0.9`，同用 `qwen3-vl-plus`，12 单实测 F01/F05/F08/F11）
 
@@ -69,4 +69,4 @@ class ShadowSandboxRail(Protocol):
 
 ## English Summary
 
-Speculative VLM self-healing directly against production systems leads to duplicate writes (`16.7%` dirty ledgers) and `22.9×` token waste. We propose standardizing a `ShadowSandboxRail` protocol in `JiuwenSwarm` (`capture_sanitized_twin` + offline `synthesize_and_verify` enforcing `outbound_writes == 0`). Validated across 240 ChaosBench ablation orders and live `browser-use==1.0.9` head-to-head runs, it cuts healing-phase production writes from `70` to `0`, eliminates dirty ledgers (`16.7% → 0.0%`), saves `90.6%` tokens, and runs `8.9×` faster.
+Speculative VLM self-healing directly against production systems leads to duplicate writes (`16.7%` dirty ledgers) and `8.4×` token waste (`5,955.7` vs `713.0` tokens). We propose standardizing a `ShadowSandboxRail` protocol in `JiuwenSwarm` (`capture_sanitized_twin` + offline `synthesize_and_verify` enforcing `outbound_writes == 0`). Validated across 240 ChaosBench ablation orders and live `browser-use==1.0.9` head-to-head runs, it cuts healing-phase production writes from `25` to `0`, eliminates dirty ledgers (`16.7% → 0.0%`), saves `90.6%` tokens, and runs `8.9×` faster.

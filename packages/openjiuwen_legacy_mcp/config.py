@@ -34,6 +34,7 @@ class BeeBridgeSettings(BaseModel):
     """全仓库唯一受控配置契约，消除多模块环境变量各自为政问题。"""
 
     repo_root: Path = Field(default=_REPO_ROOT)
+    beebridge_env: str = Field(default="development")
     credential_vault_key: str = Field(default="beebridge_dev_vault_master_key_change_in_prod")
     dolibarr_erp_url: str = Field(default="http://127.0.0.1:8101")
     dolibarr_treasury_url: str = Field(default="http://127.0.0.1:8102")
@@ -65,22 +66,50 @@ class BeeBridgeSettings(BaseModel):
     vlm_model_name: str = Field(default="qwen3-vl-plus")
 
 
+_WEAK_CONSOLE_TOKENS = {
+    "",
+    "beebridge_console_dev_token_2026",
+    "change-me",
+    "default",
+}
+
+
 @lru_cache(maxsize=1)
 def _cached_settings() -> BeeBridgeSettings:
     load_dotenv(_ENV_PATH, override=False)
+    beebridge_env = _env_first("BEEBRIDGE_ENV", default="development").lower()
     vault_key = _env_first(
         "CREDENTIAL_VAULT_KEY",
         "VAULT_MASTER_KEY",
         "BEEBRIDGE_VAULT_KEY",
         default="beebridge_dev_vault_master_key_change_in_prod",
     )
-    if vault_key in _WEAK_VAULT_KEYS:
-        logger.warning(
-            "CREDENTIAL_VAULT_KEY is using a development default or weak value; "
-            "set a strong secret in .env before production deployment."
-        )
+    console_token = _env_first("OPS_CONSOLE_API_KEY", default="beebridge_console_dev_token_2026")
+
+    if beebridge_env == "production":
+        missing: List[str] = []
+        if vault_key in _WEAK_VAULT_KEYS:
+            missing.append("CREDENTIAL_VAULT_KEY")
+        if console_token in _WEAK_CONSOLE_TOKENS:
+            missing.append("OPS_CONSOLE_API_KEY")
+        if missing:
+            raise RuntimeError(
+                f"BEEBRIDGE_ENV=production 禁止使用弱默认或空安全凭据，请在 .env 中配置强密钥: {', '.join(missing)}"
+            )
+    else:
+        if vault_key in _WEAK_VAULT_KEYS:
+            logger.warning(
+                "CREDENTIAL_VAULT_KEY is using a development default or weak value; "
+                "set a strong secret in .env before production deployment."
+            )
+        if console_token in _WEAK_CONSOLE_TOKENS:
+            logger.warning(
+                "OPS_CONSOLE_API_KEY is using a development default or weak value; "
+                "set a strong secret in .env before production deployment."
+            )
 
     return BeeBridgeSettings(
+        beebridge_env=beebridge_env,
         credential_vault_key=vault_key,
         dolibarr_erp_url=_env_first("DOLIBARR_ERP_URL", "TARGET_ERP_URL", default="http://127.0.0.1:8101").rstrip("/"),
         dolibarr_treasury_url=_env_first(
@@ -97,7 +126,7 @@ def _cached_settings() -> BeeBridgeSettings:
         redis_url=_env_first("REDIS_URL", default="redis://127.0.0.1:6379/0"),
         chaos_proxy_url=_env_first("CHAOS_PROXY_URL", default="http://127.0.0.1:8103").rstrip("/"),
         ops_console_port=int(_env_first("OPS_CONSOLE_PORT", default="8100")),
-        ops_console_api_key=_env_first("OPS_CONSOLE_API_KEY", default="beebridge_console_dev_token_2026"),
+        ops_console_api_key=console_token,
         ops_console_cors_origins=[
             o.strip()
             for o in _env_first(

@@ -150,7 +150,7 @@ def _render_readme_for_zip(raw_text: str, links: Dict[str, Any]) -> str:
         )
         out = out.replace("`TODO: <https://demo.beebridge.example.com>`", f"[{demo_url}]({demo_url})")
         out = re.sub(
-            r"^(> - \*\*公网可体验在线 Demo 地址[^*]*\*\*：).*",
+            r"^(> - \*\*公网(?:可体验在线 Demo 地址|静态交互演练台)[^*]*\*\*：).*",
             rf"\1[{demo_url}]({demo_url})",
             out,
             flags=re.MULTILINE,
@@ -273,6 +273,11 @@ def build_official_tree(
         encoding="utf-8",
     )
 
+    license_src = source_root / "LICENSE"
+    if not license_src.exists():
+        raise FileNotFoundError(f"Missing required Apache-2.0 LICENSE: {license_src}")
+    shutil.copy2(license_src, stage_dir / "LICENSE")
+
     eco_src = source_root / "docs" / "ecosystem_report.md"
     if not eco_src.exists():
         raise FileNotFoundError(f"Missing required ecosystem_report.md: {eco_src}")
@@ -382,6 +387,21 @@ def collect_human_readiness_status(zip_path: Path, *, source_root: Path = ROOT) 
     }
 
 
+def _probe_mp4_duration_sec(mp4_path: Path) -> Optional[float]:
+    try:
+        import subprocess
+        import imageio_ffmpeg
+
+        ff = imageio_ffmpeg.get_ffmpeg_exe()
+        proc = subprocess.run([ff, "-i", str(mp4_path)], capture_output=True, text=True, timeout=15)
+        m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", proc.stderr)
+        if not m:
+            return None
+        return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    except Exception:
+        return None
+
+
 def run_compliance_scan(
     zip_path: Path,
     *,
@@ -453,6 +473,7 @@ def run_compliance_scan(
 
         required_always = [
             f"{OFFICIAL_NAME}/README.md",
+            f"{OFFICIAL_NAME}/LICENSE",
             f"{OFFICIAL_NAME}/docs/architecture.md",
             f"{OFFICIAL_NAME}/docs/technical_solution.md",
             f"{OFFICIAL_NAME}/docs/deployment.md",
@@ -480,6 +501,12 @@ def run_compliance_scan(
                 errors.append("[strict-final] Missing required deliverable: presentation/defense.pptx")
             if not has_mp4:
                 errors.append("[strict-final] Missing required deliverable: demo/demo_video.mp4")
+            elif (source_root / "demo" / "demo_video.mp4").exists():
+                mp4_dur = _probe_mp4_duration_sec(source_root / "demo" / "demo_video.mp4")
+                if mp4_dur is not None and mp4_dur > 180.0:
+                    errors.append(
+                        f"[strict-final] demo/demo_video.mp4 duration {mp4_dur:.2f}s exceeds 180.0s rule limit"
+                    )
 
         for doc_rel in (f"{OFFICIAL_NAME}/README.md", f"{OFFICIAL_NAME}/docs/technical_solution.md"):
             if doc_rel in seen_set:

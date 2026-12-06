@@ -1,4 +1,4 @@
-"""Stage 1 官方 2.3 节 30 分钟持续稳定运行自动化压测与健康报告生成器。"""
+"""Stage 1 官方 2.3 节 30 分钟持续稳定运行自动化压测与健康报告生成器（全表无截断对账、无末尾 reset 洗白）。"""
 from __future__ import annotations
 
 import argparse
@@ -22,7 +22,12 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from packages.openjiuwen_legacy_mcp.config import get_settings
-from packages.openjiuwen_legacy_mcp.dolibarr_adapter import ERP_DB_NAME, TREASURY_DB_NAME, query_dolibarr_records
+from packages.openjiuwen_legacy_mcp.dolibarr_adapter import (
+    ERP_DB_NAME,
+    TREASURY_DB_NAME,
+    count_dolibarr_records,
+    query_posted_ledger,
+)
 from scripts.cleanup_dirty_records import cleanup_dirty_records, cleanup_expense_portal_records
 
 
@@ -44,6 +49,7 @@ def _find_server_process(port: int) -> Optional[psutil.Process]:
 
 
 def _count_playwright_chromium() -> int:
+    """统计残留或活跃中的 Playwright Chromium 主进程（不计渲染子进程；live/twin 双池上限合计最多 2*N）。"""
     count = 0
     for proc in psutil.process_iter(["name", "cmdline", "exe"]):
         try:
@@ -87,17 +93,39 @@ def _measure_redis_ping_ms(redis_url: str) -> Optional[float]:
 
 
 def _check_mariadb_symmetry() -> Dict[str, Any]:
+    """全表无 LIMIT 截断核对 MariaDB doli_erp 与 doli_treasury 全部 POSTED 幂等单号集合及金额对称性。"""
     try:
-        erp_rows = query_dolibarr_records(ERP_DB_NAME)
-        fin_rows = query_dolibarr_records(TREASURY_DB_NAME)
-        erp_posted = {r["idempotency_key"]: r["amount"] for r in erp_rows if r["status"] == "POSTED"}
-        fin_posted = {r["idempotency_key"]: r["amount"] for r in fin_rows if r["status"] == "POSTED"}
+        erp_ledger = query_posted_ledger(ERP_DB_NAME)
+        fin_ledger = query_posted_ledger(TREASURY_DB_NAME)
+        erp_posted: Dict[str, float] = erp_ledger["posted"]
+        fin_posted: Dict[str, float] = fin_ledger["posted"]
+
+        erp_only_keys = sorted(set(erp_posted.keys()) - set(fin_posted.keys()))
+        treasury_only_keys = sorted(set(fin_posted.keys()) - set(erp_posted.keys()))
+        amount_mismatch: List[Dict[str, Any]] = []
+        for k in sorted(set(erp_posted.keys()) & set(fin_posted.keys())):
+            if abs(float(erp_posted[k]) - float(fin_posted[k])) > 1e-4:
+                amount_mismatch.append({"key": k, "erp": erp_posted[k], "treasury": fin_posted[k]})
+
+        dup_erp = erp_ledger.get("duplicate_keys", [])
+        dup_fin = fin_ledger.get("duplicate_keys", [])
+        balanced = (
+            len(erp_only_keys) == 0
+            and len(treasury_only_keys) == 0
+            and len(amount_mismatch) == 0
+            and len(dup_erp) == 0
+            and len(dup_fin) == 0
+        )
         return {
-            "balanced": erp_posted == fin_posted,
-            "erp_total": len(erp_rows),
-            "treasury_total": len(fin_rows),
+            "balanced": balanced,
+            "erp_total": count_dolibarr_records(ERP_DB_NAME),
+            "treasury_total": count_dolibarr_records(TREASURY_DB_NAME),
             "erp_posted": len(erp_posted),
             "treasury_posted": len(fin_posted),
+            "erp_only_keys": erp_only_keys[:10],
+            "treasury_only_keys": treasury_only_keys[:10],
+            "amount_mismatch": amount_mismatch[:10],
+            "duplicate_keys": {"erp": dup_erp[:10], "treasury": dup_fin[:10]},
         }
     except Exception as exc:
         return {"balanced": False, "error": str(exc)}
@@ -130,7 +158,7 @@ async def run_soak_test(
     duration_sec = max(20.0, float(duration_minutes) * 60.0)
     eff_sample_sec = min(float(sample_interval_sec), max(15.0, duration_sec / 3.0))
 
-    # 预先清零脏数据并验证目标端口健康
+    # 测试前合法清理历史残余测试单据，确保干净基线起点
     await asyncio.to_thread(cleanup_dirty_records)
     await asyncio.to_thread(cleanup_expense_portal_records)
 
@@ -146,7 +174,6 @@ async def run_soak_test(
         "scenario_b_approve": 0,
         "scenario_c": 0,
         "read_probes": 0,
-        "demo_reset": 0,
         "total_requests": 0,
     }
     stop_at = time.perf_counter() + duration_sec
@@ -162,7 +189,7 @@ async def run_soak_test(
             latencies.append(dt)
             if method.upper() == "GET":
                 read_latencies.append(dt)
-            elif path != "/api/demo/reset":
+            else:
                 write_latencies.append(dt)
             if resp.status_code >= 400:
                 errors.append({"path": path, "status": resp.status_code, "body": resp.text[:240]})
@@ -173,7 +200,7 @@ async def run_soak_test(
             latencies.append(dt)
             if method.upper() == "GET":
                 read_latencies.append(dt)
-            elif path != "/api/demo/reset":
+            else:
                 write_latencies.append(dt)
             errors.append({"path": path, "status": "EXC", "body": repr(exc)})
             return None
@@ -227,11 +254,26 @@ async def run_soak_test(
                         counts["read_probes"] += 1
             await asyncio.sleep(0.15)
 
-    def _take_sample(label: str) -> Dict[str, Any]:
+    async def _probe_browser_peaks(client: httpx.AsyncClient) -> Dict[str, int]:
+        try:
+            resp = await client.get(f"{base}/api/overview", headers=headers, timeout=10.0)
+            if resp.status_code == 200:
+                ov = resp.json()
+                return {
+                    "live": int(ov.get("peak_browsers_live", 0)),
+                    "twin": int(ov.get("peak_browsers_twin", 0)),
+                    "cap": int(ov.get("max_concurrent_browsers", cfg.max_concurrent_browsers)),
+                }
+        except Exception:
+            pass
+        return {"live": 0, "twin": 0, "cap": cfg.max_concurrent_browsers}
+
+    async def _take_sample(label: str, client: httpx.AsyncClient) -> Dict[str, Any]:
         rss_mb, fds = _sample_process_metrics(server_proc)
         chromes = _count_playwright_chromium()
         redis_ms = _measure_redis_ping_ms(cfg.redis_url)
-        maria = _check_mariadb_symmetry()
+        maria = await asyncio.to_thread(_check_mariadb_symmetry)
+        peaks = await _probe_browser_peaks(client)
         total_req = max(1, counts["total_requests"])
         err_rate = round((len(errors) / total_req) * 100.0, 2)
         sample = {
@@ -241,6 +283,8 @@ async def run_soak_test(
             "server_rss_mb": rss_mb,
             "server_fds_or_handles": fds,
             "live_chromium_processes": chromes,
+            "peak_browsers_live": peaks["live"],
+            "peak_browsers_twin": peaks["twin"],
             "redis_ping_ms": redis_ms,
             "mariadb_dual_balanced": maria.get("balanced", False),
             "mariadb_counts": maria,
@@ -255,39 +299,47 @@ async def run_soak_test(
             f"[Soak {sample['elapsed_sec']}s/{label}] reqs={sample['total_requests']} "
             f"err={sample['error_count']}({sample['error_rate_pct']}%) "
             f"rss={sample['server_rss_mb']}MB fds={sample['server_fds_or_handles']} "
-            f"chrome={sample['live_chromium_processes']} redis={sample['redis_ping_ms']}ms "
-            f"dual_db={sample['mariadb_dual_balanced']} p50={sample['p50_latency_ms']}ms p95={sample['p95_latency_ms']}ms",
+            f"chrome={sample['live_chromium_processes']} peaks={peaks['live']}/{peaks['twin']} "
+            f"redis={sample['redis_ping_ms']}ms dual_db={sample['mariadb_dual_balanced']} "
+            f"erp_total={maria.get('erp_total')} erp_posted={maria.get('erp_posted')}",
             flush=True,
         )
         return sample
 
-    async def _sampler() -> None:
-        _take_sample("t0_baseline")
+    async def _sampler(client: httpx.AsyncClient) -> None:
+        await _take_sample("t0_baseline", client)
         tick = 0
         while time.perf_counter() < stop_at:
             sleep_for = min(eff_sample_sec, max(0.5, stop_at - time.perf_counter()))
             await asyncio.sleep(sleep_for)
             tick += 1
             if time.perf_counter() <= stop_at + 1.0:
-                _take_sample(f"tick_{tick}")
+                await _take_sample(f"tick_{tick}", client)
 
     async with httpx.AsyncClient() as client:
-        # 确认服务已就绪
         health_resp = await client.get(f"{base}/api/health", timeout=10.0)
         health_resp.raise_for_status()
         await asyncio.gather(
-            _sampler(),
+            _sampler(client),
             *(_worker(i + 1, client) for i in range(concurrency)),
         )
-        # 重置演示环境并等待 2 秒观察残余 Chromium
-        if await _timed_req(client, "POST", "/api/demo/reset", timeout=30.0) is not None:
-            counts["demo_reset"] += 1
-        await asyncio.sleep(2.0)
+        # 严格禁止调用 /api/demo/reset 洗库！仅自然静置冷却 15 秒等待收尾冲销与浏览器进程退出
+        await asyncio.sleep(15.0)
+        post_sample = await _take_sample("post_cooldown", client)
 
-    post_sample = _take_sample("post_cooldown")
     rss_vals = [s["server_rss_mb"] for s in samples if s["server_rss_mb"] > 0]
     rss_growth_mb = round(rss_vals[-1] - rss_vals[0], 2) if len(rss_vals) >= 2 else 0.0
     final_maria = _check_mariadb_symmetry()
+
+    max_pool_cap = int(cfg.max_concurrent_browsers)
+    peak_live = max((s.get("peak_browsers_live", 0) for s in samples), default=0)
+    peak_twin = max((s.get("peak_browsers_twin", 0) for s in samples), default=0)
+    browser_cap_respected = (peak_live <= max_pool_cap) and (peak_twin <= max_pool_cap)
+
+    read_p50 = _percentile(read_latencies, 0.50)
+    read_p95 = _percentile(read_latencies, 0.95)
+    write_p50 = _percentile(write_latencies, 0.50)
+    write_p95 = _percentile(write_latencies, 0.95)
 
     report = {
         "benchmark": "BeeBridge 4.0 Ops Console Soak Test",
@@ -307,17 +359,22 @@ async def run_soak_test(
             "p95_latency_ms": _percentile(latencies, 0.95),
             "avg_latency_ms": round(statistics.mean(latencies), 2) if latencies else 0.0,
             "read_requests_count": len(read_latencies),
-            "read_p50_latency_ms": _percentile(read_latencies, 0.50),
-            "read_p95_latency_ms": _percentile(read_latencies, 0.95),
+            "read_p50_latency_ms": read_p50,
+            "read_p95_latency_ms": read_p95,
             "write_requests_count": len(write_latencies),
-            "write_p50_latency_ms": _percentile(write_latencies, 0.50),
-            "write_p95_latency_ms": _percentile(write_latencies, 0.95),
+            "write_p50_latency_ms": write_p50,
+            "write_p95_latency_ms": write_p95,
             "initial_rss_mb": rss_vals[0] if rss_vals else 0.0,
             "peak_rss_mb": max(rss_vals) if rss_vals else 0.0,
             "final_rss_mb": rss_vals[-1] if rss_vals else 0.0,
             "rss_net_growth_mb": rss_growth_mb,
+            "peak_live_browsers": peak_live,
+            "peak_twin_browsers": peak_twin,
+            "max_concurrent_browsers_per_pool": max_pool_cap,
+            "browser_cap_respected": browser_cap_respected,
             "post_cooldown_chromium_count": post_sample["live_chromium_processes"],
             "mariadb_dual_balanced_final": final_maria.get("balanced", False),
+            "mariadb_final_counts": final_maria,
             "cycles": counts,
         },
         "errors": errors[:50],
@@ -330,24 +387,30 @@ async def run_soak_test(
     md_lines = [
         "# 蜂桥 BeeBridge 4.0 长稳压测与资源健康报告",
         "",
-        f"- **测试窗口**: `{started_at}` ~ `{report['finished_at']}`（实跑 `{report['actual_duration_sec']}s`，并发 `{concurrency}`）",
+        f"- **测试窗口**: `{started_at}` ~ `{report['finished_at']}`（实跑 `{report['actual_duration_sec']}s`，并发 `{concurrency}`，冷却 15s 后未调用 `/api/demo/reset` 直接全表核对）",
         f"- **总请求数 / 错误数 / 崩溃**: `{counts['total_requests']}` / `{len(errors)}` / `0`（错误率 `{report['summary']['error_rate_pct']}%`）",
         f"- **业务闭环次数**: 剧本 A 自愈 `{counts['scenario_a']}` 次 · 剧本 B 审批 `{counts['scenario_b_approve']}/{counts['scenario_b_suspend']}` 次 · 剧本 C 冲销 `{counts['scenario_c']}` 次 · 只读巡检 `{counts['read_probes']}` 次",
-        f"- **延迟分布**: P50 `{report['summary']['p50_latency_ms']} ms` · P95 `{report['summary']['p95_latency_ms']} ms`",
-        f"- **内存与进程残留**: 初始 RSS `{report['summary']['initial_rss_mb']} MB` → 峰值 `{report['summary']['peak_rss_mb']} MB` → 冷却后 `{report['summary']['final_rss_mb']} MB`（净变化 `{rss_growth_mb:+} MB`），残余 Chromium `{post_sample['live_chromium_processes']}`",
-        f"- **双库一致性**: `MariaDB doli_erp == doli_treasury` POSTED 集合对称 = `{final_maria.get('balanced', False)}`",
+        "- **全量请求真实读写延迟分布**:",
+        f"  - 混合总延迟（`n={counts['total_requests']}`）：`P50 = {report['summary']['p50_latency_ms']} ms` · `P95 = {report['summary']['p95_latency_ms']} ms` · 均值 `{report['summary']['avg_latency_ms']} ms`",
+        f"  - 只读控制面（`/api/overview`、`/api/ledger/live`、`/api/audit/verify`，`n={len(read_latencies)}`）：`P50 = {read_p50} ms` · `P95 = {read_p95} ms`",
+        f"  - 核心写业务剧本（A/B 挂起/B 审批恢复/C，`n={len(write_latencies)}`）：`P50 = {write_p50} ms` · `P95 = {write_p95} ms`",
+        f"- **并发槽位与进程残留**: `live` 池峰值 `{peak_live}/{max_pool_cap}`、`twin` 池峰值 `{peak_twin}/{max_pool_cap}`（`browser_cap_respected={browser_cap_respected}`）；初始 RSS `{report['summary']['initial_rss_mb']} MB` → 峰值 `{report['summary']['peak_rss_mb']} MB` → 冷却后 `{report['summary']['final_rss_mb']} MB`（净变化 `{rss_growth_mb:+} MB`），残余 Chromium `{post_sample['live_chromium_processes']}`",
+        "  > *口径说明*：`活跃 Chromium` 统计 OS 层 Chromium 主进程数；因 `live` 与 `twin` 两套异步浏览器信号量池（每池上限 `N=2`）独立防嵌套死锁，并发总主进程上限为 `2N=4`（含正在退出的进程瞬间）。",
+        f"- **全表双库对称验证**: 无 `LIMIT` 截断直查 `MariaDB doli_erp == doli_treasury` POSTED 集合与金额对称 = `{final_maria.get('balanced', False)}`（ERP 总单 `{final_maria.get('erp_total')}` / 已入账 `{final_maria.get('erp_posted')}`，Treasury 总单 `{final_maria.get('treasury_total')}` / 已入账 `{final_maria.get('treasury_posted')}`）",
         "",
         "## 周期采样明细",
         "",
-        "| 采样点 | 耗时(s) | 总请求 | 错误 | P50(ms) | P95(ms) | Server RSS(MB) | FDs/Handles | 活跃 Chromium | Redis Ping(ms) | 双库对称 |",
-        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |",
+        "| 采样点 | 耗时(s) | 总请求 | 错误 | ERP总数/入账 | P50(ms) | P95(ms) | Server RSS(MB) | FDs/Handles | 活跃 Chromium | Redis Ping(ms) | 双库对称 |",
+        "| :--- | ---: | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |",
     ]
     for s in samples:
+        mc = s.get("mariadb_counts") or {}
         md_lines.append(
             f"| {s['label']} | {s['elapsed_sec']} | {s['total_requests']} | {s['error_count']} | "
+            f"{mc.get('erp_total', '-')} / {mc.get('erp_posted', '-')} | "
             f"{s['p50_latency_ms']} | {s['p95_latency_ms']} | {s['server_rss_mb']} | "
             f"{s['server_fds_or_handles']} | {s['live_chromium_processes']} | "
-            f"{s['redis_ping_ms']} | {'OK' if s['mariadb_dual_balanced'] else 'FAIL'} |"
+            f"{s['redis_ping_ms']} | {'OK' if s['mariadb_dual_balanced'] else 'DIFF'} |"
         )
     report_md.parent.mkdir(parents=True, exist_ok=True)
     report_md.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
@@ -378,7 +441,13 @@ def main() -> None:
         )
     )
     print(json.dumps(rep["summary"], ensure_ascii=False, indent=2))
-    if rep["summary"]["error_count"] > 0 or rep["summary"]["post_cooldown_chromium_count"] > 0 or not rep["summary"]["mariadb_dual_balanced_final"]:
+    s = rep["summary"]
+    if (
+        s["error_count"] > 0
+        or s["post_cooldown_chromium_count"] > 0
+        or not s["mariadb_dual_balanced_final"]
+        or not s["browser_cap_respected"]
+    ):
         sys.exit(1)
 
 

@@ -39,6 +39,7 @@
       fbRunningTarget: "正在执行实时全链路",
       wsLive: "实时在线",
       wsReplay: "离线回放",
+      staticDemoNotice: "公网静态交互演练台（离线回放版，完整实时后端请按 README Docker 一键拉起）",
       wsConnecting: "连接中",
       kpiSkillLbl: "技能版本",
       kpiTokensLbl: "Token",
@@ -214,6 +215,7 @@
       fbRunningTarget: "Executing live MCP pipeline",
       wsLive: "LIVE",
       wsReplay: "DEMO REPLAY",
+      staticDemoNotice: "Public Static Interactive Demo (Offline Replay Mode — launch full live backend via Docker Compose per README)",
       wsConnecting: "WS...",
       kpiSkillLbl: "Skill",
       kpiTokensLbl: "Tokens",
@@ -526,6 +528,8 @@
 
   function enterReplayMode() {
     state.mode = "replay";
+    const banner = el("staticDemoBanner");
+    if (banner) banner.style.display = "block";
     renderWsBadge();
     if (DEMO.OFFLINE_PROFILE_TEMPLATES) state.profileTemplates = DEMO.OFFLINE_PROFILE_TEMPLATES;
     if (DEMO.OFFLINE_TWIN_VERIFICATION) state.lastTwinVerification = DEMO.OFFLINE_TWIN_VERIFICATION;
@@ -546,6 +550,8 @@
   function renderWsBadge() {
     const badge = el("wsStatusBadge");
     const txt = el("wsStatusText");
+    const banner = el("staticDemoBanner");
+    if (banner) banner.style.display = state.mode === "replay" ? "block" : "none";
     badge.dataset.wsMode = state.mode;
     if (state.mode === "live") {
       badge.className = "pill live";
@@ -889,6 +895,13 @@
       ? `${data.faults_tested || 12} 类故障 × ${data.orders_per_fault || 5} 单`
       : `${data.faults_tested || 12} FAULTS × ${data.orders_per_fault || 5} ORDERS`;
 
+    const summaryRows = data.summary_rows || Object.values(data.summary || {});
+    const onlineRow = summaryRows.find((r) => String(r.baseline || "").includes("Online-VLM"));
+    const bbRow = summaryRows.find((r) => String(r.baseline || "").includes("BeeBridge"));
+    const abTokSavePct = (onlineRow && bbRow && onlineRow.avg_tokens > 0)
+      ? (((onlineRow.avg_tokens - bbRow.avg_tokens) / onlineRow.avg_tokens) * 100).toFixed(1)
+      : "88.0";
+
     const sota = data.external_sota && data.external_sota.summary ? data.external_sota.summary : null;
     if (sotaStrip && sota && sota["BrowserUse-Official"] && sota["BeeBridge-4.0"]) {
       const bu = sota["BrowserUse-Official"];
@@ -899,13 +912,12 @@
       const spdX = bb.avg_latency_ms > 0 ? (bu.avg_latency_ms / bb.avg_latency_ms).toFixed(1) : "8.9";
       sotaStrip.style.display = "flex";
       sotaStrip.innerHTML = state.lang === "zh"
-        ? `<span><strong>外部 SOTA 实测 (${esc(data.external_sota.external_framework || "browser-use 1.0.9")})</strong>：安全闭环 ${buRate}% → ${bbRate}% · 均单 Token ${Math.round(bu.avg_tokens).toLocaleString()} → ${Math.round(bb.avg_tokens).toLocaleString()} (-${tokSavePct}%) · 延迟 ${(bu.avg_latency_ms/1000).toFixed(1)}s → ${(bb.avg_latency_ms/1000).toFixed(1)}s (${spdX}x)</span><span class="pill live mono">240单均降95.6% · 万单复发省99.9%</span>`
-        : `<span><strong>Head-to-Head (${esc(data.external_sota.external_framework || "browser-use 1.0.9")})</strong>: Safe Closure ${buRate}% → ${bbRate}% · Avg Tok ${Math.round(bu.avg_tokens)} → ${Math.round(bb.avg_tokens)} (-${tokSavePct}%) · ${spdX}x faster</span><span class="pill live mono">240-order -95.6% · 10k-scale -99.9%</span>`;
+        ? `<span><strong>外部 SOTA 实测 (${esc(data.external_sota.external_framework || "browser-use 1.0.9")})</strong>：安全闭环 ${buRate}% → ${bbRate}% · 均单 Token ${Math.round(bu.avg_tokens).toLocaleString()} → ${Math.round(bb.avg_tokens).toLocaleString()} (-${tokSavePct}%) · 延迟 ${(bu.avg_latency_ms/1000).toFixed(1)}s → ${(bb.avg_latency_ms/1000).toFixed(1)}s (${spdX}x)</span><span class="pill live mono">240单均降${abTokSavePct}% · 复发0 Token</span>`
+        : `<span><strong>Head-to-Head (${esc(data.external_sota.external_framework || "browser-use 1.0.9")})</strong>: Safe Closure ${buRate}% → ${bbRate}% · Avg Tok ${Math.round(bu.avg_tokens)} → ${Math.round(bb.avg_tokens)} (-${tokSavePct}%) · ${spdX}x faster</span><span class="pill live mono">240-order -${abTokSavePct}% · 0-Tok Repeat</span>`;
     } else if (sotaStrip) {
       sotaStrip.style.display = "none";
     }
 
-    const summaryRows = data.summary_rows || Object.values(data.summary || {});
     const bNames = I18N[state.lang].baselineNames || {};
     bars.innerHTML = summaryRows.map((s) => {
       const closurePct = s.overall_safe_closure_rate_pct !== undefined

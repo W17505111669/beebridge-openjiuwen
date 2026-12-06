@@ -1,6 +1,6 @@
 # 蜂桥 BeeBridge 4.0 · openJiuwen 生态深度使用与社区反哺报告（`docs/ecosystem_report.md`）
 
-> **核心定位**：蜂桥 BeeBridge 4.0（`beebridge-openjiuwen`）全面基于 **`openjiuwen==0.1.21`** 核心架构与 **`openjiuwen.agent_teams`（JiuwenSwarm）** 多智能体底座构建，并将通用能力彻底剥离业务耦合，反向沉淀为 **4 个可独立安装复用的 openJiuwen Agentic Hub 生态资产** 与 **3 份直指 `openJiuwen` 上游痛点的 Issue/PR 贡献包**。
+> **核心定位**：蜂桥 BeeBridge 4.0（`beebridge-openjiuwen`）全面基于 **`openjiuwen==0.1.21`** 核心架构与 **`openjiuwen.agent_teams`（JiuwenSwarm）** 多智能体底座构建，并将通用能力彻底剥离业务耦合，反向沉淀为 **4 个可独立安装复用的 openJiuwen Agentic Hub 生态资产** 与 **3 份直指 `openJiuwen` 上游痛点的上游 Issue（Patch/RFC 提案，附完整 Unified Diff 与回归测试）**。
 
 ---
 
@@ -26,11 +26,11 @@
 
 | 评测维度 | 无生态护栏基线 / 对比方案 | BeeBridge 4.0（搭载 openJiuwen 全栈生态） | 量化收益 |
 | :--- | :--- | :--- | :--- |
-| **同底座复发异常 Token 成本** | `Ablation-Online-VLM` 每次复发 `16,423.0 tok/单` | 经 `EvolutionStore` 回编译后降至 **`0.0 tok/单`** | **降低 `100.0%`**（均值 `-95.6%`：`16,362.6` → `712.5`） |
+| **同底座复发异常 Token 成本** | `Ablation-Online-VLM` 每次复发 `5,956.4 tok/单` | 经 `EvolutionStore` 回编译后降至 **`0.0 tok/单`** | **降低 `100.0%`**（均值 `-88.0%`：`5,955.7` → `713.0`） |
 | **真实外部 SOTA 正面对照** (`browser-use 1.0.9`) | `25.0%` 安全闭环 / `25,260.9 tok` / `78,661.2 ms` | **`100.0%`** 安全闭环 / **`2,365.0 tok`** / **`8,836.7 ms`** | 闭环 **`+75.0 pp`** · Token **`-90.6%`** · **`8.9×` 提速** |
 | **HITL 跨进程重启断点恢复** | 默认内存 Checkpointer `0.0%`（重启即丢） | `RedisKVStore` (`BaseKVStore`) + Redis 7 AOF **`100.0%`** | **`0% → 100%`** 金融级耐久恢复 |
-| **跨库脏账与生产零试错保护** | 无孪生基线 `16.7%` 脏账（`10/60`）与 `8–20` 次生产试错 | Conch 沙箱 3/3 门禁 + UI Saga 冲销 **`0.0%` 脏账 / `0` 试错** | **彻底消除脏账与生产盲试** |
-| **并发长稳压测** (`1814.28s`, 30 min) | 未隔离全局总线易受句柄碰撞及 Playwright 泄漏 | `<role>@<run_id>` 隔离 + `BrowserSemaphore` **`925/925` (`0` 错)** | 冷却残余 Chromium = **`0`**，双库平衡 |
+| **跨库脏账与生产零试错保护** | 无孪生基线 `16.7%` 脏账（`10/60`）与 `3–25` 次外发试错 | Conch 沙箱 3/3 门禁 + UI Saga 冲销 **`0.0%` 脏账 / `0` 试错** | **彻底消除脏账与生产盲试** |
+| **并发长稳压测** (`1819.5s`, 30 min) | 未隔离全局总线易受句柄碰撞及 Playwright 泄漏 | `<role>@<run_id>` 隔离 + `BrowserSemaphore` **`902/902` (`0` 错)** | 冷却残余 Chromium = **`0`**，无清理直查双库 `389/389` 对称 |
 | **异构新系统 MCP 接入成本** | 传统手工编写每个 MCP 适配服务（数百行胶水代码） | 声明 `18~34` 行 JSON `TargetSystemProfile` 即刻热载 | **零核心改码，分钟级通用接入** |
 
 ---
@@ -48,15 +48,15 @@
 
 ---
 
-## 四、向 openJiuwen 社区反哺的 3 份上游 Issue / PR 贡献包（提交包内目录：`ecosystem/contributions/`；代码仓目录：`docs/community_contributions/`）
+## 四、向 openJiuwen 社区反哺的 3 份上游 Issue（Patch/RFC 提案，提交包目录 `ecosystem/contributions/`；代码仓目录 `docs/community_contributions/`）
 
-1. **Bugfix PR — 修复 `openjiuwen` 默认日志写入 `sys.stdout` 导致 MCP `stdio` JSON-RPC 帧崩溃**
+1. **上游 Issue（Bugfix 补丁提案）— 修复 `openjiuwen` 默认日志写入 `sys.stdout` 导致 MCP `stdio` JSON-RPC 帧崩溃**
    - **上游精准定位**：`openjiuwen/core/common/logging/default/default_impl.py:L350`（`logging.StreamHandler(stream=sys.stdout)`）与 `loguru/constant.py:L15`（`"target": "stdout"`）。
-   - **贡献材料**：最小 10 行复现脚本、开关默认值改向 `sys.stderr` 的 Unified Diff 补丁与 pytest 回归测试。
-   - **本地文档**：[01_bugfix_pr_mcp_stdio_stdout_pollution.md](community_contributions/01_bugfix_pr_mcp_stdio_stdout_pollution.md) · **上游 Issue/PR URL**：[https://github.com/openJiuwen-ai/agent-core/issues/3358](https://github.com/openJiuwen-ai/agent-core/issues/3358)（GitCode 镜像：`https://gitcode.com/openJiuwen/agent-core`）
-2. **Feature PR — 为 `openjiuwen.core` 补齐生产级异步 `RedisKVStore(BaseKVStore)` 与 `CheckpointerFactory.register("redis")`**
-   - **核心价值**：填补 `openjiuwen.core.session.checkpointer` 仅有内存/SQLite 而缺原生异步 Redis 持久化的生态空白，经跨重启实测 100% 恢复 `GraphInterrupt`。
-   - **本地文档**：[02_feature_pr_redis_base_kv_store.md](community_contributions/02_feature_pr_redis_base_kv_store.md) · **上游 Issue/PR URL**：[https://github.com/openJiuwen-ai/agent-core/issues/3359](https://github.com/openJiuwen-ai/agent-core/issues/3359)（GitCode 镜像：`https://gitcode.com/openJiuwen/agent-core`）
-3. **Feature RFC — 为 `JiuwenSwarm` 提议原生 `ShadowSandboxRail` 预执行断网自愈护栏规范**
+   - **贡献材料**：最小 10 行复现脚本、开关默认值改向 `sys.stderr` 的 Unified Diff 补丁与 pytest 回归测试（已提交至官方仓库，待维护者评审）。
+   - **本地文档**：[01_bugfix_pr_mcp_stdio_stdout_pollution.md](community_contributions/01_bugfix_pr_mcp_stdio_stdout_pollution.md) · **上游 Issue URL**：[https://github.com/openJiuwen-ai/agent-core/issues/3358](https://github.com/openJiuwen-ai/agent-core/issues/3358)（GitCode 镜像：`https://gitcode.com/openJiuwen/agent-core`）
+2. **上游 Issue（Feature 补丁提案）— 为 `openjiuwen.core` 补齐生产级异步 `RedisKVStore(BaseKVStore)` 与 `CheckpointerFactory.register("redis")`**
+   - **核心价值**：填补 `openjiuwen.core.session.checkpointer` 仅有内存/SQLite 而缺原生异步 Redis 持久化的生态空白，经跨重启实测 100% 恢复 `GraphInterrupt`（附完整 10 接口实现与回归单测，待维护者评审）。
+   - **本地文档**：[02_feature_pr_redis_base_kv_store.md](community_contributions/02_feature_pr_redis_base_kv_store.md) · **上游 Issue URL**：[https://github.com/openJiuwen-ai/agent-core/issues/3359](https://github.com/openJiuwen-ai/agent-core/issues/3359)（GitCode 镜像：`https://gitcode.com/openJiuwen/agent-core`）
+3. **上游 Issue（Feature RFC 提案）— 为 `JiuwenSwarm` 提议原生 `ShadowSandboxRail` 预执行断网自愈护栏规范**
    - **核心价值**：基于 BeeBridge 240 单同底座消融与 `browser-use 1.0.9` 正面对比数据，在 `SwarmflowInfra` 层沉淀 0-外发孪生接口协议，杜绝多智能体在线试错产生业务脏账。
-   - **本地文档**：[03_feature_rfc_shadow_sandbox_rail.md](community_contributions/03_feature_rfc_shadow_sandbox_rail.md) · **上游 RFC Issue URL**：[https://github.com/openJiuwen-ai/jiuwenswarm/issues/14405](https://github.com/openJiuwen-ai/jiuwenswarm/issues/14405)（GitCode 镜像：`https://gitcode.com/openJiuwen/jiuwenswarm`）
+   - **本地文档**：[03_feature_rfc_shadow_sandbox_rail.md](community_contributions/03_feature_rfc_shadow_sandbox_rail.md) · **上游 Issue URL**：[https://github.com/openJiuwen-ai/jiuwenswarm/issues/14405](https://github.com/openJiuwen-ai/jiuwenswarm/issues/14405)（GitCode 镜像：`https://gitcode.com/openJiuwen/jiuwenswarm`）

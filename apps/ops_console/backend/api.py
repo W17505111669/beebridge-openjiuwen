@@ -262,7 +262,7 @@ def _build_swarm_orchestrator() -> BeeBridgeSwarmOrchestrator:
 
 def _safe_query_rows_sync(db_name: str, limit: int = 25) -> Dict[str, Any]:
     try:
-        rows = query_dolibarr_records(db_name)[:limit]
+        rows = query_dolibarr_records(db_name, limit=limit)
         return {"available": True, "rows": rows, "error_code": "", "error": ""}
     except (pymysql.MySQLError, OSError, RuntimeError, TimeoutError) as exc:
         return {"available": False, "rows": [], "error_code": "DB_UNAVAILABLE", "error": str(exc)}
@@ -723,6 +723,9 @@ async def get_overview(profile_id: str = "") -> Dict[str, Any]:
         "expense_portal_count": len(exp_live["rows"]),
         "expense_portal_available": exp_live["available"],
         "active_roles": dict(EVENT_BUS.active_roles),
+        "max_concurrent_browsers": _CFG.max_concurrent_browsers,
+        "peak_browsers_live": get_peak_browser_count("live"),
+        "peak_browsers_twin": get_peak_browser_count("twin"),
         "cumulative_prompt_tokens": EVENT_BUS.cumulative_prompt_tokens,
         "cumulative_completion_tokens": EVENT_BUS.cumulative_completion_tokens,
         "last_run_summary": dict(EVENT_BUS.last_run_summary),
@@ -1020,6 +1023,8 @@ def _collect_ecosystem_telemetry_sync() -> Dict[str, Any]:
             "max_concurrent_browsers": _CFG.max_concurrent_browsers,
             "active_browsers": get_active_browser_count(),
             "peak_browsers": get_peak_browser_count(),
+            "peak_browsers_live": get_peak_browser_count("live"),
+            "peak_browsers_twin": get_peak_browser_count("twin"),
             "active_idempotency_locks": active_idempotency_locks_count(),
         },
         "checkpointer_interrupt": {

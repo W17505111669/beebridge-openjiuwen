@@ -92,6 +92,7 @@ def test_links_json_and_media_replacement_strict_final_passes(tmp_path: Path) ->
     (ws / "presentation").mkdir(parents=True)
     (ws / "demo").mkdir(parents=True)
 
+    (ws / "LICENSE").write_text((ROOT / "LICENSE").read_text(encoding="utf-8"), encoding="utf-8")
     for rel in (
         "README.md",
         "docs/architecture.md",

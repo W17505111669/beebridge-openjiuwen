@@ -37,6 +37,7 @@ DEFAULT_TEST_PREFIXES: tuple[str, ...] = (
     "SOAK-",
     "EXP-",
     "DEMO-",
+    "BENCH-",
 )
 
 
@@ -85,8 +86,8 @@ def cleanup_dirty_records(
     dry_run: bool = False,
 ) -> dict:
     ensure_legacy_stack_ready(wait_seconds=25.0)
-    before_erp = query_dolibarr_records(ERP_DB_NAME)
-    before_fin = query_dolibarr_records(TREASURY_DB_NAME)
+    before_erp = query_dolibarr_records(ERP_DB_NAME, limit=None)
+    before_fin = query_dolibarr_records(TREASURY_DB_NAME, limit=None)
 
     matched_erp = [
         str(r["idempotency_key"])
@@ -107,8 +108,8 @@ def cleanup_dirty_records(
         if matched_fin:
             deleted_fin = delete_dolibarr_test_records(matched_fin, TREASURY_DB_NAME)
 
-    after_erp = query_dolibarr_records(ERP_DB_NAME)
-    after_fin = query_dolibarr_records(TREASURY_DB_NAME)
+    after_erp = query_dolibarr_records(ERP_DB_NAME, limit=None)
+    after_fin = query_dolibarr_records(TREASURY_DB_NAME, limit=None)
 
     erp_posted = {r["idempotency_key"]: r["amount"] for r in after_erp if r["status"] == "POSTED"}
     fin_posted = {r["idempotency_key"]: r["amount"] for r in after_fin if r["status"] == "POSTED"}
