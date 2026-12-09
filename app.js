@@ -1082,7 +1082,7 @@
         <div class="eco-card-kv">
           <span>${zh ? "单单预算上限" : "Per-Run Budget Cap"}</span><strong class="mono">${totalBudget.toLocaleString()} Tokens</strong>
           <span>${zh ? "最近一单实耗 / 剩余" : "Last Run Spent / Left"}</span><strong class="mono">${Number(bud.budget_spent || 0).toLocaleString()} / ${remBudget.toLocaleString()}</strong>
-          <span>${zh ? "并发槽位 / 细粒度锁" : "Browsers / Idem Locks"}</span><strong class="mono">active=${bud.active_browsers || 0} peak=${bud.peak_browsers || 0} cap=${bud.max_concurrent_browsers || 2} · locks=${Number(bud.active_idempotency_locks || 0)}</strong>
+          <span>${zh ? "并发槽位 / 细粒度锁" : "Browsers / Idem Locks"}</span><strong class="mono">active=${bud.active_browsers || 0} live=${bud.peak_browsers_live ?? bud.peak_browsers ?? 0}/${bud.max_concurrent_browsers || 2} twin=${bud.peak_browsers_twin ?? 0}/${bud.max_concurrent_browsers || 2} · locks=${Number(bud.active_idempotency_locks || 0)}</strong>
         </div>
       </div>
       <div class="eco-card">
