@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Any, Dict, Iterable, List
+from typing import Dict, Iterable
 from pydantic import BaseModel, Field
 
 _SENSITIVE_PATTERNS = [

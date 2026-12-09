@@ -11,7 +11,7 @@
 
 ## Slide 2 · 行业痛点与设计边界
 1. 遗留 ERP/报销/政务系统无写接口且禁直连库；静态脚本遇 ID 漂移（F01）、同义文案替换（F02）、表格列序调换（F03）、嵌套 iframe（F04）、确认弹窗（F05/F06）、Canvas（F08）即瘫痪。
-2. 纯在线 VLM Agent 在线试错成本高、脏账多：同底座 `Ablation-Online-VLM` 实测均值 **`21,042.0 tok/单`**、**`46` 次生产试错**、**`91` 次愈合期外发写**、**`7` 笔脏账（`11.7%`）**；官方 **`browser-use==1.0.9`**（零先验通用探索）实测闭环仅 **`25.0%`**、耗时 **`78,661.2 ms/单`**。
+2. 纯在线 VLM Agent 在线试错成本高、脏账多：同底座 `Ablation-Online-VLM` 实测均值 **`21,042.0 tok/单`**、**`46` 次生产试错**、**`91` 次愈合期外发写**、**`7` 笔脏账（`11.7%`）**；官方 **`browser-use==1.0.9`**（零先验通用探索，F01–F12 30 单/组实测）闭环仅 **`26.7%`**、均值 **`76,932.3 ms/单`**（`P95 90,772.4 ms`）、且产生 **`1` 笔跨库孤儿脏账**。
 3. 商业老系统（Dolibarr **GPL-3.0**）隔离边界要求：零 GPL 源码合入，严格容器化独立通信。
 
 ## Slide 3 · 全栈五层架构与六角色协同（`docs/screenshots/01_studio_standby.png`）
@@ -28,16 +28,16 @@
 - 高额 `>= 50,000` 或 `F10` 验证码安全挂起至 Redis 7 AOF（`RedisKVStore` 实现 `BaseKVStore`，跨进程重启恢复率 **`0% → 100%`**）。
 - 生产态 `DB_ORACLE_MODE=false` 严守 UI-Only 只读核对；代理层真注入 `F12`（`:8102` 0.9× 金额篡改）或 `F11` HTTP 500 立即触发 UI Saga 逆序作废并留存 SHA-256 审计链。
 
-## Slide 6 · 核心创新三：双异构真实老系统与 No-Code 接入（`06_heterogeneous_portal.png`）
-- 除双 Docker `Dolibarr`（PHP+MariaDB）外，已端到端打通自研第二异构 SSR HTML + `<form>` + SQLite 靶机 `Legacy Expense Portal (:8104)`。
-- 通过声明 `TargetSystemProfile` JSON（`18~34` 行）或前端 **Zero-Code Profile 导入弹窗**，零核心改码即时生成幂等 FastMCP 工具与自愈闭环。
+## Slide 6 · 核心创新三：双异构真实老系统与 `beebridge profile-init` 自动接入（`06_heterogeneous_portal.png`）
+- 除双 Docker `Dolibarr`（PHP+MariaDB）外，已端到端打通自研第二异构 SSR HTML + `<form>` + SQLite（`migrations/001_init.sql` + `schema_migrations`）靶机 `Legacy Expense Portal (:8104)`。
+- 新增 `beebridge profile-init` Playwright DOM 自动探测生成器（自动输出 `TargetSystemProfile` 草稿）与前端 **Zero-Code Profile 导入弹窗**，零核心改码即时生成幂等 FastMCP 工具与自愈闭环。
 
 ## Slide 7 · 系统稳定性与并发压测硬核实证（`docs/soak_test_summary.md`）
-- 循环 KEY `BrowserSemaphore("live"|"twin")` + `async with managed_playwright_browser()` + 移交前主动关停浏览器消除巢内死锁。
+- 循环 KEY `BrowserSemaphore("live"|"twin")` + `async with managed_playwright_browser()`；新增 Redis Lua 滑动窗口限流、`SET NX PX` 分布式幂等锁与 Redis Pub/Sub 事件总线（离线平滑降级至内存实现），暴露 `GET /metrics` Prometheus 5 类指标。
 - **并发长稳压测**：满 30 分钟连续实跑 `1821.84s`，累计 **`1,082` 请求 / `0` 错误 / `0` 崩溃**（`156` A + `155` B挂起 + `155` B审批 + `154` C + `462` 只读探针 = `1,082`），全量只读（`n=462`）P50 `67.77 ms` / P95 `583.17 ms` · 核心写剧本（`n=620`）P50 `6,396.52 ms` / P95 `9,305.42 ms`，双池峰值 `2/1`（`<=2`），冷却后残余 **Chromium = `0`**，未调用 `demo/reset` 直查全表 `MariaDB doli_erp == doli_treasury`（`466/466` 条、`312/312` 入账）最终对称一致性 = **`True`**。
 
-## Slide 8 · 真实外部 SOTA 正面对照 & 240 单同底座消融（`05_chaosbench_tab.png`）
-- **vs `browser-use==1.0.9`（`max_steps=16, timeout=90s`, `qwen3-vl-plus`, 24 单真实环境）**：闭环率 **`100.0%` vs `25.0%`**（`+75.0 pp`），均值 Token **`2,365.0` vs `25,260.9`**（`-90.6%`），速度 **`8.9×` 提升**（`8,836.7 ms` vs `78,661.2 ms`）。*（公平边界：`BeeBridge` 处于预编译稳态运行期，接入新系统需前置编写 `18~34` 行 Profile；`browser-use` 为零先验开放探索。）*
+## Slide 8 · 真实外部 SOTA 正面对照（60 单）& 240 单同底座消融（`05_chaosbench_tab.png`）
+- **vs `browser-use==1.0.9`（`max_steps=16, timeout=90s`, `qwen3-vl-plus`, 全 12 故障 F01–F12, 30 单/组 = 60 单）**：闭环率 **`100.0%` vs `26.7%`**（`+73.3 pp`，业务入账 **`70.0%` vs `0.0%`**，脏账 **`0` vs `1`**），均值 Token **`1,424.4` vs `29,972.7`**（`-95.2%`），速度 **`9.7×` 提升**（均值 `7,938.8 ms` / P95 `19,443.4 ms` vs 均值 `76,932.3 ms` / P95 `90,772.4 ms`）。*（公平边界：`BeeBridge` 处于预编译稳态运行期，可通过 `beebridge profile-init` 生成 Profile；`browser-use` 为零先验开放探索。）*
 - **vs 同底座三组消融（240 单 × 12 故障）**：安全闭环 **`100.0%` vs `36.7%/66.7%/75.0%`**，愈合期生产外发写 **`0` vs `3~91` 次**，脏账 **`0` vs `7~10` 笔（`11.7%~16.7%`）**，复发 Token **`0.0` vs `21,103.8`**；BeeBridge 仅 3 单冷自愈耗 `13,810~14,602`（均 `14,252.3`）Token，其余 57/60 单均 **`0.0 Token`**，全局均值摊薄至 **`712.6 tok/单`**（`-96.6%`）。
 
 ## Slide 9 · 生态深度使用 & openJiuwen 生态遥测（`07_ecosystem_telemetry.png`）
@@ -50,7 +50,7 @@
   2. `openjiuwen-plugin-redis-checkpointer`（异步 `RedisKVStore(BaseKVStore)` + `@CheckpointerFactory.register("redis")`）
   3. `openjiuwen-plugin-conch-shadow-twin`（断网孪生零外发插件）
   4. `openjiuwen-swarmskill-self-healing-ops`（6 角色 SwarmSkill 含 `.skill.zip`）
-- **3 份直击社区真实痛点上游 Issue（附完整 Unified Diff 与回归测试，已提交至官方仓库，待维护者评审）**：`agent-core#3358` MCP `stdio` `stdout` 污染修复（已定位 `default_impl.py:L350`）、`agent-core#3359` `RedisKVStore` 贡献与 `jiuwenswarm#14405` `ShadowSandboxRail` RFC。
+- **3 份直击社区真实痛点上游 PR 补丁包（`docs/upstream_prs/`）与 Agentic Hub 上架清单（`docs/agentichub_publish_guide.md`）**：`agent-core#3358` MCP `stdio` `stdout` 污染修复（已定位 `default_impl.py:L350`）、`agent-core#3359` `RedisKVStore` 贡献与 `jiuwenswarm#14405` `ShadowSandboxRail` RFC。
 
 ## Slide 11 · 团队介绍与分工（`U一点难队` · 北京邮电大学）
 

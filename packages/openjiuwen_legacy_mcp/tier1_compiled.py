@@ -30,6 +30,7 @@ from packages.openjiuwen_legacy_mcp.fingerprint import (
     extract_candidates_from_page,
     score_and_disambiguate,
 )
+from packages.openjiuwen_legacy_mcp.metrics import set_browser_pool_active
 from packages.openjiuwen_legacy_mcp.schemas import (
     CompiledSkillSpec,
     ExecutionTier,
@@ -107,6 +108,7 @@ def get_browser_semaphore(kind: str = "live") -> asyncio.Semaphore:
 def record_browser_enter(kind: str = "live") -> None:
     cur = _ACTIVE_BROWSERS.get(kind, 0) + 1
     _ACTIVE_BROWSERS[kind] = cur
+    set_browser_pool_active(kind, cur)
     total = sum(_ACTIVE_BROWSERS.values())
     if cur > _PEAK_BROWSERS.get(kind, 0):
         _PEAK_BROWSERS[kind] = cur
@@ -117,6 +119,7 @@ def record_browser_enter(kind: str = "live") -> None:
 def record_browser_exit(kind: str = "live") -> None:
     cur = max(0, _ACTIVE_BROWSERS.get(kind, 0) - 1)
     _ACTIVE_BROWSERS[kind] = cur
+    set_browser_pool_active(kind, cur)
 
 
 def get_active_browser_count(kind: Optional[str] = None) -> int:
@@ -135,6 +138,8 @@ def reset_browser_metrics() -> None:
     _ACTIVE_BROWSERS["live"] = 0
     _ACTIVE_BROWSERS["twin"] = 0
     _PEAK_BROWSERS.clear()
+    set_browser_pool_active("live", 0)
+    set_browser_pool_active("twin", 0)
 
 
 @asynccontextmanager

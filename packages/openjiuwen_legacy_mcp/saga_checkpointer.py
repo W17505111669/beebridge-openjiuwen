@@ -23,6 +23,7 @@ from openjiuwen.core.session.checkpointer.persistence import PersistenceCheckpoi
 from openjiuwen.core.session.interaction.interactive_input import InteractiveInput
 from pydantic import BaseModel, Field
 
+from packages.openjiuwen_legacy_mcp.metrics import record_hitl_outcome
 from packages.openjiuwen_legacy_mcp.storage_utils import (
     atomic_write_json,
     get_file_lock,
@@ -376,6 +377,7 @@ class PersistentInterruptCheckpointer:
                     out.append(rec)
         for rec in expired_recs:
             self._save_record(rec)
+            record_hitl_outcome("expired")
         return out
 
     def list_all(self) -> List[InterruptRecord]:
@@ -399,6 +401,7 @@ class PersistentInterruptCheckpointer:
             if rec.status == "EXPIRED" or self._is_expired(rec):
                 rec.status = "EXPIRED"
                 self._save_record(rec)
+                record_hitl_outcome("expired")
                 raise TimeoutError(f"Interrupt {interrupt_id} has expired at {rec.expires_at}")
             sig = hashlib.sha256(f"{interrupt_id}:{approver_id}:{decision}:{comment}".encode("utf-8")).hexdigest()[:24]
             rec.status = "APPROVED" if decision == "APPROVE" else "REJECTED"
@@ -406,6 +409,7 @@ class PersistentInterruptCheckpointer:
             rec.approver_role = approver_role
             rec.resumed_at = datetime.now(timezone.utc).isoformat()
             self._save_record(rec)
+            record_hitl_outcome(rec.status)
             return rec
 
     async def asuspend(
@@ -507,6 +511,7 @@ class PersistentInterruptCheckpointer:
                     await kv.set(rec.interrupt_id, rec.model_dump_json())
                 finally:
                     await kv.aclose()
+            record_hitl_outcome("expired")
             raise TimeoutError(f"Interrupt {interrupt_id} has expired at {rec.expires_at}")
         sig = hashlib.sha256(f"{interrupt_id}:{approver_id}:{decision}:{comment}".encode("utf-8")).hexdigest()[:24]
         rec.status = "APPROVED" if decision == "APPROVE" else "REJECTED"
@@ -523,6 +528,7 @@ class PersistentInterruptCheckpointer:
                 await kv.set(rec.interrupt_id, rec.model_dump_json())
             finally:
                 await kv.aclose()
+        record_hitl_outcome(rec.status)
         return rec
 
     @staticmethod

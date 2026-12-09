@@ -1,0 +1,24 @@
+diff --git a/openjiuwen/core/common/logging/default/default_impl.py b/openjiuwen/core/common/logging/default/default_impl.py
+--- a/openjiuwen/core/common/logging/default/default_impl.py
++++ b/openjiuwen/core/common/logging/default/default_impl.py
+@@ -347,7 +347,7 @@
+ 
+         # Add console handler
+         if "console" in output:
+-            stream_handler = logging.StreamHandler(stream=sys.stdout)
++            stream_handler = logging.StreamHandler(stream=sys.stderr)
+             stream_handler.addFilter(ContextFilter(self.log_type))
+             stream_handler.setFormatter(self._get_formatter())
+             self._logger.addHandler(stream_handler)
+diff --git a/openjiuwen/core/common/logging/loguru/constant.py b/openjiuwen/core/common/logging/loguru/constant.py
+--- a/openjiuwen/core/common/logging/loguru/constant.py
++++ b/openjiuwen/core/common/logging/loguru/constant.py
+@@ -12,7 +12,7 @@
+     },
+     "sinks": {
+         "console": {
+-            "target": "stdout",
++            "target": "stderr",
+             "level": "INFO",
+             "serialize": False,
+             "colorize": True,

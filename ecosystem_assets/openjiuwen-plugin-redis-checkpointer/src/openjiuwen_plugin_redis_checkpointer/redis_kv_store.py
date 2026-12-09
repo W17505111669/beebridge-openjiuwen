@@ -107,7 +107,7 @@ class RedisKVStore(BaseKVStore):
             return {}
         raws = await self.client.mget(matched_keys)
         result: dict[str, str | bytes] = {}
-        for k, val in zip(matched_keys, raws):
+        for k, val in zip(matched_keys, raws, strict=True):
             decoded = _decode_kv_value(val)
             if decoded is not None:
                 result[self._strip_prefix(k)] = decoded

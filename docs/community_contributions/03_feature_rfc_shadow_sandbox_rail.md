@@ -52,12 +52,12 @@ class ShadowSandboxRail(Protocol):
 | `Ablation-MultiSignal-NoTwin` | 75.0% | 8 | 3 | 10 (16.7%) | 725.9 | 4,753.4 ms |
 | **BeeBridge 4.0（`ShadowSandboxRail`）** | **100.0%** | **0** | **0** | **0 (0.0%)** | **712.6** | **8,193.2 ms** |
 
-### 3.2 真实外部 SOTA 正面对比（`browser-use==1.0.9`，同用 `qwen3-vl-plus`，12 单实测 F01/F05/F08/F11）
+### 3.2 真实外部 SOTA 正面对比（`browser-use==1.0.9`，同用 `qwen3-vl-plus`，全 12 故障 F01–F12 共 60 单实测）
 
-| 评测系统 | 安全闭环率 | 真实入账率 | 单均 Token 消耗 | 平均耗时 |
-| :--- | :---: | :---: | :---: | :---: |
-| `BrowserUse-Official` (`1.0.9`) | 25.0% | 0.0% | 25,260.9 | 78,661.2 ms |
-| **BeeBridge 4.0（`ShadowSandboxRail` + JIT）** | **100.0%** | **75.0%** | **2,365.0（-90.6%）** | **8,836.7 ms（快 8.9 倍）** |
+| 评测系统 | 安全闭环率 | 真实入账率 | 单均 Token 消耗 | 平均耗时 (P95) | 脏账数 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `BrowserUse-Official` (`1.0.9`, 30单) | 26.7% (8/30) | 0.0% | 29,972.7 | 76,932.3 ms (P95 90,772.4) | 1 |
+| **BeeBridge 4.0（`ShadowSandboxRail` + JIT, 30单）** | **100.0% (30/30)** | **70.0%** | **1,424.4（-95.2%）** | **7,938.8 ms（P95 19,443.4, 快 9.7 倍）** | **0** |
 
 ---
 
@@ -69,4 +69,4 @@ class ShadowSandboxRail(Protocol):
 
 ## English Summary
 
-Speculative VLM self-healing directly against production systems leads to duplicate writes (`11.7%–16.7%` dirty ledgers) and `29.5×` token waste (`21,042.0` vs `712.6` tokens). We propose standardizing a `ShadowSandboxRail` protocol in `JiuwenSwarm` (`capture_sanitized_twin` + offline `synthesize_and_verify` enforcing `outbound_writes == 0`). Validated across 240 ChaosBench ablation orders and live `browser-use==1.0.9` head-to-head runs, it cuts healing-phase production writes from `91` to `0`, eliminates dirty ledgers (`11.7%–16.7% → 0.0%`), saves `96.6%` ablation tokens (`90.6%` vs `browser-use`), and runs `8.9×` faster.
+Speculative VLM self-healing directly against production systems leads to duplicate writes (`11.7%–16.7%` dirty ledgers) and `29.5×` token waste (`21,042.0` vs `712.6` tokens). We propose standardizing a `ShadowSandboxRail` protocol in `JiuwenSwarm` (`capture_sanitized_twin` + offline `synthesize_and_verify` enforcing `outbound_writes == 0`). Validated across 240 ChaosBench ablation orders and 60-order (`F01–F12`) live `browser-use==1.0.9` head-to-head runs, it cuts healing-phase production writes from `91` to `0`, eliminates dirty ledgers (`11.7%–16.7% → 0.0%`), saves `96.6%` ablation tokens (`95.2%` vs `browser-use`), and runs `9.7×` faster.

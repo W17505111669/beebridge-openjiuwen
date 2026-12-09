@@ -36,6 +36,7 @@ from packages.openjiuwen_legacy_mcp.errors import (
     LocatorNotFoundError,
 )
 from packages.openjiuwen_legacy_mcp.jit_compiler import JITSkillCompiler
+from packages.openjiuwen_legacy_mcp.metrics import record_self_heal_outcome
 from packages.openjiuwen_legacy_mcp.schemas import AuditBundle, CompiledSkillSpec, TwinSnapshot
 from packages.openjiuwen_legacy_mcp.tier1_compiled import BrowserSessionManager, Tier1CompiledExecutor
 from packages.openjiuwen_legacy_mcp.tier2_multimodal import Tier2MultimodalHealer
@@ -574,17 +575,22 @@ class BeeBridgeSwarmOrchestrator:
                     return
                 assert ctx.snapshot is not None
                 twin = ShadowTwinSandbox(healer=Tier2MultimodalHealer())
-                patch = await twin.run_offline_healing(
-                    ctx.snapshot, ctx.used_skill, registered_secrets=self.vault.registered_plaintexts()
-                )
-                evolved_from_ver = ctx.used_skill.version
-                evolved, diff_lines = JITSkillCompiler().compile(ctx.used_skill, patch)
-                twin_cases = [
-                    {"idempotency_key": f"TW1-{uuid.uuid4().hex[:5]}", "vendor": "TwinCaseA", "amount": 1200.0, "tax_id": "TA1"},
-                    {"idempotency_key": f"TW2-{uuid.uuid4().hex[:5]}", "vendor": "TwinCaseB", "amount": 48000.0, "tax_id": "TA2"},
-                    {"idempotency_key": f"TW3-{uuid.uuid4().hex[:5]}", "vendor": "TwinCaseC", "amount": 9500.5, "tax_id": "TA3"},
-                ]
-                report = await twin.verify_patch_in_twin(ctx.snapshot, evolved, twin_cases)
+                try:
+                    patch = await twin.run_offline_healing(
+                        ctx.snapshot, ctx.used_skill, registered_secrets=self.vault.registered_plaintexts()
+                    )
+                    evolved_from_ver = ctx.used_skill.version
+                    evolved, diff_lines = JITSkillCompiler().compile(ctx.used_skill, patch)
+                    twin_cases = [
+                        {"idempotency_key": f"TW1-{uuid.uuid4().hex[:5]}", "vendor": "TwinCaseA", "amount": 1200.0, "tax_id": "TA1"},
+                        {"idempotency_key": f"TW2-{uuid.uuid4().hex[:5]}", "vendor": "TwinCaseB", "amount": 48000.0, "tax_id": "TA2"},
+                        {"idempotency_key": f"TW3-{uuid.uuid4().hex[:5]}", "vendor": "TwinCaseC", "amount": 9500.5, "tax_id": "TA3"},
+                    ]
+                    report = await twin.verify_patch_in_twin(ctx.snapshot, evolved, twin_cases)
+                except Exception:
+                    record_self_heal_outcome("failed")
+                    raise
+                record_self_heal_outcome("compiled" if report.status == "VERIFIED_READY_FOR_APPROVAL" else "fallback")
                 twin_passed = f"{report.passed_count}/{report.total_count}"
                 await self.evolver.apublish_evolved_skill(evolved, diff_lines, reconciliation_rate=1.0)
                 self.engine._active_skill = evolved

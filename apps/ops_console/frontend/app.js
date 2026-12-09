@@ -906,14 +906,15 @@
     if (sotaStrip && sota && sota["BrowserUse-Official"] && sota["BeeBridge-4.0"]) {
       const bu = sota["BrowserUse-Official"];
       const bb = sota["BeeBridge-4.0"];
-      const buRate = Math.round((bu.safe_closed_rate || 0) * 100);
-      const bbRate = Math.round((bb.safe_closed_rate || 0) * 100);
-      const tokSavePct = bu.avg_tokens > 0 ? (((bu.avg_tokens - bb.avg_tokens) / bu.avg_tokens) * 100).toFixed(1) : "90.6";
-      const spdX = bb.avg_latency_ms > 0 ? (bu.avg_latency_ms / bb.avg_latency_ms).toFixed(1) : "8.9";
+      const buRate = (Number(bu.safe_closed_rate || 0) * 100).toFixed(1).replace(/\.0$/, "");
+      const bbRate = (Number(bb.safe_closed_rate || 0) * 100).toFixed(1).replace(/\.0$/, "");
+      const sotaN = Number(bb.orders || bu.orders || 30);
+      const tokSavePct = bu.avg_tokens > 0 ? (((bu.avg_tokens - bb.avg_tokens) / bu.avg_tokens) * 100).toFixed(1) : "95.2";
+      const spdX = bb.avg_latency_ms > 0 ? (bu.avg_latency_ms / bb.avg_latency_ms).toFixed(1) : "9.7";
       sotaStrip.style.display = "flex";
       sotaStrip.innerHTML = state.lang === "zh"
-        ? `<span><strong>外部 SOTA 实测 (${esc(data.external_sota.external_framework || "browser-use 1.0.9")})</strong>：安全闭环 ${buRate}% → ${bbRate}% · 均单 Token ${Math.round(bu.avg_tokens).toLocaleString()} → ${Math.round(bb.avg_tokens).toLocaleString()} (-${tokSavePct}%) · 延迟 ${(bu.avg_latency_ms/1000).toFixed(1)}s → ${(bb.avg_latency_ms/1000).toFixed(1)}s (${spdX}x)</span><span class="pill live mono">240单均降${abTokSavePct}% · 复发0 Token</span>`
-        : `<span><strong>Head-to-Head (${esc(data.external_sota.external_framework || "browser-use 1.0.9")})</strong>: Safe Closure ${buRate}% → ${bbRate}% · Avg Tok ${Math.round(bu.avg_tokens)} → ${Math.round(bb.avg_tokens)} (-${tokSavePct}%) · ${spdX}x faster</span><span class="pill live mono">240-order -${abTokSavePct}% · 0-Tok Repeat</span>`;
+        ? `<span><strong>外部 SOTA 实测 (${esc(data.external_sota.external_framework || "browser-use 1.0.9")}, n=${sotaN}/组)</strong>：安全闭环 ${buRate}% → ${bbRate}% · 均单 Token ${Math.round(bu.avg_tokens).toLocaleString()} → ${Math.round(bb.avg_tokens).toLocaleString()} (-${tokSavePct}%) · 延迟 ${(bu.avg_latency_ms/1000).toFixed(1)}s → ${(bb.avg_latency_ms/1000).toFixed(1)}s (${spdX}x)</span><span class="pill live mono">240单均降${abTokSavePct}% · 复发0 Token</span>`
+        : `<span><strong>Head-to-Head (${esc(data.external_sota.external_framework || "browser-use 1.0.9")}, n=${sotaN}/group)</strong>: Safe Closure ${buRate}% → ${bbRate}% · Avg Tok ${Math.round(bu.avg_tokens)} → ${Math.round(bb.avg_tokens)} (-${tokSavePct}%) · ${spdX}x faster</span><span class="pill live mono">240-order -${abTokSavePct}% · 0-Tok Repeat</span>`;
     } else if (sotaStrip) {
       sotaStrip.style.display = "none";
     }

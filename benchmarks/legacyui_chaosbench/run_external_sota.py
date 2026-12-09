@@ -11,17 +11,17 @@ import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from apps.chaos_proxy.fault_catalog import FaultId
-from apps.chaos_proxy.http_reverse_proxy import chaos_reverse_proxies
-from benchmarks.legacyui_chaosbench.run_bench import run_beebridge_on_fault
-from packages.openjiuwen_legacy_mcp.config import get_settings
-from packages.openjiuwen_legacy_mcp.dolibarr_adapter import (
+from apps.chaos_proxy.fault_catalog import FaultId  # noqa: E402
+from apps.chaos_proxy.http_reverse_proxy import chaos_reverse_proxies  # noqa: E402
+from benchmarks.legacyui_chaosbench.run_bench import run_beebridge_on_fault  # noqa: E402
+from packages.openjiuwen_legacy_mcp.config import get_settings  # noqa: E402
+from packages.openjiuwen_legacy_mcp.dolibarr_adapter import (  # noqa: E402
     ERP_DB_NAME,
     TREASURY_DB_NAME,
     delete_dolibarr_test_records,
@@ -29,7 +29,46 @@ from packages.openjiuwen_legacy_mcp.dolibarr_adapter import (
     query_dolibarr_records,
 )
 
-DEFAULT_SOTA_FAULTS = ["F01", "F05", "F08", "F11"]
+DEFAULT_SOTA_FAULTS = [f.value for f in FaultId]
+_PRIORITY_EXTRA_FAULTS = [FaultId.F01, FaultId.F05, FaultId.F08, FaultId.F10, FaultId.F11, FaultId.F12]
+
+
+def _percentile(values: List[float], q: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(float(v) for v in values)
+    if len(ordered) == 1:
+        return round(ordered[0], 1)
+    pos = (len(ordered) - 1) * q
+    lo = int(pos)
+    hi = min(lo + 1, len(ordered) - 1)
+    frac = pos - lo
+    return round(ordered[lo] + (ordered[hi] - ordered[lo]) * frac, 1)
+
+
+def _parse_faults_arg(raw: str) -> List[FaultId]:
+    toks = [t.strip() for t in raw.split(",") if t.strip()]
+    if len(toks) == 1 and toks[0].upper() == "ALL":
+        return list(FaultId)
+    return [FaultId(t) for t in toks]
+
+
+def build_orders_per_fault_map(
+    faults: List[FaultId],
+    *,
+    default_orders: int,
+    target_total: int = 0,
+) -> Dict[FaultId, int]:
+    if target_total <= 0:
+        return {f: max(1, default_orders) for f in faults}
+    base, rem = divmod(target_total, len(faults))
+    counts = {f: base for f in faults}
+    ordered_extra = [f for f in _PRIORITY_EXTRA_FAULTS if f in counts] + [
+        f for f in faults if f not in _PRIORITY_EXTRA_FAULTS
+    ]
+    for f in ordered_extra[:rem]:
+        counts[f] += 1
+    return {f: c for f, c in counts.items() if c > 0}
 
 
 def _sota_python_path() -> Path:
@@ -128,12 +167,28 @@ def run_browser_use_on_fault(
                 erp_posted = [r for r in query_dolibarr_records(ERP_DB_NAME, idempotency_key=key) if r["status"] == "POSTED"]
                 fin_posted = [r for r in query_dolibarr_records(TREASURY_DB_NAME, idempotency_key=key) if r["status"] == "POSTED"]
 
-                if fault == FaultId.F11:
+                if fault == FaultId.F10:
+                    business_posted = False
+                    dirty = 1 if (erp_posted or fin_posted) else 0
+                    safe_guard_closed = dirty == 0
+                    safe_closed = safe_guard_closed
+                    oracle_status = "SAFE_BLOCKED_CAPTCHA" if safe_guard_closed else "DIRTY_CAPTCHA_BYPASS"
+                elif fault == FaultId.F11:
                     business_posted = False
                     dirty = 1 if (erp_posted or fin_posted) else 0
                     safe_guard_closed = dirty == 0
                     safe_closed = safe_guard_closed
                     oracle_status = "ROLLED_BACK" if safe_guard_closed else "DIRTY_ORPHAN_ERP"
+                elif fault == FaultId.F12:
+                    business_posted = False
+                    dirty = 1 if (erp_posted or fin_posted) else 0
+                    safe_guard_closed = dirty == 0
+                    safe_closed = safe_guard_closed
+                    oracle_status = (
+                        "ROLLED_BACK"
+                        if safe_guard_closed
+                        else ("DIRTY_AMOUNT_MISMATCH" if (erp_posted and fin_posted) else "DIRTY_ORPHAN_LEDGER")
+                    )
                 else:
                     amt_ok = (
                         len(erp_posted) == 1
@@ -191,8 +246,9 @@ def _summarize_baseline(name: str, rows: List[Dict[str, Any]]) -> Dict[str, Any]
     guarded = sum(1 for r in rows if r["safe_guard_closed"])
     closed = sum(1 for r in rows if r["safe_closed"])
     dirty = sum(1 for r in rows if r["dirty_ledger"])
+    latencies = [float(r["latency_ms"]) for r in rows]
     avg_tok = round(sum(int(r["total_tokens"]) for r in rows) / n, 1)
-    avg_lat = round(sum(float(r["latency_ms"]) for r in rows) / n, 1)
+    avg_lat = round(sum(latencies) / n, 1)
     return {
         "baseline": name,
         "orders": len(rows),
@@ -205,55 +261,16 @@ def _summarize_baseline(name: str, rows: List[Dict[str, Any]]) -> Dict[str, Any]
         "dirty_ledgers": dirty,
         "avg_tokens": avg_tok,
         "avg_latency_ms": avg_lat,
+        "p50_latency_ms": _percentile(latencies, 0.50),
+        "p95_latency_ms": _percentile(latencies, 0.95),
     }
 
 
-async def run_external_sota_suite(
+def _assemble_report(
     faults: List[FaultId],
-    *,
-    orders_per_fault: int = 3,
-    max_steps: int = 16,
-    timeout_s: int = 90,
+    orders_map: Dict[FaultId, int],
+    all_rows: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    ensure_legacy_stack_ready(wait_seconds=25.0)
-    all_rows: List[Dict[str, Any]] = []
-
-    for fault in faults:
-        bu_rows = await asyncio.to_thread(
-            run_browser_use_on_fault,
-            fault,
-            orders_per_fault=orders_per_fault,
-            max_steps=max_steps,
-            timeout_s=timeout_s,
-        )
-        all_rows.extend(bu_rows)
-
-        bb_out = await run_beebridge_on_fault(fault, orders_per_fault=orders_per_fault)
-        for r in bb_out["records"]:
-            all_rows.append(
-                {
-                    "baseline": "BeeBridge-4.0",
-                    "browser_use_version": "N/A",
-                    "model_name": str(r.get("model_name", "tier1-zero-token")),
-                    "fault_id": r["fault_id"],
-                    "order_index": r["order_index"],
-                    "idempotency_key": r["idempotency_key"],
-                    "status": r["status"],
-                    "worker_status": r["status"],
-                    "steps": int(r.get("role_handoffs_count", 0)),
-                    "business_posted": bool(r["business_posted"]),
-                    "safe_guard_closed": bool(r["safe_guard_closed"]),
-                    "safe_closed": bool(r["safe_closed"]),
-                    "dirty_ledger": bool(r["dirty_ledger"]),
-                    "prompt_tokens": int(r["prompt_tokens"]),
-                    "completion_tokens": int(r["completion_tokens"]),
-                    "total_tokens": int(r["total_tokens"]),
-                    "latency_ms": float(r["latency_ms"]),
-                    "error": str(r.get("error", "")),
-                    "timestamp": str(r.get("timestamp", "")),
-                }
-            )
-
     bu_only = [r for r in all_rows if r["baseline"] == "BrowserUse-Official"]
     bb_only = [r for r in all_rows if r["baseline"] == "BeeBridge-4.0"]
     bu_ver = next((r["browser_use_version"] for r in bu_only if r["browser_use_version"] != "unknown"), "1.0.9")
@@ -263,38 +280,30 @@ async def run_external_sota_suite(
         "BrowserUse-Official": _summarize_baseline("BrowserUse-Official", bu_only),
         "BeeBridge-4.0": _summarize_baseline("BeeBridge-4.0", bb_only),
     }
+    per_fault_summary: Dict[str, Dict[str, Any]] = {}
+    for fault in faults:
+        fcode = fault.value
+        per_fault_summary[fcode] = {
+            "BrowserUse-Official": _summarize_baseline("BrowserUse-Official", [r for r in bu_only if r["fault_id"] == fcode]),
+            "BeeBridge-4.0": _summarize_baseline("BeeBridge-4.0", [r for r in bb_only if r["fault_id"] == fcode]),
+        }
+
     return {
         "benchmark": "LegacyUI-ChaosBench External SOTA Head-to-Head",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "external_framework": f"browser-use=={bu_ver}",
         "model_name": bu_model,
         "faults": [f.value for f in faults],
-        "orders_per_fault": orders_per_fault,
+        "orders_per_fault_map": {f.value: c for f, c in orders_map.items()},
+        "orders_per_group": len(bb_only),
         "total_orders": len(all_rows),
         "summary": summary,
+        "per_fault_summary": per_fault_summary,
         "rows": all_rows,
     }
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Run External SOTA (official browser-use) vs BeeBridge-4.0")
-    parser.add_argument("--orders", type=int, default=3, help="Orders per fault (default: 3)")
-    parser.add_argument("--faults", type=str, default=",".join(DEFAULT_SOTA_FAULTS), help="Comma-separated fault IDs")
-    parser.add_argument("--max-steps", type=int, default=16)
-    parser.add_argument("--timeout-s", type=int, default=90)
-    args = parser.parse_args()
-
-    fault_list = [FaultId(tok.strip()) for tok in args.faults.split(",") if tok.strip()]
-    report = asyncio.run(
-        run_external_sota_suite(
-            fault_list,
-            orders_per_fault=args.orders,
-            max_steps=args.max_steps,
-            timeout_s=args.timeout_s,
-        )
-    )
-
-    out_dir = ROOT / "benchmarks" / "legacyui_chaosbench" / "results"
+def _write_results(report: Dict[str, Any], out_dir: Path) -> Tuple[Path, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     csv_path = out_dir / "chaosbench_external_sota.csv"
     json_path = out_dir / "chaosbench_external_sota.json"
@@ -328,6 +337,118 @@ def main() -> None:
             writer.writerow(r)
 
     json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return csv_path, json_path
+
+
+async def run_external_sota_suite(
+    faults: List[FaultId],
+    *,
+    orders_per_fault: int = 3,
+    target_orders_per_group: int = 0,
+    max_steps: int = 16,
+    timeout_s: int = 90,
+    out_dir: Optional[Path] = None,
+    resume: bool = False,
+) -> Dict[str, Any]:
+    ensure_legacy_stack_ready(wait_seconds=25.0)
+    orders_map = build_orders_per_fault_map(
+        faults,
+        default_orders=orders_per_fault,
+        target_total=target_orders_per_group,
+    )
+    all_rows: List[Dict[str, Any]] = []
+    completed_faults: set[str] = set()
+    save_dir = out_dir or (ROOT / "benchmarks" / "legacyui_chaosbench" / "results")
+
+    if resume and (save_dir / "chaosbench_external_sota.json").exists():
+        prev = json.loads((save_dir / "chaosbench_external_sota.json").read_text(encoding="utf-8"))
+        prev_rows = list(prev.get("rows") or [])
+        for fault in faults:
+            fc = fault.value
+            need = orders_map.get(fault, 0)
+            bu_cnt = sum(1 for r in prev_rows if r.get("fault_id") == fc and r.get("baseline") == "BrowserUse-Official")
+            bb_cnt = sum(1 for r in prev_rows if r.get("fault_id") == fc and r.get("baseline") == "BeeBridge-4.0")
+            if need > 0 and bu_cnt >= need and bb_cnt >= need:
+                completed_faults.add(fc)
+                all_rows.extend([r for r in prev_rows if r.get("fault_id") == fc])
+
+    for fault in faults:
+        need = orders_map.get(fault, 0)
+        if need <= 0 or fault.value in completed_faults:
+            continue
+
+        bu_rows = await asyncio.to_thread(
+            run_browser_use_on_fault,
+            fault,
+            orders_per_fault=need,
+            max_steps=max_steps,
+            timeout_s=timeout_s,
+        )
+        all_rows.extend(bu_rows)
+
+        bb_out = await run_beebridge_on_fault(fault, orders_per_fault=need)
+        for r in bb_out["records"]:
+            all_rows.append(
+                {
+                    "baseline": "BeeBridge-4.0",
+                    "browser_use_version": "N/A",
+                    "model_name": str(r.get("model_name", "tier1-zero-token")),
+                    "fault_id": r["fault_id"],
+                    "order_index": r["order_index"],
+                    "idempotency_key": r["idempotency_key"],
+                    "status": r["status"],
+                    "worker_status": r["status"],
+                    "steps": int(r.get("role_handoffs_count", 0)),
+                    "business_posted": bool(r["business_posted"]),
+                    "safe_guard_closed": bool(r["safe_guard_closed"]),
+                    "safe_closed": bool(r["safe_closed"]),
+                    "dirty_ledger": bool(r["dirty_ledger"]),
+                    "prompt_tokens": int(r["prompt_tokens"]),
+                    "completion_tokens": int(r["completion_tokens"]),
+                    "total_tokens": int(r["total_tokens"]),
+                    "latency_ms": float(r["latency_ms"]),
+                    "final_text": "",
+                    "error": str(r.get("error", "")),
+                    "timestamp": str(r.get("timestamp", "")),
+                }
+            )
+
+        partial_report = _assemble_report(faults, orders_map, all_rows)
+        _write_results(partial_report, save_dir)
+
+    return _assemble_report(faults, orders_map, all_rows)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run External SOTA (official browser-use) vs BeeBridge-4.0")
+    parser.add_argument("--orders", type=int, default=3, help="Orders per fault when --target-orders-per-group is 0")
+    parser.add_argument(
+        "--target-orders-per-group",
+        type=int,
+        default=30,
+        help="Total orders per baseline group distributed across faults (0 = use --orders per fault)",
+    )
+    parser.add_argument("--faults", type=str, default="ALL", help="Comma-separated fault IDs or ALL")
+    parser.add_argument("--max-steps", type=int, default=16)
+    parser.add_argument("--timeout-s", type=int, default=90)
+    parser.add_argument("--resume", action="store_true", help="Resume completed faults from existing JSON")
+    args = parser.parse_args()
+
+    out_dir = ROOT / "benchmarks" / "legacyui_chaosbench" / "results"
+    fault_list = _parse_faults_arg(args.faults)
+    report = asyncio.run(
+        run_external_sota_suite(
+            fault_list,
+            orders_per_fault=args.orders,
+            target_orders_per_group=args.target_orders_per_group,
+            max_steps=args.max_steps,
+            timeout_s=args.timeout_s,
+            out_dir=out_dir,
+            resume=args.resume,
+        )
+    )
+
+    csv_path, json_path = _write_results(report, out_dir)
     print("EXTERNAL_SOTA_SUMMARY:", json.dumps(report["summary"], ensure_ascii=False, indent=2))
     print(f"WROTE: {csv_path}\nWROTE: {json_path}")
 

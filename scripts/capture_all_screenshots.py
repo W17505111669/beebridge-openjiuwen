@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 import sys
-import uuid
+from typing import Optional
 
 import httpx
 from playwright.async_api import Page, async_playwright

@@ -9,8 +9,8 @@
 ```mermaid
 flowchart TD
     UI["BeeBridge Studio 4.0 控制面 (:8100)<br/>6节点蜂巢 · 7帧Time-Travel · 双视口 · openJiuwen生态遥测"]
-    AUTH["零死角鉴权 & 公共演示护栏<br/>X-API-Key/Bearer (401) · WS (4401) · SlidingWindowRateLimiter (12 req/min)"]
-    MCP["FastMCP 虚拟网关 (:8120 · stdio/streamable-http)<br/>TargetSystemProfile 声明式模板库 + CredentialVault Opaque Handle"]
+    AUTH["零死角鉴权、Prometheus & 分布式状态<br/>X-API-Key (401) · WS (4401) · GET /metrics · Redis Lua 限流 & SET NX PX 锁"]
+    MCP["FastMCP 虚拟网关 (:8120 · stdio/streamable-http)<br/>beebridge profile-init 自动探测 + TargetSystemProfile + CredentialVault"]
 
     subgraph SWARM["openJiuwen 0.1.21 / JiuwenSwarm 六角色原生协同层"]
         direction TB
@@ -31,7 +31,7 @@ flowchart TD
         PROXY["PlaywrightChaosInterceptor · F01-F12 (含 F12 :8102 代理层真篡改)"]
         DOLI1["Dolibarr ERP 24.0.3 (:8101 · GPL-3.0 隔离容器)"]
         DOLI2["Dolibarr Treasury 24.0.3 (:8102 · GPL-3.0 隔离容器)"]
-        EXP["Legacy Expense Portal (:8104 · SSR HTML + SQLite)"]
+        EXP["Legacy Expense Portal (:8104 · SSR HTML + SQLite migrations/001_init.sql)"]
         ORACLE["MariaDB 10.11 Ground-Truth Oracle (:33060, 仅测试与 ChaosBench 核验)"]
     end
 
@@ -90,4 +90,4 @@ sequenceDiagram
 1. **三端主链唯一收口**：`apps/ops_console/backend/api.py` + `routers/{approvals,profiles,scenarios,telemetry}.py`（控制台剧本 A/B/C 与派单）、`packages/openjiuwen_legacy_mcp/mcp_server.py`（FastMCP `erp.create_voucher`）与 `benchmarks/legacyui_chaosbench/run_bench.py` 三端共享同一个 `BeeBridgeSwarmOrchestrator`，前端蜂巢节点状态 100% 源自真实 `InProcessMessager` `swarm_handoff` 广播；AST 测试强制约束 `packages/` 零反向导入 `apps/`，且全过程通过 `logging_config.py` 注入 `X-Trace-Id` 结构化 JSON 日志。
 2. **每运行实例总线隔离（`node_id = f"{role}@{run_id}"`）**：消除了 `openjiuwen.agent_teams.InProcessMessager` 进程全局 `_Bus` 在并发场景下按裸角色名覆盖 DirectMessage Handler 的隐患，在 30 分钟（`1821.84s`）无末尾重置并发压测中实现 `1,082/1,082` 请求 0 错误与全表双库（`466/466`）对称。
 3. **死锁免疫与零泄漏并发池**：`get_browser_semaphore("live" | "twin")` 严格分离执行视口与孪生视口信号量配额，并在 `_runner_p2p` 移交至 `auditor`/`guardian` 前主动释放 `live` 浏览器实例，确保冷却后活跃 Chromium 数始终归 `0`。
-4. **控制面零死角鉴权 + Maker-Checker + SSRF 门控**：除 `GET /api/health` 与静态前端资源外，全部读写 API 校验 `X-API-Key` / `Authorization: Bearer`（未授权 `401`），`WS /ws/events` 拒绝未授权握手（`4401`）；审批放行强制校验独立 `OPS_APPROVER_API_KEY`（同权操作密钥返回 `403 MAKER_CHECKER_FORBIDDEN`）与 `HITL_APPROVAL_TTL_SEC` 过期拦截（`410`）；`TargetSystemProfile` 内置 `http/https` 与云元数据 SSRF 拦截；开启 `PUBLIC_DEMO_MODE=true` 后启用 `12 req/min` 滑动窗口限流。
+4. **控制面零死角鉴权 + 分布式状态 + Prometheus `/metrics`**：除 `GET /api/health` 与 `GET /metrics` 外，全部读写 API 校验 `X-API-Key` / `Authorization: Bearer`（未授权 `401`），`WS /ws/events` 拒绝未授权握手（`4401`）；审批放行强制校验独立 `OPS_APPROVER_API_KEY`（同权操作密钥返回 `403 MAKER_CHECKER_FORBIDDEN`）与 `HITL_APPROVAL_TTL_SEC` 过期拦截（`410`）；`packages/openjiuwen_legacy_mcp/distributed_state.py` 提供 Redis Lua 滑动窗口限流、`SET NX PX` 幂等锁（冲突返回 `409 IDEMPOTENCY_CONFLICT`）及 Redis Pub/Sub 事件总线，离线自动降级为内存实现；`GET /metrics` 导出 `beebridge_requests_total`、`beebridge_request_duration_seconds`、`beebridge_browser_pool_active`、`beebridge_self_heal_total`、`beebridge_hitl_approvals_total`。

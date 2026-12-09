@@ -22,6 +22,7 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "websockets>=12.0",
     "pymysql>=1.1.0",
+    "prometheus-client>=0.20.0",
 ]
 
 [project.optional-dependencies]
@@ -47,6 +48,9 @@ dev = [
 where = ["."]
 include = ["packages*", "apps*", "benchmarks*"]
 
+[project.scripts]
+beebridge = "packages.openjiuwen_legacy_mcp.cli:main"
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 asyncio_mode = "auto"
@@ -63,6 +67,10 @@ ignore = ["E501", "B008", "B904", "B023", "B007"]
 
 [tool.ruff.lint.per-file-ignores]
 "packages/openjiuwen_legacy_mcp/mcp_server.py" = ["E402"]
+"scripts/*.py" = ["E402"]
+"benchmarks/**/*.py" = ["E402"]
+"examples/*.py" = ["E402"]
+"ecosystem_assets/**/examples/*.py" = ["E402"]
 
 [tool.mypy]
 python_version = "3.11"

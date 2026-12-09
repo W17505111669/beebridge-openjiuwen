@@ -21,6 +21,8 @@ from packages.openjiuwen_legacy_mcp.logging_config import configure_logging
 configure_logging()
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / ".runtime" / "expense_portal.db"
+MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
+_MIGRATED_DBS: set[str] = set()
 
 
 def get_db_path() -> Path:
@@ -36,32 +38,43 @@ def _expected_credentials() -> tuple[str, str]:
     return user, pwd
 
 
-def _connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path or get_db_path()), check_same_thread=False)
-    conn.row_factory = sqlite3.Row
+def run_migrations(conn: sqlite3.Connection, migrations_dir: Optional[Path] = None) -> List[str]:
+    """执行版本化 SQLite Schema 迁移并记录至 schema_migrations 校验表。"""
+    mdir = migrations_dir or MIGRATIONS_DIR
     conn.execute(
         """
-        CREATE TABLE IF NOT EXISTS expense_tickets (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            ticket_no TEXT NOT NULL UNIQUE,
-            vendor_name TEXT NOT NULL,
-            expense_amount REAL NOT NULL,
-            cost_center TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'POSTED',
-            created_at TEXT NOT NULL
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            version TEXT PRIMARY KEY,
+            applied_at TEXT NOT NULL
         )
         """
     )
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS expense_sessions (
-            token TEXT PRIMARY KEY,
-            username TEXT NOT NULL,
-            created_at TEXT NOT NULL
-        )
-        """
-    )
+    applied_rows = conn.execute("SELECT version FROM schema_migrations").fetchall()
+    applied_versions = {str(r[0]) for r in applied_rows}
+    newly_applied: List[str] = []
+    if mdir.exists():
+        for sql_file in sorted(mdir.glob("*.sql")):
+            ver = sql_file.name
+            if ver in applied_versions:
+                continue
+            conn.executescript(sql_file.read_text(encoding="utf-8"))
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                (ver, datetime.now(timezone.utc).isoformat()),
+            )
+            newly_applied.append(ver)
     conn.commit()
+    return newly_applied
+
+
+def _connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
+    eff_path = db_path or get_db_path()
+    conn = sqlite3.connect(str(eff_path), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    db_key = str(eff_path.resolve())
+    if db_key not in _MIGRATED_DBS:
+        run_migrations(conn)
+        _MIGRATED_DBS.add(db_key)
     return conn
 
 

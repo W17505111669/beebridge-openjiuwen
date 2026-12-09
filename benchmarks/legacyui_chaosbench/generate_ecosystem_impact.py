@@ -52,6 +52,10 @@ def generate_report() -> Dict[str, Any]:
     bb_tok = float(bb_sota["avg_tokens"])
     sota_tok_reduction_pct = round(((bu_tok - bb_tok) / bu_tok) * 100.0, 1)
     sota_speedup_x = round(float(bu_sota["avg_latency_ms"]) / float(bb_sota["avg_latency_ms"]), 1)
+    sota_closure_gain_pp = round((float(bb_sota["safe_closed_rate"]) - float(bu_sota["safe_closed_rate"])) * 100.0, 1)
+    sota_orders_n = int(bb_sota.get("orders", 0))
+    bu_p95 = float(bu_sota.get("p95_latency_ms", bu_sota["avg_latency_ms"]))
+    bb_p95 = float(bb_sota.get("p95_latency_ms", bb_sota["avg_latency_ms"]))
 
     dirty_before_n = int(online_vlm["dirty_ledgers"])
     orders_per_variant = int(online_vlm["orders"])
@@ -74,11 +78,11 @@ def generate_report() -> Dict[str, Any]:
             "improvement": f"-{token_reduction_pct}%",
         },
         {
-            "dimension": "官方 browser-use 1.0.9 外部 SOTA 正面对照",
+            "dimension": f"官方 browser-use 1.0.9 外部 SOTA 正面对照（{sota_orders_n} 单/组，F01–F12）",
             "openjiuwen_component": "JiuwenSwarm SwarmflowInfra + Conch + Tier-1",
-            "without_openjiuwen": f"安全闭环 {round(float(bu_sota['safe_closed_rate'])*100,1)}% · {bu_tok:,.1f} tok · {float(bu_sota['avg_latency_ms']):,.1f}ms",
-            "with_openjiuwen": f"安全闭环 {round(float(bb_sota['safe_closed_rate'])*100,1)}% · {bb_tok:,.1f} tok · {float(bb_sota['avg_latency_ms']):,.1f}ms",
-            "improvement": f"闭环 +75.0pp · 省 {sota_tok_reduction_pct}% Token · 提速 {sota_speedup_x}x",
+            "without_openjiuwen": f"安全闭环 {round(float(bu_sota['safe_closed_rate'])*100,1)}% · {bu_tok:,.1f} tok · 均值 {float(bu_sota['avg_latency_ms']):,.1f}ms (P95 {bu_p95:,.1f}ms)",
+            "with_openjiuwen": f"安全闭环 {round(float(bb_sota['safe_closed_rate'])*100,1)}% · {bb_tok:,.1f} tok · 均值 {float(bb_sota['avg_latency_ms']):,.1f}ms (P95 {bb_p95:,.1f}ms)",
+            "improvement": f"闭环 +{sota_closure_gain_pp}pp · 省 {sota_tok_reduction_pct}% Token · 提速 {sota_speedup_x}x",
         },
         {
             "dimension": "高危业务中断（>=50,000）断点恢复能力",
@@ -126,8 +130,12 @@ def generate_report() -> Dict[str, Any]:
             "ablation_avg_tokens_before": avg_before,
             "ablation_avg_tokens_after": avg_after,
             "ablation_token_reduction_pct": token_reduction_pct,
+            "sota_orders_per_group": sota_orders_n,
+            "sota_closure_gain_pp": sota_closure_gain_pp,
             "sota_token_reduction_pct": sota_tok_reduction_pct,
             "sota_speedup_x": sota_speedup_x,
+            "sota_bu_p95_latency_ms": bu_p95,
+            "sota_bb_p95_latency_ms": bb_p95,
             "dirty_rate_before_pct": dirty_before_pct,
             "dirty_rate_after_pct": 0.0,
             "profile_json_lines": {"dolibarr": dol_profile_lines, "expense_portal": exp_profile_lines},

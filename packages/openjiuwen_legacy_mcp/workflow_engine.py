@@ -7,12 +7,16 @@ import asyncio
 from contextlib import asynccontextmanager
 import time
 import uuid
-import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional
 
+from packages.openjiuwen_legacy_mcp.distributed_state import (
+    DistributedIdempotencyLock,
+    active_local_locks_count,
+)
 from packages.openjiuwen_legacy_mcp.fault_catalog import FaultId
+from packages.openjiuwen_legacy_mcp.metrics import record_self_heal_outcome
 from packages.openjiuwen_legacy_mcp.playwright_interceptor import PlaywrightChaosInterceptor
 from packages.openjiuwen_legacy_mcp.audit_ledger import AuditLedger, ExternalMemoryStore
 from packages.openjiuwen_legacy_mcp.config import get_settings
@@ -72,44 +76,24 @@ class TwinHealOutcome:
     evolved_from: str = ""
 
 
-@dataclass
-class _KeyLockEntry:
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    waiters: int = 0
-
-
-_IDEMPOTENCY_LOCKS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Dict[str, _KeyLockEntry]]" = (
-    weakref.WeakKeyDictionary()
-)
-
-
 def active_idempotency_locks_count() -> int:
     """返回当前事件循环中正在持有或等待的细粒度 idempotency_key 锁数量。"""
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return 0
-    return len(_IDEMPOTENCY_LOCKS.get(loop, {}))
+    return active_local_locks_count()
 
 
 @asynccontextmanager
-async def acquire_idempotency_lock(key: str) -> AsyncIterator[None]:
-    """按 idempotency_key 串行化并发请求并在空闲时立即 GC 回收锁对象，防止内存泄漏。"""
-    loop = asyncio.get_running_loop()
-    bucket = _IDEMPOTENCY_LOCKS.setdefault(loop, {})
-    norm_key = str(key).strip() or "__default__"
-    entry = bucket.get(norm_key)
-    if entry is None:
-        entry = _KeyLockEntry()
-        bucket[norm_key] = entry
-    entry.waiters += 1
-    try:
-        async with entry.lock:
-            yield
-    finally:
-        entry.waiters -= 1
-        if entry.waiters <= 0 and bucket.get(norm_key) is entry:
-            bucket.pop(norm_key, None)
+async def acquire_idempotency_lock(
+    key: str,
+    *,
+    redis_url: Optional[str] = None,
+    ttl_ms: int = 120_000,
+    wait_timeout: float = 60.0,
+) -> AsyncIterator[None]:
+    """按 idempotency_key 执行 Redis `SET NX PX` 分布式互斥（离线自动降级本地 asyncio.Lock）。"""
+    eff_redis_url = get_settings().redis_url if redis_url is None else redis_url
+    provider = DistributedIdempotencyLock(redis_url=eff_redis_url)
+    async with provider.acquire(key, ttl_ms=ttl_ms, wait_timeout=wait_timeout):
+        yield
 
 
 class BeeBridgeWorkflowEngine:
@@ -263,14 +247,19 @@ class BeeBridgeWorkflowEngine:
 
         t_w = time.perf_counter()
         twin = ShadowTwinSandbox(healer=Tier2MultimodalHealer())
-        patch = await twin.run_offline_healing(snap, skill, registered_secrets=self.vault.registered_plaintexts())
-        evolved, diff_lines = JITSkillCompiler().compile(skill, patch)
-        twin_cases = [
-            {"idempotency_key": f"TW1-{uuid.uuid4().hex[:5]}", "vendor": "TwinCaseA", "amount": 1200.0, "tax_id": "TA1"},
-            {"idempotency_key": f"TW2-{uuid.uuid4().hex[:5]}", "vendor": "TwinCaseB", "amount": 48000.0, "tax_id": "TA2"},
-            {"idempotency_key": f"TW3-{uuid.uuid4().hex[:5]}", "vendor": "TwinCaseC", "amount": 9500.5, "tax_id": "TA3"},
-        ]
-        report = await twin.verify_patch_in_twin(snap, evolved, twin_cases)
+        try:
+            patch = await twin.run_offline_healing(snap, skill, registered_secrets=self.vault.registered_plaintexts())
+            evolved, diff_lines = JITSkillCompiler().compile(skill, patch)
+            twin_cases = [
+                {"idempotency_key": f"TW1-{uuid.uuid4().hex[:5]}", "vendor": "TwinCaseA", "amount": 1200.0, "tax_id": "TA1"},
+                {"idempotency_key": f"TW2-{uuid.uuid4().hex[:5]}", "vendor": "TwinCaseB", "amount": 48000.0, "tax_id": "TA2"},
+                {"idempotency_key": f"TW3-{uuid.uuid4().hex[:5]}", "vendor": "TwinCaseC", "amount": 9500.5, "tax_id": "TA3"},
+            ]
+            report = await twin.verify_patch_in_twin(snap, evolved, twin_cases)
+        except Exception:
+            record_self_heal_outcome("failed")
+            raise
+        record_self_heal_outcome("compiled" if report.status == "VERIFIED_READY_FOR_APPROVAL" else "fallback")
         twin_passed = f"{report.passed_count}/{report.total_count}"
         await self.evolver.apublish_evolved_skill(evolved, diff_lines, reconciliation_rate=1.0)
         self._active_skill = evolved
@@ -522,7 +511,7 @@ class BeeBridgeWorkflowEngine:
     @asynccontextmanager
     async def idempotency_lock(self, key: str) -> AsyncIterator[None]:
         """委托全局细粒度幂等键异步锁，阻止 Web 与 MCP 并发提交同一业务单据。"""
-        async with acquire_idempotency_lock(key):
+        async with acquire_idempotency_lock(key, redis_url=getattr(self.checkpointer, "redis_url", "")):
             yield
 
     async def execute_order(

@@ -6,7 +6,7 @@ import hmac
 from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 
 from apps.chaos_proxy.server import get_chaos_status
 from apps.ops_console.backend import execution_service as svc
@@ -18,6 +18,7 @@ from apps.ops_console.backend.api import (
     require_demo_or_console_auth,
 )
 from packages.openjiuwen_legacy_mcp.dolibarr_adapter import ERP_DB_NAME, TREASURY_DB_NAME
+from packages.openjiuwen_legacy_mcp.metrics import render_prometheus_metrics
 from packages.openjiuwen_legacy_mcp.storage_utils import locked_read_text
 from packages.openjiuwen_legacy_mcp.tier1_compiled import get_peak_browser_count
 from packages.swarm_agents.swarmflow_entry import load_swarm_topology
@@ -35,6 +36,12 @@ def _api() -> Any:
 @router.get("/", response_class=HTMLResponse)
 async def get_console_ui() -> str:
     return await asyncio.to_thread(_api().FRONTEND_HTML.read_text, "utf-8")
+
+
+@router.get("/metrics")
+async def prometheus_metrics() -> Response:
+    payload, content_type = render_prometheus_metrics()
+    return Response(content=payload, media_type=content_type)
 
 
 @router.get("/api/health")

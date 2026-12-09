@@ -2,6 +2,13 @@
 
 All notable changes to **BeeBridge 4.0 (`beebridge-openjiuwen`)** are documented in this file.
 
+## [4.0.3] - 2026-12-09
+### Added
+- **Upstream PR Patch Bundles & Agentic Hub Readiness**: Added ready-to-submit upstream patches/tests (`docs/upstream_prs/agent-core-3358`, `agent-core-3359`, `jiuwenswarm-14405`), `docs/agentichub_publish_guide.md`, and `scripts/verify_ecosystem_links.py`.
+- **Distributed State & Prometheus `/metrics`**: Added `packages/openjiuwen_legacy_mcp/distributed_state.py` (Redis Lua sliding-window rate limiter, `SET NX PX` idempotency lock with `409 IDEMPOTENCY_CONFLICT`, Redis Pub/Sub event bus, and structured-warning in-memory fallback) and `packages/openjiuwen_legacy_mcp/metrics.py` (`GET /metrics` exporting `beebridge_requests_total`, `beebridge_request_duration_seconds`, `beebridge_browser_pool_active`, `beebridge_self_heal_total`, `beebridge_hitl_approvals_total`).
+- **SQLite Schema Versioning & DOM Profile Auto-Discovery**: Extracted Expense Portal DDL into `apps/legacy_expense_portal/migrations/001_init.sql` + `schema_migrations`, and delivered `beebridge profile-init` CLI (`packages/openjiuwen_legacy_mcp/profile_generator.py`, `scripts/generate_profile.py`).
+- **Expanded External SOTA (60 Orders, F01–F12)**: Extended `apps/chaos_proxy/http_reverse_proxy.py` and `benchmarks/legacyui_chaosbench/run_external_sota.py` to all 12 faults (30/group = 60 total with P50/P95): `BeeBridge-4.0` achieved `100.0%` safe closure (`70.0%` posted, `0` dirty ledgers, `1,424.4` avg tokens `-95.2%`, `7,938.8 ms` `9.7x` speedup, P95 `19,443.4 ms`) vs `browser-use==1.0.9` (`26.7%` safe closure, `0.0%` posted, `1` dirty ledger, `29,972.7` avg tokens, `76,932.3 ms`, P95 `90,772.4 ms`).
+
 ## [4.0.2] - 2026-12-09
 ### Added
 - **Reproducible Build & Supply Chain**: Added pinned `requirements.lock`, pinned `dolibarr/dolibarr:24.0.3` in `docker-compose.yml` (matching verified running containers), full Apache-2.0 `LICENSE` checks, non-root `appuser` in `Dockerfile`, and `install-locked` target in `Makefile`.

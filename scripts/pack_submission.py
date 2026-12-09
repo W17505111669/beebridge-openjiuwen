@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import posixpath
 import re
 import shutil
@@ -49,6 +48,7 @@ LOCAL_PATH_REGEXES = [
 ]
 STRICT_PLACEHOLDER_REGEXES = [
     re.compile(r"TODO:"),
+    re.compile(r"\bTBD\b"),
     re.compile(r"YOUR_ORG"),
     re.compile(r"example\.com", re.IGNORECASE),
     re.compile(r"/PENDING"),
@@ -263,6 +263,22 @@ def build_official_tree(
             raise FileNotFoundError(f"Missing required official deliverable: {src}")
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
+
+    optional_docs = [
+        source_root / "docs" / "agentichub_publish_guide.md",
+    ]
+    for opt_src in optional_docs:
+        if opt_src.exists():
+            opt_dst = stage_dir / opt_src.relative_to(source_root)
+            opt_dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(opt_src, opt_dst)
+
+    upstream_prs_src = source_root / "docs" / "upstream_prs"
+    if upstream_prs_src.exists():
+        for pr_md in sorted(upstream_prs_src.rglob("PR_DESCRIPTION.md")):
+            pr_dst = stage_dir / pr_md.relative_to(source_root)
+            pr_dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(pr_md, pr_dst)
 
     # README.md + ecosystem_report.md rendered cleanly with relative links & optional external URLs
     readme_src = source_root / "README.md"

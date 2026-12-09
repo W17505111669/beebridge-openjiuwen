@@ -27,11 +27,11 @@
 | 评测维度 | 无生态护栏基线 / 对比方案 | BeeBridge 4.0（搭载 openJiuwen 全栈生态） | 量化收益 |
 | :--- | :--- | :--- | :--- |
 | **同底座复发异常 Token 成本** | `Ablation-Online-VLM` 每次复发 `21,103.8 tok/单` | 经 `EvolutionStore` 回编译后降至 **`0.0 tok/单`** | **降低 `100.0%`**（均值 `-96.6%`：`21,042.0` → `712.6`） |
-| **真实外部 SOTA 正面对照** (`browser-use 1.0.9`) | `25.0%` 安全闭环 / `25,260.9 tok` / `78,661.2 ms` | **`100.0%`** 安全闭环 / **`2,365.0 tok`** / **`8,836.7 ms`** | 闭环 **`+75.0 pp`** · Token **`-90.6%`** · **`8.9×` 提速** |
+| **真实外部 SOTA 正面对照** (`browser-use 1.0.9`, **F01–F12 共 60 单**) | `26.7%` (`8/30`) 安全闭环 / `29,972.7 tok` / `76,932.3 ms` (`P95 90,772.4`) / **`1` 脏账** | **`100.0%`** (`30/30`) 安全闭环 / **`1,424.4 tok`** / **`7,938.8 ms`** (`P95 19,443.4`) / **`0` 脏账** | 闭环 **`+73.3 pp`** · Token **`-95.2%`** · **`9.7×` 提速** |
 | **HITL 跨进程重启断点恢复** | 默认内存 Checkpointer `0.0%`（重启即丢） | `RedisKVStore` (`BaseKVStore`) + Redis 7 AOF **`100.0%`** | **`0% → 100%`** 金融级耐久恢复 |
 | **跨库脏账与生产零试错保护** | 无孪生基线 `11.7%~16.7%` 脏账（`7~10/60`）与 `3–91` 次外发试错 | Conch 沙箱 3/3 门禁 + UI Saga 冲销 **`0.0%` 脏账 / `0` 试错** | **彻底消除脏账与生产盲试** |
 | **并发长稳压测** (`1821.84s`, 30 min) | 未隔离全局总线易受句柄碰撞及 Playwright 泄漏 | `<role>@<run_id>` 隔离 + `BrowserSemaphore` **`1,082/1,082` (`0` 错)** | 冷却残余 Chromium = **`0`**，无清理直查双库 `466/466` 对称 |
-| **异构新系统 MCP 接入成本** | 传统手工编写每个 MCP 适配服务（数百行胶水代码） | 声明 `18~34` 行 JSON `TargetSystemProfile` 即刻热载 | **零核心改码，分钟级通用接入** |
+| **异构新系统 MCP 接入成本** | 传统手工编写每个 MCP 适配服务（数百行胶水代码） | 通过 `beebridge profile-init`（`packages/openjiuwen_legacy_mcp/profile_generator.py`）自动探测 DOM 生成 `18~34` 行 JSON Profile 热载 | **零核心改码，分钟级通用接入** |
 
 ---
 
@@ -60,3 +60,30 @@
 3. **上游 Issue（Feature RFC 提案）— 为 `JiuwenSwarm` 提议原生 `ShadowSandboxRail` 预执行断网自愈护栏规范**
    - **核心价值**：基于 BeeBridge 240 单同底座消融与 `browser-use 1.0.9` 正面对比数据，在 `SwarmflowInfra` 层沉淀 0-外发孪生接口协议，杜绝多智能体在线试错产生业务脏账。
    - **本地文档**：[03_feature_rfc_shadow_sandbox_rail.md](community_contributions/03_feature_rfc_shadow_sandbox_rail.md) · **上游 Issue URL**：[https://github.com/openJiuwen-ai/jiuwenswarm/issues/14405](https://github.com/openJiuwen-ai/jiuwenswarm/issues/14405)（GitCode 镜像：`https://gitcode.com/openJiuwen/jiuwenswarm`）
+
+---
+
+## 五、上游 PR 提交追踪表（待作者 Fork 提交后自动回填）
+
+> 使用仓库脚本 `python scripts/verify_ecosystem_links.py --links submission_links.json --check-http --sync-report` 核验并自动回填真实 Open PR URL（绝不预先伪造链接）。
+
+| 上游编号 | 目标仓库 | 补丁包目录（代码仓 `docs/`） | 当前追踪状态 | PR / RFC 链接占位 |
+| :--- | :--- | :--- | :--- | :--- |
+| **#3358** | `openJiuwen-ai/agent-core` | `docs/upstream_prs/agent-core-3358` | Open Issue 已受理，待提交 Open PR（补丁与单测已就绪） | Issue：[agent-core/issues/3358](https://github.com/openJiuwen-ai/agent-core/issues/3358)（PR URL 待回填） |
+| **#3359** | `openJiuwen-ai/agent-core` | `docs/upstream_prs/agent-core-3359` | Open Issue 已受理，待提交 Open PR（补丁与单测已就绪） | Issue：[agent-core/issues/3359](https://github.com/openJiuwen-ai/agent-core/issues/3359)（PR URL 待回填） |
+| **#14405** | `openJiuwen-ai/jiuwenswarm` | `docs/upstream_prs/jiuwenswarm-14405` | Architecture RFC Open 讨论中（附独立参考插件） | Issue：[jiuwenswarm/issues/14405](https://github.com/openJiuwen-ai/jiuwenswarm/issues/14405) |
+
+上游标准化 PR 说明与补丁详见：`docs/upstream_prs/agent-core-3358/PR_DESCRIPTION.md`、`docs/upstream_prs/agent-core-3359/PR_DESCRIPTION.md`、`docs/upstream_prs/jiuwenswarm-14405/PR_DESCRIPTION.md`。
+
+---
+
+## 六、Agentic Hub 上架实链追踪表（发布清单见仓库文档）
+
+> 全部 4 个资产均已包含 `README.md`、`pyproject.toml`、`manifest.json`、`LICENSE`（Apache-2.0）、示例与单测，并验证 `pip install -e .` 通过；详细上架字段与命令见代码仓 `docs/agentichub_publish_guide.md`。
+
+| 资产名称（`ecosystem_assets/`） | 资产类型 | 就绪校验状态 | Agentic Hub 发布链接（`agentichub.openjiuwen.com`） |
+| :--- | :--- | :--- | :--- |
+| `openjiuwen-connector-legacy-mcp` | Connector | `pip install -e` + `pytest` PASS | 待人工上架后通过 `verify_ecosystem_links.py` 回填 |
+| `openjiuwen-plugin-redis-checkpointer` | Plugin | `pip install -e` + `pytest` PASS | 待人工上架后通过 `verify_ecosystem_links.py` 回填 |
+| `openjiuwen-plugin-conch-shadow-twin` | Plugin | `pip install -e` + `pytest` PASS | 待人工上架后通过 `verify_ecosystem_links.py` 回填 |
+| `openjiuwen-swarmskill-self-healing-ops` | SwarmSkill | `pip install -e` + `pytest` PASS | 待人工上架后通过 `verify_ecosystem_links.py` 回填 |

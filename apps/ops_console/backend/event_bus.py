@@ -3,11 +3,15 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+import json
 import logging
 from datetime import datetime, timezone
-from typing import Any, Deque, Dict, List, Set
+from typing import Any, Deque, Dict, List, Optional, Set
+import uuid
 
 from fastapi import WebSocket
+import redis.asyncio as aioredis
+import redis.exceptions
 
 logger = logging.getLogger(__name__)
 
@@ -22,9 +26,22 @@ _ALL_ROLES = ("leader", "scout", "weaver", "runner", "guardian", "auditor")
 class ConsoleEventBus:
     """Thread- and asyncio-safe live event bus for Ops Console WebSocket subscribers."""
 
-    def __init__(self, max_history: int = 200) -> None:
+    def __init__(
+        self,
+        max_history: int = 200,
+        *,
+        redis_url: str = "",
+        channel: str = "beebridge:console:events",
+    ) -> None:
         self._connections: Set[WebSocket] = set()
         self.history: Deque[Dict[str, Any]] = deque(maxlen=max_history)
+        self.redis_url: str = (redis_url or "").strip()
+        self.channel: str = channel
+        self.instance_id: str = uuid.uuid4().hex[:12]
+        self._redis_pub_client: Optional[aioredis.Redis] = None
+        self._redis_sub_task: Optional[asyncio.Task[None]] = None
+        self._redis_fallback_logged: bool = False
+        self.last_pubsub_mode: str = "redis_pubsub" if self.redis_url else "memory_only"
         self.latest_prod_screenshot_b64: str = ""
         self.latest_twin_som_screenshot_b64: str = ""
         self.active_roles: Dict[str, str] = {role: "IDLE" for role in _ALL_ROLES}
@@ -82,9 +99,109 @@ class ConsoleEventBus:
         self.bind_loop()
         await websocket.accept()
         self._connections.add(websocket)
+        self.start_redis_subscriber()
 
     def disconnect(self, websocket: WebSocket) -> None:
         self._connections.discard(websocket)
+
+    def start_redis_subscriber(self) -> None:
+        """当配置 REDIS_URL 时启动后台 Pub/Sub 跨副本事件监听（失败自动降级本地广播）。"""
+        if not self.redis_url:
+            self.last_pubsub_mode = "memory_only"
+            return
+        if self._redis_sub_task is not None and not self._redis_sub_task.done():
+            return
+        try:
+            loop = self._loop or asyncio.get_running_loop()
+            self._redis_sub_task = loop.create_task(self._consume_redis_pubsub())
+        except RuntimeError:
+            logger.debug("Deferring Redis Pub/Sub subscriber startup until event loop is active")
+
+    async def stop_redis_subscriber(self) -> None:
+        if self._redis_sub_task is not None:
+            self._redis_sub_task.cancel()
+            try:
+                await self._redis_sub_task
+            except asyncio.CancelledError:
+                logger.debug("Redis Pub/Sub subscriber task cancelled cleanly")
+            self._redis_sub_task = None
+        if self._redis_pub_client is not None:
+            try:
+                await self._redis_pub_client.aclose()
+            except Exception as exc:
+                logger.debug("Ignored Redis publisher close error: %s", exc)
+            self._redis_pub_client = None
+
+    async def _consume_redis_pubsub(self) -> None:
+        sub_client: Optional[aioredis.Redis] = None
+        pubsub: Any = None
+        try:
+            sub_client = aioredis.from_url(self.redis_url, socket_connect_timeout=1.5, decode_responses=True)
+            pubsub = sub_client.pubsub()
+            await pubsub.subscribe(self.channel)
+            self.last_pubsub_mode = "redis_pubsub"
+            async for msg in pubsub.listen():
+                if not isinstance(msg, dict) or msg.get("type") != "message":
+                    continue
+                raw_data = msg.get("data")
+                if not isinstance(raw_data, str):
+                    continue
+                try:
+                    packet = json.loads(raw_data)
+                except ValueError:
+                    continue
+                if packet.get("origin") == self.instance_id:
+                    continue
+                envelope = packet.get("envelope")
+                if isinstance(envelope, dict) and envelope.get("event_type"):
+                    self._update_state(str(envelope["event_type"]), dict(envelope.get("data") or {}))
+                    self.history.append(envelope)
+                    await self.broadcast(envelope)
+        except asyncio.CancelledError:
+            raise
+        except (redis.exceptions.RedisError, OSError, RuntimeError) as exc:
+            self.last_pubsub_mode = "memory_fallback"
+            if not self._redis_fallback_logged:
+                self._redis_fallback_logged = True
+                logger.warning("Redis Pub/Sub subscriber offline (%s); continuing in local broadcast mode", exc)
+        finally:
+            if pubsub is not None:
+                try:
+                    await pubsub.close()
+                except Exception as exc:
+                    logger.debug("Ignored pubsub close error: %s", exc)
+            if sub_client is not None:
+                try:
+                    await sub_client.aclose()
+                except Exception as exc:
+                    logger.debug("Ignored Redis subscriber close error: %s", exc)
+
+    async def _publish_redis(self, envelope: Dict[str, Any]) -> None:
+        if not self.redis_url:
+            self.last_pubsub_mode = "memory_only"
+            return
+        try:
+            if self._redis_pub_client is None:
+                self._redis_pub_client = aioredis.from_url(
+                    self.redis_url,
+                    socket_connect_timeout=1.0,
+                    socket_timeout=1.5,
+                    decode_responses=True,
+                )
+            packet = json.dumps({"origin": self.instance_id, "envelope": envelope}, ensure_ascii=False)
+            await self._redis_pub_client.publish(self.channel, packet)
+            self.last_pubsub_mode = "redis_pubsub"
+        except (redis.exceptions.RedisError, OSError, RuntimeError) as exc:
+            self.last_pubsub_mode = "memory_fallback"
+            if not self._redis_fallback_logged:
+                self._redis_fallback_logged = True
+                logger.warning("Redis Pub/Sub publish offline (%s); degraded to local in-memory WebSocket bus", exc)
+            if self._redis_pub_client is not None:
+                try:
+                    await self._redis_pub_client.aclose()
+                except Exception as close_exc:
+                    logger.debug("Ignored Redis publisher cleanup error: %s", close_exc)
+                self._redis_pub_client = None
 
     def _update_state(self, event_type: str, data: Dict[str, Any]) -> None:
         shot = data.get("screenshot_b64")
@@ -223,6 +340,7 @@ class ConsoleEventBus:
         }
         self.history.append(envelope)
         await self.broadcast(envelope)
+        await self._publish_redis(envelope)
         return envelope
 
     def publish_nowait(self, event_type: str, data: Dict[str, Any] | None = None) -> Dict[str, Any]:

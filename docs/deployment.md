@@ -66,8 +66,10 @@ MAX_CONCURRENT_BROWSERS=2
 | :--- | :--- | :--- |
 | **合成测试夹具** | 供应商 `Alibaba-Cloud-East` / `TestVendor-Cloud`、税号 `91330100MA2800001X`、测试口令均由 `.env.example` / `CredentialVault` 运行时加密注入 | 0 真实商业隐私泄露 |
 | **脏数据一键清洗** | `python scripts/cleanup_dirty_records.py` | 输出 `dual_db_posted_balanced: true` |
-| **全量主仓测试** | `pytest tests/ -q` | 含并发护栏、Maker-Checker/SSRF、AST 架构门禁、双异构门户与合规测试 100% 通过 |
-| **静态质量门禁** | `ruff check packages/ apps/ tests/` & `mypy` | 0 Lint 错误、0 反向导入、0 静默 `except: pass` |
+| **全量主仓测试** | `pytest tests/ -q` | 含分布式限流/幂等/Prometheus `/metrics`、Profile 生成器、并发护栏、Maker-Checker/SSRF、AST 架构门禁、双异构门户与合规测试 100% 通过 |
+| **静态质量门禁** | `ruff check .` & `mypy` | 0 Lint 错误、0 反向导入、0 静默 `except: pass` |
+| **Profile 自动生成** | `beebridge profile-init --url "http://127.0.0.1:8104/expense/submit.html" --login-url "http://127.0.0.1:8104/login"` | Playwright 自动提取 DOM 多信号并输出合法 `TargetSystemProfile` JSON |
+| **Prometheus 观测指标** | `curl -s http://127.0.0.1:8100/metrics` | 返回 200 及 `beebridge_requests_total`、`beebridge_request_duration_seconds`、`beebridge_browser_pool_active`、`beebridge_self_heal_total`、`beebridge_hitl_approvals_total` |
 | **生态资产测试** | `pytest ecosystem_assets/ -q` | 4 个独立开源资产全部 100% 通过且 0 Dolibarr 耦合 |
 | **长稳并发压测** | `python scripts/soak_test_30min.py --duration-minutes 30 --concurrency 2` | `1,082` 请求 `0` 错误、`0` 残余 Chromium、MariaDB 全表对称 |
 

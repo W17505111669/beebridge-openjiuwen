@@ -1,7 +1,6 @@
 """蜂桥 4.0 控制面 FastAPI 应用装配入口（鉴权、限流、trace_id 中间件与领域 Router 注册）。"""
 from __future__ import annotations
 
-from collections import deque
 import hmac
 import logging
 import math
@@ -9,7 +8,7 @@ import os
 from pathlib import Path
 import time
 import uuid
-from typing import Any, Deque, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,6 +19,10 @@ from pydantic import BaseModel, Field, field_validator
 from apps.ops_console.backend.event_bus import ConsoleEventBus
 from packages.openjiuwen_legacy_mcp.audit_ledger import AuditLedger, ExternalMemoryStore
 from packages.openjiuwen_legacy_mcp.config import get_settings
+from packages.openjiuwen_legacy_mcp.distributed_state import (
+    DistributedRateLimiter,
+    InMemorySlidingWindowRateLimiter as SlidingWindowRateLimiter,  # noqa: F401
+)
 from packages.openjiuwen_legacy_mcp.fault_catalog import FaultId
 from packages.openjiuwen_legacy_mcp.logging_config import (
     configure_logging,
@@ -27,6 +30,7 @@ from packages.openjiuwen_legacy_mcp.logging_config import (
     set_trace_id,
 )
 from packages.openjiuwen_legacy_mcp.mcp_server import LegacyMCPServer
+from packages.openjiuwen_legacy_mcp.metrics import record_http_request
 from packages.openjiuwen_legacy_mcp.saga_checkpointer import PersistentInterruptCheckpointer
 from packages.twin_sandbox.profiles import list_target_profiles
 
@@ -42,7 +46,7 @@ FRONTEND_HTML = FRONTEND_DIR / "index.html"
 CHECKPOINTER = PersistentInterruptCheckpointer(RUNTIME_DIR / "interrupts.json", redis_url=_CFG.redis_url)
 LEDGER = AuditLedger(RUNTIME_DIR / "audit_ledger.json")
 MEMORY_STORE = ExternalMemoryStore(store_path=RUNTIME_DIR / "external_memory.json")
-EVENT_BUS = ConsoleEventBus(max_history=250)
+EVENT_BUS = ConsoleEventBus(max_history=250, redis_url=_CFG.redis_url)
 
 _ALLOWED_CORS_ORIGINS = [
     o for o in (_CFG.ops_console_cors_origins or []) if o and o != "*"
@@ -91,34 +95,7 @@ def _get_demo_rate_limit_per_min() -> int:
     return max(1, int(_CFG.demo_rate_limit_per_min))
 
 
-class SlidingWindowRateLimiter:
-    """轻量级内存滑动窗口 IP 限流器（仅在 PUBLIC_DEMO_MODE=true 时激活）。"""
-
-    def __init__(self, window_seconds: float = 60.0) -> None:
-        self.window_seconds = window_seconds
-        self._hits: Dict[str, Deque[float]] = {}
-
-    def reset(self) -> None:
-        self._hits.clear()
-
-    def check(self, client_ip: str, limit: int, now: Optional[float] = None) -> tuple[bool, int]:
-        ts = time.monotonic() if now is None else now
-        cutoff = ts - self.window_seconds
-        q = self._hits.setdefault(client_ip, deque())
-        while q and q[0] <= cutoff:
-            q.popleft()
-        if len(q) >= limit:
-            retry_after = max(1, int(self.window_seconds - (ts - q[0])) + 1)
-            return False, retry_after
-        q.append(ts)
-        if len(self._hits) > 2048:
-            stale = [ip for ip, dq in self._hits.items() if not dq or dq[-1] <= cutoff]
-            for ip in stale:
-                self._hits.pop(ip, None)
-        return True, 0
-
-
-DEMO_RATE_LIMITER = SlidingWindowRateLimiter(window_seconds=60.0)
+DEMO_RATE_LIMITER = DistributedRateLimiter(redis_url=_CFG.redis_url, window_seconds=60.0)
 _INTERRUPT_FAULTS: Dict[str, List[FaultId]] = {}
 _INTERRUPT_PROFILES: Dict[str, str] = {}
 _RUNTIME_MCP_SERVER = LegacyMCPServer()
@@ -141,8 +118,10 @@ async def trace_id_middleware(request: Request, call_next: Any) -> Any:
     t0 = time.perf_counter()
     try:
         response = await call_next(request)
-        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        elapsed_sec = time.perf_counter() - t0
+        latency_ms = round(elapsed_sec * 1000.0, 2)
         response.headers["X-Trace-Id"] = trace_id
+        record_http_request(request.url.path, request.method, response.status_code, elapsed_sec)
         logger.info(
             "http_request method=%s path=%s status=%s latency_ms=%.2f",
             request.method,

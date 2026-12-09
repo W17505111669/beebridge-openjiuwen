@@ -1,6 +1,6 @@
 {
   "title": "openJiuwen (agent-core + JiuwenSwarm) 接入前后量化收益实证报告",
-  "generated_at": "2026-12-09T09:12:53.870494+00:00",
+  "generated_at": "2026-12-09T12:23:13.948494+00:00",
   "data_sources": [
     "benchmarks/legacyui_chaosbench/results/chaosbench_summary.csv",
     "benchmarks/legacyui_chaosbench/results/chaosbench_external_sota.json",
@@ -14,8 +14,12 @@
     "ablation_avg_tokens_before": 21042.0,
     "ablation_avg_tokens_after": 712.6,
     "ablation_token_reduction_pct": 96.6,
-    "sota_token_reduction_pct": 90.6,
-    "sota_speedup_x": 8.9,
+    "sota_orders_per_group": 30,
+    "sota_closure_gain_pp": 73.3,
+    "sota_token_reduction_pct": 95.2,
+    "sota_speedup_x": 9.7,
+    "sota_bu_p95_latency_ms": 90772.4,
+    "sota_bb_p95_latency_ms": 19443.4,
     "dirty_rate_before_pct": 11.7,
     "dirty_rate_after_pct": 0.0,
     "profile_json_lines": {
@@ -41,11 +45,11 @@
       "improvement": "-96.6%"
     },
     {
-      "dimension": "官方 browser-use 1.0.9 外部 SOTA 正面对照",
+      "dimension": "官方 browser-use 1.0.9 外部 SOTA 正面对照（30 单/组，F01–F12）",
       "openjiuwen_component": "JiuwenSwarm SwarmflowInfra + Conch + Tier-1",
-      "without_openjiuwen": "安全闭环 25.0% · 25,260.9 tok · 78,661.2ms",
-      "with_openjiuwen": "安全闭环 100.0% · 2,365.0 tok · 8,836.7ms",
-      "improvement": "闭环 +75.0pp · 省 90.6% Token · 提速 8.9x"
+      "without_openjiuwen": "安全闭环 26.7% · 29,972.7 tok · 均值 76,932.3ms (P95 90,772.4ms)",
+      "with_openjiuwen": "安全闭环 100.0% · 1,424.4 tok · 均值 7,938.8ms (P95 19,443.4ms)",
+      "improvement": "闭环 +73.3pp · 省 95.2% Token · 提速 9.7x"
     },
     {
       "dimension": "高危业务中断（>=50,000）断点恢复能力",

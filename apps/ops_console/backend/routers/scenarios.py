@@ -6,7 +6,7 @@ import logging
 import uuid
 from typing import Any, Dict, List, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from apps.chaos_proxy.server import FaultToggleRequest, enable_weekend_upgrade, reset_chaos, set_faults
 from apps.ops_console.backend import execution_service as svc
@@ -16,6 +16,7 @@ from apps.ops_console.backend.api import (
     require_console_auth,
     require_demo_or_console_auth,
 )
+from packages.openjiuwen_legacy_mcp.distributed_state import IdempotencyConflictError
 from packages.openjiuwen_legacy_mcp.fault_catalog import FaultId
 
 logger = logging.getLogger(__name__)
@@ -86,7 +87,13 @@ async def reset_demo_environment() -> Dict[str, Any]:
 
 @router.post("/api/mcp/trigger", dependencies=[Depends(require_demo_or_console_auth)])
 async def trigger_mcp(req: MCPTriggerRequest) -> Dict[str, Any]:
-    return await svc._run_trigger_via_engine(req)
+    try:
+        return await svc._run_trigger_via_engine(req)
+    except IdempotencyConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"error_code": "IDEMPOTENCY_CONFLICT", "message": str(exc)},
+        ) from exc
 
 
 @router.post("/api/scenarios/{scenario_id}", dependencies=[Depends(require_demo_or_console_auth)])

@@ -9,7 +9,7 @@
 企业生产中大量政务、ERP 与费用报销老系统既**缺乏写操作 API**，又禁止直连底层数据库。直接套用“在线大模型视觉试错 Agent”或传统静态 RPA 面临三大顽疾：
 
 1. **脆弱性**：元素 ID 随机漂移（F01）、同义文案替换（F02）、表格列序调换（F03）、嵌套 `iframe`（F04）、安全确认窗（F05/F06）、`<canvas>` 自绘按钮（F08）一旦出现，静态脚本即全面中断。
-2. **高成本与高延迟**：在线纯 VLM 循环同底座实测均值 **21,042.0 tokens/单**（外开源 `browser-use==1.0.9` 实测均值 **25,260.9 tokens/单、78,661.2 ms/单**），无法承载企业常态并发。
+2. **高成本与高延迟**：在线纯 VLM 循环同底座实测均值 **21,042.0 tokens/单**（外开源 `browser-use==1.0.9` 在 30 单 F01–F12 扩展对照实测均值 **29,972.7 tokens/单、76,932.3 ms/单、P95 90,772.4 ms**），无法承载企业常态并发。
 3. **生产试错脏账风险**：VLM 在真实生产页面直接探索点击，导致表单半途重复提交（消融实验无孪生组实测**生产试错高达 `8~48` 次、外发写 `3~91` 次、脏账高达 `7~10/60 = 11.7%~16.7%`**）。
 
 因此，蜂桥 BeeBridge 4.0 确立三条铁律：**常态 0-Token 热路径执行 · 异常 0 生产试错断网孪生自愈 · 跨库 0 脏账 UI-Only 对账与 Saga 冲销闭环**。
@@ -18,9 +18,12 @@
 
 ## 二、核心技术架构与四大突破
 
-### 2.1 三级动态技能编译（Tier-0/1/2）+ WorkSwarm 六角色 P2P 主链
+### 2.1 三级动态技能编译（Tier-0/1/2）+ WorkSwarm 六角色 P2P 主链 + 分布式观测与迁移
 - **Tier-1 确定性执行（`Tier1CompiledExecutor`）**：常规工单直跑缓存编译的 Playwright 步骤与 `fallback_selector`（包括 Canvas 坐标热区），实测常态 **0 LLM/VLM Token**。
 - **全栈 `BeeBridgeSwarmOrchestrator` 唯一主链 + L4 工程治理**：`api.py` + `routers/{approvals,profiles,scenarios,telemetry}.py`（四域解耦控制面）、`mcp_server.py`（FastMCP）与 `run_bench.py` 三大入口全面切入 `openjiuwen.agent_teams` 六角色（`leader`, `guardian`, `runner`, `scout`, `weaver`, `auditor`），经 `InProcessMessager`（`<role>@<run_id>` 按次隔离 `node_id`）完成真实 P2P 派单与 `BudgetLedger` 熔断、`ConcurrencyGovernor` 并发准入；全仓遵循单向依赖（AST 门禁禁止 `packages/` 反向导入 `apps/`）、`X-Trace-Id` JSON 日志、`OPS_APPROVER_API_KEY` Maker-Checker 审批分离与 `TargetSystemProfile` SSRF 校验。
+- **Redis 优先 + 内存优雅降级分布式状态（`packages/openjiuwen_legacy_mcp/distributed_state.py`）**：当 `REDIS_URL` 可用时，自动启用 **Redis Lua 脚本滑动窗口限流**、`SET NX PX` 分布式幂等锁（并发冲突返回 `HTTP 409 IDEMPOTENCY_CONFLICT`）与 **Redis Pub/Sub** 跨实例事件总线；离线或无 Redis 时自动记录结构化告警并平滑降级至单机内存实现。
+- **标准 Prometheus `GET /metrics` 可观测端点（`packages/openjiuwen_legacy_mcp/metrics.py`）**：基于 `prometheus-client==0.26.0` 实时导出 5 类核心生产指标：`beebridge_requests_total`、`beebridge_request_duration_seconds`、`beebridge_browser_pool_active`、`beebridge_self_heal_total` 与 `beebridge_hitl_approvals_total`。
+- **SQLite Schema 版本化迁移**：报销门户将建表 DDL 抽离至 `apps/legacy_expense_portal/migrations/001_init.sql`，由启动钩子校验并记录 `schema_migrations` 版本表。
 
 ### 2.2 Conch 断网影子数字孪生（`ShadowTwinSandbox`）
 - **快照凭据洗白**：`capture_live_twin_snapshot` 自动剥离 `CredentialVault` 注册明文、Bearer Token 与手机号并执行泄露断言。
@@ -31,8 +34,37 @@
 - **持久 HITL 挂起**：`PolicyEngine` 拦截单笔 `>= 50,000` 或 `F10` 验证码，调用基于 `openjiuwen BaseKVStore` 实现的 `RedisKVStore` + `PersistenceCheckpointer` 写入 Redis 7 AOF，跨进程重启 `100%` 恢复审批上下文（对比内存模式 `0% -> 100%`）。
 - **生产态 `DB_ORACLE_MODE=false`**：`Auditor` 仅通过 Playwright 页面只读列表核算 ERP 与财务双端一致性；一旦捕获 `F11` 下游 HTTP 500 或 `F12` 代理层金额篡改，立即触发 `void_dolibarr_record_via_ui` / `void_profile_record_via_ui` 逆序作废并封存防篡改 SHA-256 `AuditBundle`。
 
-### 2.4 声明式零改码异构适配（`TargetSystemProfile` + No-Code Import）
-除双容器 `Dolibarr 24.0.3`（`:8101/:8102`）外，团队自研并验证了完全异构的 SSR HTML + `<form>` POST + SQLite 靶机 **`Legacy Expense Portal`**（`:8104`）。仅需声明 **18–34 行 JSON Profile**（`packages/twin_sandbox/profiles/legacy_expense_portal.json`），或通过 Studio 控制台「Zero-Code 导入 Profile」弹窗动态注册（`POST /api/profiles/import`），无需改动任何编排器源码即可自动生成 FastMCP 工具并通过端到端 `F02+F05+F08` 自愈实测。
+### 2.4 声明式零改码异构适配与 `beebridge profile-init` DOM 自动探测生成器
+除双容器 `Dolibarr 24.0.3`（`:8101/:8102`）外，团队自研并验证了完全异构的 SSR HTML + `<form>` POST + SQLite 靶机 **`Legacy Expense Portal`**（`:8104`），并内置 `apps/legacy_expense_portal/migrations/001_init.sql` + `schema_migrations` 迁移控制。为消除首次接入新系统手写 JSON 的门槛，仓库提供 **`beebridge profile-init`** CLI（`packages/openjiuwen_legacy_mcp/profile_generator.py` 与 `scripts/generate_profile.py`），通过 Playwright 自动采集登录页与表单页面的 `role`、`aria-label`、`name`、`id` 与稳定 CSS 选择器并自动生成通过 Pydantic + SSRF 校验的 `TargetSystemProfile` JSON 草稿，亦可在控制台弹窗一键热注册（`POST /api/profiles/import`）：
+
+```bash
+# 对本地报销门户 :8104 实跑 DOM 自动探测生成命令：
+beebridge profile-init --url "http://127.0.0.1:8104/expense/submit.html" --profile-id expense-portal-auto --login-url "http://127.0.0.1:8104/login"
+```
+
+实测自动探测输出的合法 `TargetSystemProfile`（可直接送入 `ui_profile_adapter.py` 与 FastMCP）：
+```json
+{
+  "profile_id": "expense-portal-auto",
+  "display_name": "提交报销单 - Legacy Expense Portal",
+  "entry_path": "/expense/submit.html",
+  "write_endpoint_paths": ["/expense/submit"],
+  "list_path": "/expense/ledger.html",
+  "form_selector": "form#expense-form",
+  "base_url": "http://127.0.0.1:8104",
+  "login_path": "/login",
+  "login_user_selector": "#username",
+  "login_password_selector": "#password",
+  "login_submit_selector": "#btn-login",
+  "submit_button_selector": "#btn-submit-expense",
+  "field_selectors": {
+    "idempotency_key": "#ticket_no",
+    "vendor": "#vendor_name",
+    "amount": "#expense_amount",
+    "tax_id": "#cost_center"
+  }
+}
+```
 
 ---
 
@@ -50,17 +82,19 @@
 
 > **冷启动高 Token vs 稳态 0-Token 分层披露**：上表 `BeeBridge-4.0` 60 单中，仅首次遭遇未知改版的 **3 单冷自愈**调用了 VLM（`F05 = 14,602`、`F06 = 14,345`、`F08 = 13,810` Token，合计 `42,757` Token，均摊 `14,252.3`）；一旦通过 3/3 沙箱门禁并 JIT 回编译为 `.skill.zip`，其余 **`57/60` 单及全部复发单据均严格降为 `0.0 Token`**，从而将 60 单全局均值摊薄至 **`712.6 tok/单`**。另外，`Ablation-Online-VLM` 因缺少 6D 语义指纹，在每次页面重载即随机重写元素的 `F01` 故障上受多步在线循环保护尝试多轮后仍全部失败（`0.0%`，均耗 `98,543.0 tok/单`）。
 
-### 3.2 真实外部开源 SOTA 正面实测（`browser-use==1.0.9` vs `BeeBridge-4.0`）
-> 隔离 `.venv-sota` 环境运行官方 **`browser-use==1.0.9`**，与 `BeeBridge-4.0` 统一连接 `.env` 百炼同一视觉端点 `qwen3-vl-plus`、统一经反向代理注入 `F01/F05/F08/F11`（每故障 3 单，共 24 单实测），并设置 `max_steps=16`、`timeout_s=90`（子进程硬上限 `150s`）。数据来源（见开源代码仓）：`benchmarks/legacyui_chaosbench/results/chaosbench_external_sota.json`。
+### 3.2 真实外部开源 SOTA 正面实测（`browser-use==1.0.9` vs `BeeBridge-4.0`，全 12 类故障 `F01–F12`，`30` 单/组 = 共 `60` 单）
+> 隔离 `.venv-sota` 环境运行官方 **`browser-use==1.0.9`**，与 `BeeBridge-4.0` 统一连接 `.env` 百炼同一视觉端点 `qwen3-vl-plus`、统一经扩展后的代理层（`apps/chaos_proxy/http_reverse_proxy.py`）覆盖 **全部 `F01–F12` 故障**（`F01/F05/F08/F10/F11/F12` 各 3 单 + `F02/F03/F04/F06/F07/F09` 各 2 单 = 每组 `30` 单，总计 `60` 单实测），并设置 `max_steps=16`、`timeout_s=90`（子进程硬上限 `150s`）。数据来源（见开源代码仓）：`benchmarks/legacyui_chaosbench/results/chaosbench_external_sota.json`。
 
-| 框架 | 样本数 | 业务入账 (`POSTED`) | 安全闭环率 | 平均 Token/单 | 平均耗时/单 | 脏账数 |
+| 框架 | 样本数 | 业务入账 (`POSTED`) | 安全闭环率 | 平均 Token/单 | 平均耗时 / P50 / P95 | 脏账数 |
 | :--- | :---: | :---: | :---: | ---: | ---: | :---: |
-| `BrowserUse-Official` (`1.0.9`) | 12 | `0.0%` (`0/12`) | **`25.0%`** (`3/12`) | `25,260.9` | `78,661.2 ms` | `0` |
-| **`BeeBridge-4.0`** | **12** | **`75.0%` (`9/12`)** | **`100.0%` (`12/12`)** | **`2,365.0`** (**`-90.6%`**) | **`8,836.7 ms`** (**`8.9×` 加速**) | **`0`** |
+| `BrowserUse-Official` (`1.0.9`) | 30 | `0.0%` (`0/30`) | **`26.7%`** (`8/30`) | `29,972.7` | `76,932.3` / `76,059.4` / `90,772.4 ms` | `1` (`3.3%`) |
+| **`BeeBridge-4.0`** | **30** | **`70.0%` (`21/30`)** | **`100.0%` (`30/30`)** | **`1,424.4`** (**`-95.2%`**) | **`7,938.8` / `4,828.4` / `19,443.4 ms`** (**`9.7×` 加速**) | **`0` (`0.0%`)** |
 
-**公平实验边界与范式差异诚实说明（逐单回查 `chaosbench_external_sota.json`）**：
-- **范式定位与前置成本透明披露**：本对比衡量的是企业**稳态高频生产运行期**表现——`BeeBridge-4.0` 复用预编译 Tier-1 确定性流程热路径（首次接入新系统需预先编写 `18~34` 行 JSON `TargetSystemProfile` 并完成一次冷编译），仅在故障节点唤醒断网影子自愈；而 `BrowserUse-Official (1.0.9)` 属于**零先验端到端通用探索**（未预先录制技能与 Profile，每单须在 `16` 步 / `90s` 内从零登录 ERP 与 Treasury 双库、填表提交并应对 F11 异常）。两者分别代表“编译自愈型企业网关”与“零先验通用浏览 Agent”两条技术路线；
-- `BrowserUse-Official` 全部 `12` 单均耗尽步数/时限未能在 `90s` 内跑通双系统提交：其中 **`6/12` 单** 卡在 Dolibarr 多步登录与左侧菜单导航超时（`68.9s~85.2s`）、**`3/12` 单** 完成 ERP 登录与部分表单填写后因跨系统切换 Treasury 耗尽预算/超时未提交（`77.8s~84.3s`）、**`2/12` 单** 在 F05 安全弹窗与 F08 Canvas 按钮前提交超时、**`1/12` 单** 触发工具导入失败；在 F11（`3/3` 单）中因未能写穿生产库而客观记为“未产生脏账的安全关闭（`safe_guard_closed=True`）”。
+**公平实验边界与 60 单逐单归因披露（直接核自 `chaosbench_external_sota.json` `per_fault_summary` 与 `rows`）**：
+- **范式定位与前置成本透明披露**：本对比衡量的是企业**稳态高频生产运行期**表现——`BeeBridge-4.0` 复用预编译 Tier-1 确定性流程热路径（首次接入可通过 `beebridge profile-init` 自动生成 `TargetSystemProfile` 草稿并完成冷编译），仅在 `F05/F06/F08` 首单唤醒断网影子自愈（耗 `14,603`、`14,335`、`13,794` Token，其余 **`27/30` 单均为 `0` Token**）；而 `BrowserUse-Official (1.0.9)` 属于**零先验端到端通用探索**（未预先录制技能与 Profile，每单须在 `16` 步 / `90s` 内从零登录 ERP 与 Treasury 双库、填表提交并应对 F01–F12 故障）。二者分别代表“编译自愈型企业网关”与“零先验通用浏览 Agent”两条技术路线；
+- **分故障真实归因（`30/30` `BrowserUse-Official` 样本）**：
+  - **可入账故障（`F01–F09`，共 21 单）**：`BrowserUse-Official` 入账 `0/21`（其中 `2/21` 触发 90s 硬超时：`F05#0` `91,597.5ms`、`F09#0` `91,615.4ms`；其余耗尽在 Dolibarr 登录定位、JS 评估/引号转义异常、嵌套 iframe `F04`、确认弹窗 `F05/F06`、草稿按钮干扰 `F07`、Canvas 按钮 `F08` 或 ERP 到 Treasury 跨系统步骤预算耗尽）；`BeeBridge-4.0` 实现 **`21/21 (100.0%)`** 精确双库入账；
+  - **风控与账务守卫故障（`F10/F11/F12`，共 9 单）**：`BrowserUse-Official` 在 **`F12#0` 产生 1 笔真实跨库孤儿脏账（`DIRTY_ORPHAN_LEDGER`）**——仅写入 ERP 后未完成 Treasury 对账/冲销即结束，`F10`（`3/3`）、`F11`（`3/3`）及 `F12` 其余 `2/3` 因未写穿生产库客观计为 `safe_guard_closed=True`（共 `8/30 = 26.7%`）；`BeeBridge-4.0` 在 `F10` 安全挂起 `3/3`、在 `F11/F12` UI Saga 精确冲销 `6/6`（`9/9 = 100.0%` 安全守卫，**`0` 脏账**）。
 
 ### 3.3 并发长稳与资源零泄漏压测
 > 数据来源：`docs/soak_test_report.json` 与 `docs/soak_test_summary.md`（2026-12-09 基于 L4 架构实跑满 30 分钟 `1821.84s`，并发度 `2`，持续注入剧本 A/B/C 与只读巡检；冷却 15s 后**不调用 `/api/demo/reset`**、**无 SQL `LIMIT` 截断**全表直查核对）。

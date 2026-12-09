@@ -214,6 +214,7 @@ pluggy==1.7.0
 ply==3.11
 portalocker==3.2.0
 proglog==0.1.12
+prometheus-client==0.26.0
 prompt_toolkit==3.0.53
 propcache==0.5.4
 proto-plus==1.29.0

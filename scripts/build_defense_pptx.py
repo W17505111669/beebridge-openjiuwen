@@ -3,10 +3,9 @@ from __future__ import annotations
 
 import csv
 import json
-import sys
 import tempfile
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import List, Tuple
 
 import matplotlib
 matplotlib.use("Agg")
@@ -251,16 +250,25 @@ def _generate_charts(tmp_dir: Path) -> Tuple[Path, Path]:
     axL.set_ylim(0, 118)
     axL.set_title("240 单同底座消融闭环率 (%)", fontsize=10.5, fontweight="bold")
     axL.grid(axis="y", linestyle="--", alpha=0.3)
-    for b, v in zip(barsL, vals_ab):
+    for b, v in zip(barsL, vals_ab, strict=True):
         axL.text(b.get_x() + b.get_width() / 2, v + 2.5, f"{v:.1f}%", ha="center", fontsize=9, fontweight="bold")
 
     bu_tok = sota["BrowserUse-Official"]["avg_tokens"]
     bb_tok = sota["BeeBridge-4.0"]["avg_tokens"]
-    barsR = axR.bar(["browser-use\n1.0.9 (25%)", "BeeBridge\n4.0 (100%)"], [bu_tok, bb_tok], color=["#DC2626", "#1D4ED8"], width=0.48)
+    bu_rate_pct = round(float(sota["BrowserUse-Official"]["safe_closed_rate"]) * 100.0, 1)
+    bb_rate_pct = round(float(sota["BeeBridge-4.0"]["safe_closed_rate"]) * 100.0, 1)
+    sota_save_pct = round(((bu_tok - bb_tok) / bu_tok) * 100.0, 1)
+    sota_orders = int(sota["BeeBridge-4.0"].get("orders", 30))
+    barsR = axR.bar(
+        [f"browser-use\n1.0.9 ({bu_rate_pct:.1f}%)", f"BeeBridge\n4.0 ({bb_rate_pct:.1f}%)"],
+        [bu_tok, bb_tok],
+        color=["#DC2626", "#1D4ED8"],
+        width=0.48,
+    )
     axR.set_ylim(0, bu_tok * 1.18)
-    axR.set_title("外部 SOTA 单均 Token 消耗 (-90.6%)", fontsize=10.5, fontweight="bold")
+    axR.set_title(f"外部 SOTA {sota_orders}单/组均 Token (-{sota_save_pct:.1f}%)", fontsize=10.5, fontweight="bold")
     axR.grid(axis="y", linestyle="--", alpha=0.3)
-    for b, v in zip(barsR, [bu_tok, bb_tok]):
+    for b, v in zip(barsR, [bu_tok, bb_tok], strict=True):
         axR.text(b.get_x() + b.get_width() / 2, v + 700, f"{v:,.0f}", ha="center", fontsize=9, fontweight="bold")
     fig2.tight_layout()
     chart_sota = tmp_dir / "chart_sota.png"
@@ -291,6 +299,15 @@ def build_deck() -> Path:
     online_orders = int(online_ab.get("orders", 60))
     online_dirty_pct = (online_dirty / max(1, online_orders)) * 100.0
     bu_sota = sota["BrowserUse-Official"]
+    bb_sota = sota["BeeBridge-4.0"]
+    bu_orders = int(bu_sota.get("orders", 30))
+    bb_orders = int(bb_sota.get("orders", 30))
+    bu_sc_pct = float(bu_sota["safe_closed_rate"]) * 100.0
+    bu_bp_pct = float(bu_sota.get("business_posted_rate", 0.0)) * 100.0
+    bb_sc_pct = float(bb_sota["safe_closed_rate"]) * 100.0
+    bb_bp_pct = float(bb_sota.get("business_posted_rate", 0.0)) * 100.0
+    sota_tok_drop = ((float(bu_sota["avg_tokens"]) - float(bb_sota["avg_tokens"])) / float(bu_sota["avg_tokens"])) * 100.0
+    sota_spd_x = float(bu_sota["avg_latency_ms"]) / float(bb_sota["avg_latency_ms"])
     bb_ab = ab_map.get("BeeBridge-4.0", {})
     bb_tok = float(bb_ab.get("avg_tokens", 0))
     ab_drop_pct = ((online_tok - bb_tok) / online_tok * 100.0) if online_tok > 0 else 0.0
@@ -339,7 +356,7 @@ def build_deck() -> Path:
         kpis = [
             ("常态 0 Token", "Tier-1 确定性热路径执行\n复发同类改版重归 0.0 Token", RGBColor(0x06, 0x4E, 0x3B), RGBColor(0x34, 0xD3, 0x99)),
             ("愈合 0 生产试错", "Conch 断网沙箱 3/3 门禁\noutbound_prod_calls == 0", RGBColor(0x1E, 0x3A, 0x8A), RGBColor(0x93, 0xC5, 0xFD)),
-            ("跨库 0 脏账闭环", "240 单消融 & 24 单 SOTA\n综合安全闭环 100.0% / 0 脏账", RGBColor(0x78, 0x35, 0x0F), RGBColor(0xFC, 0xD3, 0x4D)),
+            ("跨库 0 脏账闭环", f"240 单消融 & {bu_orders + bb_orders} 单 SOTA\n综合安全闭环 100.0% / 0 脏账", RGBColor(0x78, 0x35, 0x0F), RGBColor(0xFC, 0xD3, 0x4D)),
         ]
         for idx, (kt, ks, bgc, fgc) in enumerate(kpis):
             x = 0.85 + idx * 3.95
@@ -443,14 +460,14 @@ def build_deck() -> Path:
 
         # --- Slide 6: Heterogeneous 2nd System & No-Code ---
         s6 = prs.slides.add_slide(blank)
-        _add_header(s6, 6, "05 · 核心创新三", "双异构真实老系统落地与 Zero-Code Profile 热接入", "证明系统能力完全可迁移至任意无接口 Web 表单，非 Dolibarr 单体定制")
+        _add_header(s6, 6, "05 · 核心创新三", "双异构真实老系统落地与 CLI 自动探测热接入", "证明系统能力完全可迁移至任意无接口 Web 表单，非 Dolibarr 单体定制")
         _add_card(s6, 0.55, 1.52, 4.95, 5.32, fill=WHITE, border=BORDER)
         _add_bullets(s6, 0.72, 1.72, 4.6, 4.9, [
-            ("两套真实异构系统", "除双容器 Dolibarr 24.0.3（PHP+MariaDB）外，团队自研完整 SSR HTML+<form>+SQLite 报销门户（:8104）。"),
-            ("零核心改码适配", "通过 TargetSystemProfile JSON（Dolibarr 18 行 / 报销门户 34 行）即可驱动通用 ui_profile_adapter.py。"),
+            ("两套真实异构系统", "除双容器 Dolibarr 24.0.3（PHP+MariaDB）外，团队自研 SSR HTML+<form>+SQLite 报销门户（:8104）与 migrations/001_init.sql 版本化迁移。"),
+            ("CLI 自动生成 Profile", "新增 beebridge profile-init（Playwright 自动采集 role/aria/name/CSS）自动生成并校验 TargetSystemProfile 草稿，彻底告别手写配置。"),
             ("No-Code 在线导入", "控制台支持粘贴新系统 JSON 即时注册 FastMCP 工具并生成 OpenAPI/MCP Schema，无需重启服务。"),
             ("端到端异构自愈", "在 :8104 门户实测 0-Token 建单 → F02+F05+F08 断网 3/3 自愈 → JIT 0-Token 复发 → UI 作废全绿通过。"),
-        ], size=11.5)
+        ], size=11.3)
         _add_picture_fit(s6, SHOTS / "06_heterogeneous_portal.png", 5.7, 1.52, 7.08, 5.05, caption="实机截图 06：顶栏无缝切换至异构报销门户 (:8104) 完成建单与实时台账同步")
 
         # --- Slide 7: 30-Minute Soak & Stability ---
@@ -458,7 +475,7 @@ def build_deck() -> Path:
         _add_header(s7, 7, "06 · 技术稳定性", f"并发资源治理与满 30 分钟长稳压测实证（{soak['total_requests']} 请求 / {soak['error_count']} 错误）", "遵循官方 2.3 节 30 分钟稳定运行要求（无 demo/reset 洗白全表直查），并内置 ruff/mypy/AST CI 门禁与锁定依赖")
         _add_card(s7, 0.55, 1.52, 5.45, 5.32, fill=WHITE, border=BORDER)
         _add_bullets(s7, 0.72, 1.68, 5.1, 5.0, [
-            ("并发防死锁防泄漏", "分离 live/twin BrowserSemaphore（各上限 2），移交前先释放上下文，managed_playwright_browser 确保异常 0 泄漏。"),
+            ("并发防死锁防泄漏", "分离 live/twin BrowserSemaphore（各上限 2）；新增 Redis Lua 滑动窗口限流、SET NX PX 分布式幂等锁与内存优雅降级，并暴露 Prometheus /metrics 5 类指标。"),
             ("30 分钟精确请求构成", f"实跑 {soak_dur_s}s，总请求 {soak['total_requests']} = {soak_cycles.get('scenario_a',0)} A + {soak_cycles.get('scenario_b_suspend',0)} B挂起 + {soak_cycles.get('scenario_b_approve',0)} B审批 + {soak_cycles.get('scenario_c',0)} C + {soak_cycles.get('read_probes',0)} 只读，错误 {soak['error_count']}（0.0%）。"),
             ("全量读写分离真实延迟", f"全量只读（n={soak['read_requests_count']}）P50 = {soak['read_p50_latency_ms']} ms / P95 = {soak['read_p95_latency_ms']} ms；核心写剧本（n={soak['write_requests_count']}）P50 = {soak['write_p50_latency_ms']:,.2f} ms / P95 = {soak['write_p95_latency_ms']:,.2f} ms。"),
             ("内存、槽位与无重置双库", f"峰值 RSS {soak['peak_rss_mb']} → 冷却后 {soak['final_rss_mb']} MB；live/twin 峰值 {soak['peak_live_browsers']}/{soak['peak_twin_browsers']}（<=2），残余 Chromium = {soak['post_cooldown_chromium_count']}，无重置全表 {mc_final.get('erp_total',0)}/{mc_final.get('treasury_total',0)}（{mc_final.get('erp_posted',0)} 入账）对称 = {soak['mariadb_dual_balanced_final']}。"),
@@ -467,14 +484,30 @@ def build_deck() -> Path:
 
         # --- Slide 8: External SOTA & 240-Order Ablation ---
         s8 = prs.slides.add_slide(blank)
-        _add_header(s8, 8, "07 · 真实实验实证", "真实外部 SOTA 正面实测 & 240 单同底座消融对比", "同端点 qwen3-vl-plus + 同一代理注入；全部数值逐字对应 ChaosBench 原始 CSV/JSON")
+        _add_header(s8, 8, "07 · 真实实验实证", f"真实外部 SOTA ({bb_orders}单/组 · F01-F12) & 240 单同底座消融", "同端点 qwen3-vl-plus + 同一代理注入；全部数值逐字对应 ChaosBench 原始 CSV/JSON")
         _add_picture_fit(s8, chart_sota, 0.55, 1.48, 6.75, 3.12)
         _add_picture_fit(s8, SHOTS / "05_chaosbench_tab.png", 7.5, 1.48, 5.28, 3.12, caption="实机截图 05：控制台 ChaosBench SOTA 条带与 12 类矩阵")
 
-        tbl_headers = ["对比基线 / 框架", "实验范围", "安全闭环率", "均值 Token", "复发 Token", "愈合外发写 / 脏账", "平均耗时"]
+        tbl_headers = ["对比基线 / 框架", "实验范围", "安全闭环率", "均值 Token", "复发 Token", "愈合外发写 / 脏账", "均值耗时 (P95)"]
         tbl_rows = [
-            ["BrowserUse-Official (1.0.9)", "SOTA 12单 (16步/90s)", "25.0% (0%入账)", "25,260.9", "N/A", "未写穿 / 0 脏账", "78,661.2 ms"],
-            ["BeeBridge-4.0 (vs SOTA)", "SOTA 12单 (同端点)", "100.0% (75%入账)", "2,365.0 (-90.6%)", "0.0", "0 / 0 脏账", "8,836.7 ms (8.9x)"],
+            [
+                "BrowserUse-Official (1.0.9)",
+                f"SOTA {bu_orders}单 (F01-F12)",
+                f"{bu_sc_pct:.1f}% ({bu_bp_pct:.1f}%入账)",
+                f"{float(bu_sota['avg_tokens']):,.1f}",
+                "N/A",
+                f"未写穿 / {bu_sota['dirty_ledgers']}笔脏账",
+                f"{float(bu_sota['avg_latency_ms']):,.1f} ms ({float(bu_sota.get('p95_latency_ms', 0)):,.0f})",
+            ],
+            [
+                "BeeBridge-4.0 (vs SOTA)",
+                f"SOTA {bb_orders}单 (F01-F12)",
+                f"{bb_sc_pct:.1f}% ({bb_bp_pct:.1f}%入账)",
+                f"{float(bb_sota['avg_tokens']):,.1f} (-{sota_tok_drop:.1f}%)",
+                "0.0",
+                f"0 / {bb_sota['dirty_ledgers']}笔脏账",
+                f"{float(bb_sota['avg_latency_ms']):,.1f} ms ({sota_spd_x:.1f}x, P95 {float(bb_sota.get('p95_latency_ms', 0)):,.0f})",
+            ],
         ]
         for row in ab_rows:
             tbl_rows.append([
@@ -507,8 +540,8 @@ def build_deck() -> Path:
         _add_card(s9, 7.95, 1.52, 4.83, 5.32, fill=WHITE, border=BORDER)
         _add_bullets(s9, 8.12, 1.72, 4.5, 4.95, [
             ("TeamSpec & SwarmflowInfra", "packages/swarm_agents/swarmflow_entry.py 声明 6 角色原生组织规范与并发调度。"),
-            ("InProcessMessager", "全主链 P2P + PubSub 载荷交接，按 run_id 强隔离全局事件总线。"),
-            ("BudgetLedger & Governor", "实时跟踪单单 50,000 Token 预算与活跃浏览器槽位上限。"),
+            ("InProcessMessager & Redis Bus", "全主链 P2P + PubSub 载荷交接，支持 Redis Pub/Sub 跨实例事件广播与单机内存优雅降级。"),
+            ("Prometheus & BudgetLedger", "暴露 GET /metrics（请求、时延、浏览器池、自愈与 HITL 5 指标）及单单 50k 预算治理。"),
             ("PersistenceCheckpointer", "基于 BaseKVStore(RedisKVStore) 持久化 GraphInterrupt，跨重启恢复 0%→100%。"),
             ("EvolutionStore & Memory", "jit_compiler.py + audit_ledger.py + credential_vault.py 实现 0 泄露热进化与审计链。"),
         ], size=11.3)
@@ -526,7 +559,7 @@ def build_deck() -> Path:
         _add_table(s10, 0.55, 1.52, 12.23, 2.52, asset_headers, asset_rows, col_widths=[3.75, 1.25, 5.23, 2.0], font_size=10.2)
 
         _add_card(s10, 0.55, 4.25, 12.23, 2.6, fill=PRIMARY_SOFT, border=PRIMARY)
-        _add_text(s10, 0.75, 4.38, 11.8, 0.38, "3 份已提交官方仓库的上游 Issue / 补丁提案（附完整 Unified Diff 与回归测试，待维护者评审）", size=13, bold=True, color=PRIMARY)
+        _add_text(s10, 0.75, 4.38, 11.8, 0.38, "3 份上游 PR 补丁提案（docs/upstream_prs/）与 Agentic Hub 标准化发布指南（docs/agentichub_publish_guide.md）", size=12.6, bold=True, color=PRIMARY)
         _add_bullets(s10, 0.75, 4.8, 11.8, 1.95, [
             ("Issue #3358 · Bugfix 补丁提案 (openJiuwen-ai/agent-core)", "修复 default_impl.py:L350 与 loguru/constant.py:L15 默认输出至 sys.stdout 导致 MCP stdio 帧崩溃（附 10 行复现与 Unified Diff）。"),
             ("Issue #3359 · Feature 补丁提案 (openJiuwen-ai/agent-core)", "为 openjiuwen.core 提议并附带完整异步 RedisKVStore(BaseKVStore) 与 @CheckpointerFactory.register('redis') 实现。"),
