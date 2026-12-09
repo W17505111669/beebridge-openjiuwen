@@ -11,13 +11,13 @@
 
 ## Slide 2 · 行业痛点与设计边界
 1. 遗留 ERP/报销/政务系统无写接口且禁直连库；静态脚本遇 ID 漂移（F01）、同义文案替换（F02）、表格列序调换（F03）、嵌套 iframe（F04）、确认弹窗（F05/F06）、Canvas（F08）即瘫痪。
-2. 纯在线 VLM Agent 在线试错成本高、脏账多：同底座 `Ablation-Online-VLM` 实测均值 **`5,955.7 tok/单`**、**`40` 次生产试错**、**`25` 次愈合期外发写**、**`10` 笔脏账（`16.7%`）**；官方 **`browser-use==1.0.9`**（零先验通用探索）实测闭环仅 **`25.0%`**、耗时 **`78,661.2 ms/单`**。
+2. 纯在线 VLM Agent 在线试错成本高、脏账多：同底座 `Ablation-Online-VLM` 实测均值 **`21,042.0 tok/单`**、**`46` 次生产试错**、**`91` 次愈合期外发写**、**`7` 笔脏账（`11.7%`）**；官方 **`browser-use==1.0.9`**（零先验通用探索）实测闭环仅 **`25.0%`**、耗时 **`78,661.2 ms/单`**。
 3. 商业老系统（Dolibarr **GPL-3.0**）隔离边界要求：零 GPL 源码合入，严格容器化独立通信。
 
 ## Slide 3 · 全栈五层架构与六角色协同（`docs/screenshots/01_studio_standby.png`）
 - 三大主入口（`api.py` / `mcp_server.py` / `run_bench.py`）唯一收口 `BeeBridgeSwarmOrchestrator`。
 - 6 角色经 `InProcessMessager`（`<role>@<run_id>` 按次隔离）完成真实 P2P 派单；`ConcurrencyGovernor` 与 `BudgetLedger` 前置护航。
-- 控制面实现零死角鉴权（HTTP `401` / WS `4401`）+ 公共演示模式滑动限流（`12 req/min`）与一键干净重置。
+- 控制面实现零死角鉴权（HTTP `401` / WS `4401`）+ 双密钥 Maker-Checker 隔离 + SSRF 门控 + 四域解耦 Router + `X-Trace-Id` 结构化日志 + 滑动限流（`12 req/min`）。
 
 ## Slide 4 · 核心创新一：Conch 断网影子数字孪生（`docs/screenshots/02_scenario_a_healed.png`）
 - `CredentialVault` 自动脱敏 + Playwright `route()` 硬阻断外发写操作（**`outbound_prod_calls == 0`**）。
@@ -34,11 +34,11 @@
 
 ## Slide 7 · 系统稳定性与并发压测硬核实证（`docs/soak_test_summary.md`）
 - 循环 KEY `BrowserSemaphore("live"|"twin")` + `async with managed_playwright_browser()` + 移交前主动关停浏览器消除巢内死锁。
-- **并发长稳压测**：满 30 分钟连续实跑 `1819.5s`，累计 **`902` 请求 / `0` 错误 / `0` 崩溃**（`130` A + `130` B挂起 + `130` B审批 + `128` C + `384` 只读探针 = `902`），全量只读（`n=384`）P50 `48.53 ms` / P95 `455.92 ms` · 核心写剧本（`n=518`）P50 `7,549.95 ms` / P95 `11,908.42 ms`，双池峰值 `2/2`，冷却后残余 **Chromium = `0`**，未调用 `demo/reset` 直查全表 `MariaDB doli_erp == doli_treasury`（`389/389` 条、`261/261` 入账）最终对称一致性 = **`True`**。
+- **并发长稳压测**：满 30 分钟连续实跑 `1821.84s`，累计 **`1,082` 请求 / `0` 错误 / `0` 崩溃**（`156` A + `155` B挂起 + `155` B审批 + `154` C + `462` 只读探针 = `1,082`），全量只读（`n=462`）P50 `67.77 ms` / P95 `583.17 ms` · 核心写剧本（`n=620`）P50 `6,396.52 ms` / P95 `9,305.42 ms`，双池峰值 `2/1`（`<=2`），冷却后残余 **Chromium = `0`**，未调用 `demo/reset` 直查全表 `MariaDB doli_erp == doli_treasury`（`466/466` 条、`312/312` 入账）最终对称一致性 = **`True`**。
 
 ## Slide 8 · 真实外部 SOTA 正面对照 & 240 单同底座消融（`05_chaosbench_tab.png`）
 - **vs `browser-use==1.0.9`（`max_steps=16, timeout=90s`, `qwen3-vl-plus`, 24 单真实环境）**：闭环率 **`100.0%` vs `25.0%`**（`+75.0 pp`），均值 Token **`2,365.0` vs `25,260.9`**（`-90.6%`），速度 **`8.9×` 提升**（`8,836.7 ms` vs `78,661.2 ms`）。*（公平边界：`BeeBridge` 处于预编译稳态运行期，接入新系统需前置编写 `18~34` 行 Profile；`browser-use` 为零先验开放探索。）*
-- **vs 同底座三组消融（240 单 × 12 故障）**：安全闭环 **`100.0%` vs `66.7%/66.7%/75.0%`**，愈合期生产外发写 **`0` vs `3~25` 次**，脏账 **`0` vs `10` 笔（`16.7%`）**，复发 Token **`0.0` vs `5,956.4`**；BeeBridge 仅 3 单冷自愈耗 `13,800~14,623` Token，其余 57/60 单均 **`0.0 Token`**，全局均值摊薄至 **`713.0 tok/单`**（`-88.0%`）。
+- **vs 同底座三组消融（240 单 × 12 故障）**：安全闭环 **`100.0%` vs `36.7%/66.7%/75.0%`**，愈合期生产外发写 **`0` vs `3~91` 次**，脏账 **`0` vs `7~10` 笔（`11.7%~16.7%`）**，复发 Token **`0.0` vs `21,103.8`**；BeeBridge 仅 3 单冷自愈耗 `13,810~14,602`（均 `14,252.3`）Token，其余 57/60 单均 **`0.0 Token`**，全局均值摊薄至 **`712.6 tok/单`**（`-96.6%`）。
 
 ## Slide 9 · 生态深度使用 & openJiuwen 生态遥测（`07_ecosystem_telemetry.png`）
 - 全仓真实调用 `TeamSpec`, `SwarmflowInfra`, `InProcessMessager`, `ConcurrencyGovernor`, `BudgetLedger`, `BaseKVStore`, `CheckpointerFactory`, `PersistenceCheckpointer`, `GraphInterrupt`, `EvolutionStore`, `SkillUseRail`, `ExternalMemoryRail`, `FastMCP`。

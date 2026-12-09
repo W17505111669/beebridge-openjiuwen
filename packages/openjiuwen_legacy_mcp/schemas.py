@@ -3,9 +3,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import Enum
+import ipaddress
+import os
 from typing import Any, Dict, List, Literal, Optional, Tuple
+from urllib.parse import urlparse
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class DisambiguationDecision(str, Enum):
@@ -122,6 +125,60 @@ class TargetSystemProfile(BaseModel):
     submit_button_selector: str = ""
     receipt_selector: str = ""
     field_selectors: Dict[str, str] = Field(default_factory=dict)
+
+    @staticmethod
+    def _validate_safe_url(raw: str, field_name: str, *, allow_relative: bool = False) -> str:
+        val = (raw or "").strip()
+        if not val:
+            return ""
+        lower = val.lower()
+        if lower.startswith(("javascript:", "data:", "vbscript:", "file:", "ftp:", "gopher:")):
+            raise ValueError(f"{field_name} uses forbidden URL scheme: {val!r}")
+        if allow_relative and "://" not in val:
+            return val
+        parsed = urlparse(val)
+        if parsed.scheme.lower() not in {"http", "https"}:
+            raise ValueError(f"{field_name} must use http:// or https:// scheme, got: {parsed.scheme!r}")
+        host = (parsed.hostname or "").strip().lower()
+        if not host:
+            raise ValueError(f"{field_name} must contain a valid hostname: {val!r}")
+        blocked_hosts = {
+            "169.254.169.254",
+            "100.100.100.200",
+            "metadata.google.internal",
+            "metadata.goog",
+            "fd00:ec2::254",
+        }
+        if host in blocked_hosts or host.endswith(".metadata.google.internal"):
+            raise ValueError(f"{field_name} targets blocked metadata host: {host!r}")
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+                raise ValueError(f"{field_name} targets forbidden IP range: {host!r}")
+        except ValueError as exc:
+            if "forbidden IP range" in str(exc):
+                raise
+        allowlist_raw = (os.getenv("ALLOWED_TARGET_HOSTS") or "").strip()
+        if allowlist_raw:
+            allowed_hosts = {h.strip().lower() for h in allowlist_raw.split(",") if h.strip()}
+            if allowed_hosts and host not in allowed_hosts:
+                raise ValueError(f"{field_name} host {host!r} is not in ALLOWED_TARGET_HOSTS")
+        return val
+
+    @field_validator("base_url")
+    @classmethod
+    def _check_base_url(cls, v: str) -> str:
+        return cls._validate_safe_url(v, "base_url", allow_relative=False)
+
+    @field_validator("entry_path", "list_path", "login_path", "detail_url_pattern")
+    @classmethod
+    def _check_path_urls(cls, v: str, info: Any) -> str:
+        return cls._validate_safe_url(v, str(info.field_name), allow_relative=True)
+
+    @field_validator("write_endpoint_paths")
+    @classmethod
+    def _check_write_endpoints(cls, v: List[str]) -> List[str]:
+        return [cls._validate_safe_url(item, "write_endpoint_paths", allow_relative=True) for item in v]
 
 
 class CompiledSkillSpec(BaseModel):

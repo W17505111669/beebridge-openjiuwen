@@ -1,9 +1,10 @@
 """蜂桥 4.0 统一领域工作流编排引擎（收口 Ops Console、MCP Gateway 与 WorkSwarm SwarmFlow 三端执行链）。"""
 from __future__ import annotations
 
+import logging
+
 import asyncio
 from contextlib import asynccontextmanager
-import json
 import time
 import uuid
 import weakref
@@ -11,8 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional
 
-from apps.chaos_proxy.fault_catalog import FaultId
-from apps.chaos_proxy.playwright_interceptor import PlaywrightChaosInterceptor
+from packages.openjiuwen_legacy_mcp.fault_catalog import FaultId
+from packages.openjiuwen_legacy_mcp.playwright_interceptor import PlaywrightChaosInterceptor
 from packages.openjiuwen_legacy_mcp.audit_ledger import AuditLedger, ExternalMemoryStore
 from packages.openjiuwen_legacy_mcp.config import get_settings
 from packages.openjiuwen_legacy_mcp.credential_vault import CredentialVault, VaultHandle
@@ -41,6 +42,8 @@ from packages.openjiuwen_legacy_mcp.tier1_compiled import BrowserSessionManager,
 from packages.openjiuwen_legacy_mcp.tier2_multimodal import Tier2MultimodalHealer
 from packages.twin_sandbox.snapshot_capture import PlaywrightTrafficRecorder, capture_live_twin_snapshot
 from packages.twin_sandbox.twin_runner import ShadowTwinSandbox
+
+logger = logging.getLogger(__name__)
 
 EventPublisher = Callable[[str, Dict[str, Any]], Awaitable[None]]
 TraceCallback = Callable[[ExecutionTraceEvent], None]
@@ -196,8 +199,8 @@ class BeeBridgeWorkflowEngine:
                     sig = rec.approver_signature or f"approved:{approved_interrupt_id}"
                     await self._metric(hooks, "guardian", "OK", 0, (time.perf_counter() - t0) * 1000, f"Approved({sig})")
                     return False, None, sig
-            except KeyError:
-                pass
+            except KeyError as _exc:
+                logger.debug("Ignored non-fatal exception: %s", _exc)
 
         rec = await self.checkpointer.asuspend(
             run_id=run_id,

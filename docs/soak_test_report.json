@@ -1,42 +1,42 @@
 {
   "benchmark": "BeeBridge 4.0 Ops Console Soak Test",
-  "started_at": "2026-12-04T07:33:49.405278+00:00",
-  "finished_at": "2026-12-04T08:04:08.904892+00:00",
+  "started_at": "2026-12-09T08:42:21.487040+00:00",
+  "finished_at": "2026-12-09T09:12:43.327642+00:00",
   "base_url": "http://127.0.0.1:8100",
   "target_duration_minutes": 30.0,
-  "actual_duration_sec": 1819.5,
+  "actual_duration_sec": 1821.84,
   "concurrency": 2,
   "sample_interval_sec": 60.0,
   "summary": {
-    "total_requests": 902,
+    "total_requests": 1082,
     "error_count": 0,
     "error_rate_pct": 0.0,
     "crashes": 0,
-    "p50_latency_ms": 390.44,
-    "p95_latency_ms": 11354.24,
-    "avg_latency_ms": 3907.78,
-    "read_requests_count": 384,
-    "read_p50_latency_ms": 48.53,
-    "read_p95_latency_ms": 455.92,
-    "write_requests_count": 518,
-    "write_p50_latency_ms": 7549.95,
-    "write_p95_latency_ms": 11908.42,
-    "initial_rss_mb": 15.81,
-    "peak_rss_mb": 336.73,
-    "final_rss_mb": 322.21,
-    "rss_net_growth_mb": 306.4,
+    "p50_latency_ms": 441.07,
+    "p95_latency_ms": 8859.71,
+    "avg_latency_ms": 3245.26,
+    "read_requests_count": 462,
+    "read_p50_latency_ms": 67.77,
+    "read_p95_latency_ms": 583.17,
+    "write_requests_count": 620,
+    "write_p50_latency_ms": 6396.52,
+    "write_p95_latency_ms": 9305.42,
+    "initial_rss_mb": 301.74,
+    "peak_rss_mb": 376.18,
+    "final_rss_mb": 373.72,
+    "rss_net_growth_mb": 71.98,
     "peak_live_browsers": 2,
-    "peak_twin_browsers": 2,
+    "peak_twin_browsers": 1,
     "max_concurrent_browsers_per_pool": 2,
     "browser_cap_respected": true,
     "post_cooldown_chromium_count": 0,
     "mariadb_dual_balanced_final": true,
     "mariadb_final_counts": {
       "balanced": true,
-      "erp_total": 389,
-      "treasury_total": 389,
-      "erp_posted": 261,
-      "treasury_posted": 261,
+      "erp_total": 466,
+      "treasury_total": 466,
+      "erp_posted": 312,
+      "treasury_posted": 312,
       "erp_only_keys": [],
       "treasury_only_keys": [],
       "amount_mismatch": [],
@@ -46,26 +46,26 @@
       }
     },
     "cycles": {
-      "scenario_a": 130,
-      "scenario_b_suspend": 130,
-      "scenario_b_approve": 130,
-      "scenario_c": 128,
-      "read_probes": 384,
-      "total_requests": 902
+      "scenario_a": 156,
+      "scenario_b_suspend": 155,
+      "scenario_b_approve": 155,
+      "scenario_c": 154,
+      "read_probes": 462,
+      "total_requests": 1082
     }
   },
   "errors": [],
   "samples": [
     {
       "label": "t0_baseline",
-      "elapsed_sec": 1.8,
-      "timestamp": "2026-12-04T07:33:51.221384+00:00",
-      "server_rss_mb": 15.81,
-      "server_fds_or_handles": 664,
+      "elapsed_sec": 0.7,
+      "timestamp": "2026-12-09T08:42:22.170892+00:00",
+      "server_rss_mb": 301.74,
+      "server_fds_or_handles": 601,
       "live_chromium_processes": 0,
       "peak_browsers_live": 0,
       "peak_browsers_twin": 0,
-      "redis_ping_ms": 39.64,
+      "redis_ping_ms": 19.63,
       "mariadb_dual_balanced": true,
       "mariadb_counts": {
         "balanced": true,
@@ -89,26 +89,32 @@
     },
     {
       "label": "tick_1",
-      "elapsed_sec": 62.2,
-      "timestamp": "2026-12-04T07:34:51.646693+00:00",
-      "server_rss_mb": 336.73,
-      "server_fds_or_handles": 680,
+      "elapsed_sec": 61.3,
+      "timestamp": "2026-12-09T08:43:22.771606+00:00",
+      "server_rss_mb": 357.36,
+      "server_fds_or_handles": 670,
       "live_chromium_processes": 2,
       "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 7.93,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 6.64,
       "mariadb_dual_balanced": false,
       "mariadb_counts": {
         "balanced": false,
-        "erp_total": 12,
-        "treasury_total": 11,
-        "erp_posted": 10,
-        "treasury_posted": 9,
+        "erp_total": 13,
+        "treasury_total": 13,
+        "erp_posted": 11,
+        "treasury_posted": 10,
         "erp_only_keys": [
-          "SCN-C-CBAE7D"
+          "SCN-C-84FA25"
         ],
         "treasury_only_keys": [],
-        "amount_mismatch": [],
+        "amount_mismatch": [
+          {
+            "key": "SCN-C-CD0162",
+            "erp": 19200.0,
+            "treasury": 17280.0
+          }
+        ],
         "duplicate_keys": {
           "erp": [],
           "treasury": []
@@ -117,29 +123,28 @@
       "total_requests": 22,
       "error_count": 0,
       "error_rate_pct": 0.0,
-      "p50_latency_ms": 391.48,
-      "p95_latency_ms": 26619.66
+      "p50_latency_ms": 633.93,
+      "p95_latency_ms": 21298.83
     },
     {
       "label": "tick_2",
-      "elapsed_sec": 122.8,
-      "timestamp": "2026-12-04T07:35:52.161122+00:00",
-      "server_rss_mb": 321.36,
-      "server_fds_or_handles": 655,
-      "live_chromium_processes": 2,
+      "elapsed_sec": 121.9,
+      "timestamp": "2026-12-09T08:44:23.403321+00:00",
+      "server_rss_mb": 362.37,
+      "server_fds_or_handles": 664,
+      "live_chromium_processes": 1,
       "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 8.6,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 8.46,
       "mariadb_dual_balanced": false,
       "mariadb_counts": {
         "balanced": false,
-        "erp_total": 27,
-        "treasury_total": 25,
-        "erp_posted": 19,
-        "treasury_posted": 17,
+        "erp_total": 29,
+        "treasury_total": 28,
+        "erp_posted": 21,
+        "treasury_posted": 20,
         "erp_only_keys": [
-          "SCN-A-638CA4",
-          "SCN-A-9B116E"
+          "SCN-B-159BE2"
         ],
         "treasury_only_keys": [],
         "amount_mismatch": [],
@@ -148,29 +153,29 @@
           "treasury": []
         }
       },
-      "total_requests": 58,
+      "total_requests": 62,
       "error_count": 0,
       "error_rate_pct": 0.0,
-      "p50_latency_ms": 302.02,
-      "p95_latency_ms": 10997.29
+      "p50_latency_ms": 346.27,
+      "p95_latency_ms": 9576.53
     },
     {
       "label": "tick_3",
-      "elapsed_sec": 183.2,
-      "timestamp": "2026-12-04T07:36:52.638973+00:00",
-      "server_rss_mb": 323.46,
-      "server_fds_or_handles": 659,
+      "elapsed_sec": 182.8,
+      "timestamp": "2026-12-09T08:45:24.307102+00:00",
+      "server_rss_mb": 366.54,
+      "server_fds_or_handles": 701,
       "live_chromium_processes": 1,
       "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 7.43,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 29.25,
       "mariadb_dual_balanced": true,
       "mariadb_counts": {
         "balanced": true,
-        "erp_total": 39,
-        "treasury_total": 39,
-        "erp_posted": 27,
-        "treasury_posted": 27,
+        "erp_total": 43,
+        "treasury_total": 43,
+        "erp_posted": 29,
+        "treasury_posted": 29,
         "erp_only_keys": [],
         "treasury_only_keys": [],
         "amount_mismatch": [],
@@ -179,32 +184,31 @@
           "treasury": []
         }
       },
-      "total_requests": 90,
+      "total_requests": 100,
       "error_count": 0,
       "error_rate_pct": 0.0,
-      "p50_latency_ms": 314.21,
-      "p95_latency_ms": 10997.29
+      "p50_latency_ms": 358.54,
+      "p95_latency_ms": 9600.24
     },
     {
       "label": "tick_4",
-      "elapsed_sec": 243.8,
-      "timestamp": "2026-12-04T07:37:53.246427+00:00",
-      "server_rss_mb": 321.13,
-      "server_fds_or_handles": 655,
-      "live_chromium_processes": 1,
+      "elapsed_sec": 243.4,
+      "timestamp": "2026-12-09T08:46:24.886567+00:00",
+      "server_rss_mb": 361.26,
+      "server_fds_or_handles": 656,
+      "live_chromium_processes": 2,
       "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 9.13,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 7.51,
       "mariadb_dual_balanced": false,
       "mariadb_counts": {
         "balanced": false,
-        "erp_total": 53,
-        "treasury_total": 51,
-        "erp_posted": 37,
-        "treasury_posted": 35,
+        "erp_total": 60,
+        "treasury_total": 59,
+        "erp_posted": 42,
+        "treasury_posted": 41,
         "erp_only_keys": [
-          "SCN-B-970FDA",
-          "SCN-B-D98401"
+          "SCN-C-EA3894"
         ],
         "treasury_only_keys": [],
         "amount_mismatch": [],
@@ -213,29 +217,29 @@
           "treasury": []
         }
       },
-      "total_requests": 118,
+      "total_requests": 134,
       "error_count": 0,
       "error_rate_pct": 0.0,
-      "p50_latency_ms": 324.08,
-      "p95_latency_ms": 11377.71
+      "p50_latency_ms": 375.25,
+      "p95_latency_ms": 9570.59
     },
     {
       "label": "tick_5",
-      "elapsed_sec": 304.3,
-      "timestamp": "2026-12-04T07:38:53.751264+00:00",
-      "server_rss_mb": 322.57,
-      "server_fds_or_handles": 650,
+      "elapsed_sec": 303.9,
+      "timestamp": "2026-12-09T08:47:25.429116+00:00",
+      "server_rss_mb": 364.77,
+      "server_fds_or_handles": 668,
       "live_chromium_processes": 1,
       "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 8.43,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 24.34,
       "mariadb_dual_balanced": true,
       "mariadb_counts": {
         "balanced": true,
-        "erp_total": 65,
-        "treasury_total": 65,
-        "erp_posted": 45,
-        "treasury_posted": 45,
+        "erp_total": 76,
+        "treasury_total": 76,
+        "erp_posted": 52,
+        "treasury_posted": 52,
         "erp_only_keys": [],
         "treasury_only_keys": [],
         "amount_mismatch": [],
@@ -244,29 +248,29 @@
           "treasury": []
         }
       },
-      "total_requests": 148,
+      "total_requests": 175,
       "error_count": 0,
       "error_rate_pct": 0.0,
-      "p50_latency_ms": 331.74,
-      "p95_latency_ms": 11060.93
+      "p50_latency_ms": 366.96,
+      "p95_latency_ms": 9476.5
     },
     {
       "label": "tick_6",
-      "elapsed_sec": 364.9,
-      "timestamp": "2026-12-04T07:39:54.327633+00:00",
-      "server_rss_mb": 329.58,
-      "server_fds_or_handles": 689,
-      "live_chromium_processes": 2,
+      "elapsed_sec": 364.5,
+      "timestamp": "2026-12-09T08:48:26.017931+00:00",
+      "server_rss_mb": 370.85,
+      "server_fds_or_handles": 673,
+      "live_chromium_processes": 1,
       "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 9.32,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 21.15,
       "mariadb_dual_balanced": true,
       "mariadb_counts": {
         "balanced": true,
-        "erp_total": 77,
-        "treasury_total": 77,
-        "erp_posted": 53,
-        "treasury_posted": 53,
+        "erp_total": 92,
+        "treasury_total": 92,
+        "erp_posted": 62,
+        "treasury_posted": 62,
         "erp_only_keys": [],
         "treasury_only_keys": [],
         "amount_mismatch": [],
@@ -275,62 +279,31 @@
           "treasury": []
         }
       },
-      "total_requests": 176,
+      "total_requests": 214,
       "error_count": 0,
       "error_rate_pct": 0.0,
-      "p50_latency_ms": 332.13,
-      "p95_latency_ms": 11377.71
+      "p50_latency_ms": 375.25,
+      "p95_latency_ms": 9212.74
     },
     {
       "label": "tick_7",
-      "elapsed_sec": 425.5,
-      "timestamp": "2026-12-04T07:40:54.932334+00:00",
-      "server_rss_mb": 328.73,
-      "server_fds_or_handles": 677,
-      "live_chromium_processes": 1,
+      "elapsed_sec": 425.1,
+      "timestamp": "2026-12-09T08:49:26.607394+00:00",
+      "server_rss_mb": 375.59,
+      "server_fds_or_handles": 692,
+      "live_chromium_processes": 3,
       "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 13.03,
-      "mariadb_dual_balanced": true,
-      "mariadb_counts": {
-        "balanced": true,
-        "erp_total": 89,
-        "treasury_total": 89,
-        "erp_posted": 61,
-        "treasury_posted": 61,
-        "erp_only_keys": [],
-        "treasury_only_keys": [],
-        "amount_mismatch": [],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 203,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 342.05,
-      "p95_latency_ms": 11634.05
-    },
-    {
-      "label": "tick_8",
-      "elapsed_sec": 486.1,
-      "timestamp": "2026-12-04T07:41:55.514441+00:00",
-      "server_rss_mb": 327.96,
-      "server_fds_or_handles": 668,
-      "live_chromium_processes": 2,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 26.7,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 30.24,
       "mariadb_dual_balanced": false,
       "mariadb_counts": {
         "balanced": false,
-        "erp_total": 102,
-        "treasury_total": 101,
-        "erp_posted": 70,
-        "treasury_posted": 69,
+        "erp_total": 108,
+        "treasury_total": 108,
+        "erp_posted": 74,
+        "treasury_posted": 73,
         "erp_only_keys": [
-          "SCN-C-B6FF59"
+          "SCN-C-1DB0B4"
         ],
         "treasury_only_keys": [],
         "amount_mismatch": [],
@@ -339,245 +312,164 @@
           "treasury": []
         }
       },
-      "total_requests": 232,
+      "total_requests": 246,
       "error_count": 0,
       "error_rate_pct": 0.0,
-      "p50_latency_ms": 353.1,
-      "p95_latency_ms": 11830.42
+      "p50_latency_ms": 378.81,
+      "p95_latency_ms": 9202.4
+    },
+    {
+      "label": "tick_8",
+      "elapsed_sec": 485.8,
+      "timestamp": "2026-12-09T08:50:27.286865+00:00",
+      "server_rss_mb": 362.61,
+      "server_fds_or_handles": 656,
+      "live_chromium_processes": 3,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 7.29,
+      "mariadb_dual_balanced": true,
+      "mariadb_counts": {
+        "balanced": true,
+        "erp_total": 124,
+        "treasury_total": 124,
+        "erp_posted": 84,
+        "treasury_posted": 84,
+        "erp_only_keys": [],
+        "treasury_only_keys": [],
+        "amount_mismatch": [],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 286,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 381.17,
+      "p95_latency_ms": 9103.5
     },
     {
       "label": "tick_9",
       "elapsed_sec": 546.7,
-      "timestamp": "2026-12-04T07:42:56.096051+00:00",
-      "server_rss_mb": 324.72,
-      "server_fds_or_handles": 676,
-      "live_chromium_processes": 2,
+      "timestamp": "2026-12-09T08:51:28.175149+00:00",
+      "server_rss_mb": 365.29,
+      "server_fds_or_handles": 658,
+      "live_chromium_processes": 0,
       "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 24.19,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 21.98,
       "mariadb_dual_balanced": false,
       "mariadb_counts": {
         "balanced": false,
-        "erp_total": 115,
-        "treasury_total": 115,
-        "erp_posted": 79,
-        "treasury_posted": 78,
+        "erp_total": 140,
+        "treasury_total": 139,
+        "erp_posted": 94,
+        "treasury_posted": 93,
         "erp_only_keys": [
-          "SCN-C-EF72CB"
+          "SCN-A-B24C60"
         ],
         "treasury_only_keys": [],
-        "amount_mismatch": [
-          {
-            "key": "SCN-C-C6BFF7",
-            "erp": 19200.0,
-            "treasury": 17280.0
-          }
-        ],
+        "amount_mismatch": [],
         "duplicate_keys": {
           "erp": [],
           "treasury": []
         }
       },
-      "total_requests": 260,
+      "total_requests": 323,
       "error_count": 0,
       "error_rate_pct": 0.0,
-      "p50_latency_ms": 342.42,
-      "p95_latency_ms": 11634.05
+      "p50_latency_ms": 388.69,
+      "p95_latency_ms": 9103.5
     },
     {
       "label": "tick_10",
-      "elapsed_sec": 607.2,
-      "timestamp": "2026-12-04T07:43:56.651274+00:00",
-      "server_rss_mb": 323.0,
-      "server_fds_or_handles": 683,
-      "live_chromium_processes": 1,
+      "elapsed_sec": 607.4,
+      "timestamp": "2026-12-09T08:52:28.843799+00:00",
+      "server_rss_mb": 369.91,
+      "server_fds_or_handles": 681,
+      "live_chromium_processes": 2,
       "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 9.31,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 29.27,
       "mariadb_dual_balanced": false,
       "mariadb_counts": {
         "balanced": false,
-        "erp_total": 128,
-        "treasury_total": 127,
-        "erp_posted": 86,
-        "treasury_posted": 85,
-        "erp_only_keys": [
-          "SCN-A-1E8BBE"
-        ],
+        "erp_total": 156,
+        "treasury_total": 156,
+        "erp_posted": 106,
+        "treasury_posted": 106,
+        "erp_only_keys": [],
         "treasury_only_keys": [],
-        "amount_mismatch": [],
+        "amount_mismatch": [
+          {
+            "key": "SCN-C-094B5C",
+            "erp": 19200.0,
+            "treasury": 17280.0
+          }
+        ],
         "duplicate_keys": {
           "erp": [],
           "treasury": []
         }
       },
-      "total_requests": 296,
+      "total_requests": 358,
       "error_count": 0,
       "error_rate_pct": 0.0,
-      "p50_latency_ms": 342.42,
-      "p95_latency_ms": 11696.8
+      "p50_latency_ms": 398.4,
+      "p95_latency_ms": 9085.08
     },
     {
       "label": "tick_11",
-      "elapsed_sec": 668.1,
-      "timestamp": "2026-12-04T07:44:57.532162+00:00",
-      "server_rss_mb": 314.98,
-      "server_fds_or_handles": 661,
+      "elapsed_sec": 667.8,
+      "timestamp": "2026-12-09T08:53:29.334170+00:00",
+      "server_rss_mb": 364.39,
+      "server_fds_or_handles": 654,
       "live_chromium_processes": 1,
       "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 15.05,
-      "mariadb_dual_balanced": false,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 7.68,
+      "mariadb_dual_balanced": true,
       "mariadb_counts": {
-        "balanced": false,
-        "erp_total": 139,
-        "treasury_total": 139,
-        "erp_posted": 95,
-        "treasury_posted": 94,
-        "erp_only_keys": [
-          "SCN-C-395E02"
-        ],
+        "balanced": true,
+        "erp_total": 172,
+        "treasury_total": 172,
+        "erp_posted": 116,
+        "treasury_posted": 116,
+        "erp_only_keys": [],
         "treasury_only_keys": [],
-        "amount_mismatch": [
-          {
-            "key": "SCN-C-8C278D",
-            "erp": 19200.0,
-            "treasury": 17280.0
-          }
-        ],
+        "amount_mismatch": [],
         "duplicate_keys": {
           "erp": [],
           "treasury": []
         }
       },
-      "total_requests": 316,
+      "total_requests": 398,
       "error_count": 0,
       "error_rate_pct": 0.0,
-      "p50_latency_ms": 353.1,
-      "p95_latency_ms": 11720.44
+      "p50_latency_ms": 397.48,
+      "p95_latency_ms": 8996.72
     },
     {
       "label": "tick_12",
-      "elapsed_sec": 729.1,
-      "timestamp": "2026-12-04T07:45:58.484831+00:00",
-      "server_rss_mb": 326.39,
-      "server_fds_or_handles": 695,
-      "live_chromium_processes": 1,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 24.77,
-      "mariadb_dual_balanced": false,
-      "mariadb_counts": {
-        "balanced": false,
-        "erp_total": 151,
-        "treasury_total": 150,
-        "erp_posted": 103,
-        "treasury_posted": 102,
-        "erp_only_keys": [
-          "SCN-C-51DB0E"
-        ],
-        "treasury_only_keys": [],
-        "amount_mismatch": [
-          {
-            "key": "SCN-C-A57E4E",
-            "erp": 19200.0,
-            "treasury": 17280.0
-          }
-        ],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 344,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 359.31,
-      "p95_latency_ms": 11830.42
-    },
-    {
-      "label": "tick_13",
-      "elapsed_sec": 790.1,
-      "timestamp": "2026-12-04T07:46:59.466527+00:00",
-      "server_rss_mb": 322.02,
-      "server_fds_or_handles": 689,
-      "live_chromium_processes": 1,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 26.37,
-      "mariadb_dual_balanced": true,
-      "mariadb_counts": {
-        "balanced": true,
-        "erp_total": 163,
-        "treasury_total": 163,
-        "erp_posted": 109,
-        "treasury_posted": 109,
-        "erp_only_keys": [],
-        "treasury_only_keys": [],
-        "amount_mismatch": [],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 377,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 360.05,
-      "p95_latency_ms": 11996.42
-    },
-    {
-      "label": "tick_14",
-      "elapsed_sec": 850.8,
-      "timestamp": "2026-12-04T07:48:00.160793+00:00",
-      "server_rss_mb": 317.17,
+      "elapsed_sec": 728.4,
+      "timestamp": "2026-12-09T08:54:29.907633+00:00",
+      "server_rss_mb": 368.41,
       "server_fds_or_handles": 661,
       "live_chromium_processes": 1,
       "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 31.49,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 19.12,
       "mariadb_dual_balanced": false,
       "mariadb_counts": {
         "balanced": false,
-        "erp_total": 177,
-        "treasury_total": 175,
-        "erp_posted": 119,
-        "treasury_posted": 117,
-        "erp_only_keys": [
-          "SCN-A-394D97",
-          "SCN-A-62CC89"
-        ],
-        "treasury_only_keys": [],
-        "amount_mismatch": [],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 408,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 360.05,
-      "p95_latency_ms": 11830.42
-    },
-    {
-      "label": "tick_15",
-      "elapsed_sec": 911.6,
-      "timestamp": "2026-12-04T07:49:01.048452+00:00",
-      "server_rss_mb": 189.52,
-      "server_fds_or_handles": 708,
-      "live_chromium_processes": 2,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 22.62,
-      "mariadb_dual_balanced": true,
-      "mariadb_counts": {
-        "balanced": true,
-        "erp_total": 187,
+        "erp_total": 188,
         "treasury_total": 187,
-        "erp_posted": 125,
+        "erp_posted": 126,
         "treasury_posted": 125,
-        "erp_only_keys": [],
+        "erp_only_keys": [
+          "SCN-A-298A97"
+        ],
         "treasury_only_keys": [],
         "amount_mismatch": [],
         "duplicate_keys": {
@@ -588,193 +480,129 @@
       "total_requests": 436,
       "error_count": 0,
       "error_rate_pct": 0.0,
-      "p50_latency_ms": 360.05,
-      "p95_latency_ms": 11908.42
+      "p50_latency_ms": 398.6,
+      "p95_latency_ms": 8919.18
+    },
+    {
+      "label": "tick_13",
+      "elapsed_sec": 789.1,
+      "timestamp": "2026-12-09T08:55:30.567710+00:00",
+      "server_rss_mb": 373.31,
+      "server_fds_or_handles": 688,
+      "live_chromium_processes": 2,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 28.59,
+      "mariadb_dual_balanced": false,
+      "mariadb_counts": {
+        "balanced": false,
+        "erp_total": 205,
+        "treasury_total": 204,
+        "erp_posted": 139,
+        "treasury_posted": 137,
+        "erp_only_keys": [
+          "SCN-C-1C314E",
+          "SCN-C-5E3F7A"
+        ],
+        "treasury_only_keys": [],
+        "amount_mismatch": [],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 470,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 401.27,
+      "p95_latency_ms": 8916.85
+    },
+    {
+      "label": "tick_14",
+      "elapsed_sec": 849.7,
+      "timestamp": "2026-12-09T08:56:31.174720+00:00",
+      "server_rss_mb": 371.82,
+      "server_fds_or_handles": 694,
+      "live_chromium_processes": 1,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 26.81,
+      "mariadb_dual_balanced": false,
+      "mariadb_counts": {
+        "balanced": false,
+        "erp_total": 221,
+        "treasury_total": 220,
+        "erp_posted": 149,
+        "treasury_posted": 148,
+        "erp_only_keys": [
+          "SCN-B-C2D2C3"
+        ],
+        "treasury_only_keys": [],
+        "amount_mismatch": [],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 511,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 401.27,
+      "p95_latency_ms": 8915.79
+    },
+    {
+      "label": "tick_15",
+      "elapsed_sec": 910.4,
+      "timestamp": "2026-12-09T08:57:31.838536+00:00",
+      "server_rss_mb": 372.79,
+      "server_fds_or_handles": 707,
+      "live_chromium_processes": 1,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 6.71,
+      "mariadb_dual_balanced": true,
+      "mariadb_counts": {
+        "balanced": true,
+        "erp_total": 236,
+        "treasury_total": 236,
+        "erp_posted": 158,
+        "treasury_posted": 158,
+        "erp_only_keys": [],
+        "treasury_only_keys": [],
+        "amount_mismatch": [],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 548,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 398.4,
+      "p95_latency_ms": 8915.79
     },
     {
       "label": "tick_16",
-      "elapsed_sec": 972.2,
-      "timestamp": "2026-12-04T07:50:01.649703+00:00",
-      "server_rss_mb": 317.19,
-      "server_fds_or_handles": 670,
-      "live_chromium_processes": 2,
+      "elapsed_sec": 971.0,
+      "timestamp": "2026-12-09T08:58:32.512173+00:00",
+      "server_rss_mb": 364.83,
+      "server_fds_or_handles": 664,
+      "live_chromium_processes": 1,
       "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 9.03,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 11.07,
       "mariadb_dual_balanced": false,
       "mariadb_counts": {
         "balanced": false,
-        "erp_total": 203,
-        "treasury_total": 201,
-        "erp_posted": 137,
-        "treasury_posted": 135,
-        "erp_only_keys": [
-          "SCN-B-2BD455",
-          "SCN-B-E222FE"
-        ],
-        "treasury_only_keys": [],
-        "amount_mismatch": [],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 468,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 360.33,
-      "p95_latency_ms": 11720.44
-    },
-    {
-      "label": "tick_17",
-      "elapsed_sec": 1032.7,
-      "timestamp": "2026-12-04T07:51:02.141903+00:00",
-      "server_rss_mb": 314.83,
-      "server_fds_or_handles": 667,
-      "live_chromium_processes": 0,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 17.34,
-      "mariadb_dual_balanced": true,
-      "mariadb_counts": {
-        "balanced": true,
-        "erp_total": 215,
-        "treasury_total": 215,
-        "erp_posted": 145,
-        "treasury_posted": 145,
+        "erp_total": 252,
+        "treasury_total": 252,
+        "erp_posted": 170,
+        "treasury_posted": 170,
         "erp_only_keys": [],
-        "treasury_only_keys": [],
-        "amount_mismatch": [],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 498,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 363.59,
-      "p95_latency_ms": 11696.8
-    },
-    {
-      "label": "tick_18",
-      "elapsed_sec": 1093.2,
-      "timestamp": "2026-12-04T07:52:02.633016+00:00",
-      "server_rss_mb": 319.11,
-      "server_fds_or_handles": 700,
-      "live_chromium_processes": 1,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 25.25,
-      "mariadb_dual_balanced": false,
-      "mariadb_counts": {
-        "balanced": false,
-        "erp_total": 229,
-        "treasury_total": 229,
-        "erp_posted": 154,
-        "treasury_posted": 153,
-        "erp_only_keys": [
-          "SCN-C-D1CDD0"
-        ],
-        "treasury_only_keys": [],
-        "amount_mismatch": [],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 530,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 363.59,
-      "p95_latency_ms": 11574.15
-    },
-    {
-      "label": "tick_19",
-      "elapsed_sec": 1153.9,
-      "timestamp": "2026-12-04T07:53:03.348356+00:00",
-      "server_rss_mb": 316.61,
-      "server_fds_or_handles": 659,
-      "live_chromium_processes": 1,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 28.08,
-      "mariadb_dual_balanced": true,
-      "mariadb_counts": {
-        "balanced": true,
-        "erp_total": 243,
-        "treasury_total": 243,
-        "erp_posted": 163,
-        "treasury_posted": 163,
-        "erp_only_keys": [],
-        "treasury_only_keys": [],
-        "amount_mismatch": [],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 564,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 371.57,
-      "p95_latency_ms": 11500.75
-    },
-    {
-      "label": "tick_20",
-      "elapsed_sec": 1214.7,
-      "timestamp": "2026-12-04T07:54:04.072671+00:00",
-      "server_rss_mb": 321.66,
-      "server_fds_or_handles": 680,
-      "live_chromium_processes": 1,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 25.63,
-      "mariadb_dual_balanced": true,
-      "mariadb_counts": {
-        "balanced": true,
-        "erp_total": 257,
-        "treasury_total": 257,
-        "erp_posted": 173,
-        "treasury_posted": 173,
-        "erp_only_keys": [],
-        "treasury_only_keys": [],
-        "amount_mismatch": [],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 594,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 374.79,
-      "p95_latency_ms": 11523.77
-    },
-    {
-      "label": "tick_21",
-      "elapsed_sec": 1275.4,
-      "timestamp": "2026-12-04T07:55:04.774784+00:00",
-      "server_rss_mb": 326.98,
-      "server_fds_or_handles": 700,
-      "live_chromium_processes": 1,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 33.37,
-      "mariadb_dual_balanced": false,
-      "mariadb_counts": {
-        "balanced": false,
-        "erp_total": 271,
-        "treasury_total": 270,
-        "erp_posted": 183,
-        "treasury_posted": 182,
-        "erp_only_keys": [
-          "SCN-C-E4DE37"
-        ],
         "treasury_only_keys": [],
         "amount_mismatch": [
           {
-            "key": "SCN-C-56512D",
+            "key": "SCN-C-CF1BB3",
             "erp": 19200.0,
             "treasury": 17280.0
           }
@@ -784,320 +612,200 @@
           "treasury": []
         }
       },
-      "total_requests": 624,
+      "total_requests": 582,
       "error_count": 0,
       "error_rate_pct": 0.0,
-      "p50_latency_ms": 375.91,
-      "p95_latency_ms": 11482.75
+      "p50_latency_ms": 398.6,
+      "p95_latency_ms": 8915.79
+    },
+    {
+      "label": "tick_17",
+      "elapsed_sec": 1031.7,
+      "timestamp": "2026-12-09T08:59:33.164214+00:00",
+      "server_rss_mb": 372.23,
+      "server_fds_or_handles": 676,
+      "live_chromium_processes": 2,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 7.26,
+      "mariadb_dual_balanced": false,
+      "mariadb_counts": {
+        "balanced": false,
+        "erp_total": 268,
+        "treasury_total": 266,
+        "erp_posted": 180,
+        "treasury_posted": 178,
+        "erp_only_keys": [
+          "SCN-A-3042DA",
+          "SCN-B-F98FFB"
+        ],
+        "treasury_only_keys": [],
+        "amount_mismatch": [],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 620,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 406.09,
+      "p95_latency_ms": 8919.18
+    },
+    {
+      "label": "tick_18",
+      "elapsed_sec": 1092.6,
+      "timestamp": "2026-12-09T09:00:34.135449+00:00",
+      "server_rss_mb": 374.55,
+      "server_fds_or_handles": 692,
+      "live_chromium_processes": 2,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 22.54,
+      "mariadb_dual_balanced": false,
+      "mariadb_counts": {
+        "balanced": false,
+        "erp_total": 283,
+        "treasury_total": 283,
+        "erp_posted": 190,
+        "treasury_posted": 190,
+        "erp_only_keys": [],
+        "treasury_only_keys": [],
+        "amount_mismatch": [
+          {
+            "key": "SCN-C-6B689B",
+            "erp": 19200.0,
+            "treasury": 17280.0
+          }
+        ],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 656,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 417.28,
+      "p95_latency_ms": 8919.18
+    },
+    {
+      "label": "tick_19",
+      "elapsed_sec": 1153.2,
+      "timestamp": "2026-12-09T09:01:34.695942+00:00",
+      "server_rss_mb": 366.41,
+      "server_fds_or_handles": 660,
+      "live_chromium_processes": 2,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 6.79,
+      "mariadb_dual_balanced": false,
+      "mariadb_counts": {
+        "balanced": false,
+        "erp_total": 300,
+        "treasury_total": 299,
+        "erp_posted": 202,
+        "treasury_posted": 201,
+        "erp_only_keys": [
+          "SCN-C-90BDB7"
+        ],
+        "treasury_only_keys": [],
+        "amount_mismatch": [],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 693,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 422.31,
+      "p95_latency_ms": 8915.79
+    },
+    {
+      "label": "tick_20",
+      "elapsed_sec": 1213.8,
+      "timestamp": "2026-12-09T09:02:35.332486+00:00",
+      "server_rss_mb": 372.33,
+      "server_fds_or_handles": 696,
+      "live_chromium_processes": 1,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 17.55,
+      "mariadb_dual_balanced": false,
+      "mariadb_counts": {
+        "balanced": false,
+        "erp_total": 315,
+        "treasury_total": 314,
+        "erp_posted": 211,
+        "treasury_posted": 210,
+        "erp_only_keys": [
+          "SCN-A-5A8830"
+        ],
+        "treasury_only_keys": [],
+        "amount_mismatch": [],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 732,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 424.37,
+      "p95_latency_ms": 8915.79
+    },
+    {
+      "label": "tick_21",
+      "elapsed_sec": 1274.9,
+      "timestamp": "2026-12-09T09:03:36.354905+00:00",
+      "server_rss_mb": 376.18,
+      "server_fds_or_handles": 697,
+      "live_chromium_processes": 2,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 18.27,
+      "mariadb_dual_balanced": false,
+      "mariadb_counts": {
+        "balanced": false,
+        "erp_total": 331,
+        "treasury_total": 330,
+        "erp_posted": 223,
+        "treasury_posted": 221,
+        "erp_only_keys": [
+          "SCN-C-916C59",
+          "SCN-C-DEC070"
+        ],
+        "treasury_only_keys": [],
+        "amount_mismatch": [],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 764,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 424.83,
+      "p95_latency_ms": 8912.34
     },
     {
       "label": "tick_22",
-      "elapsed_sec": 1336.2,
-      "timestamp": "2026-12-04T07:56:05.630664+00:00",
-      "server_rss_mb": 314.66,
-      "server_fds_or_handles": 666,
-      "live_chromium_processes": 1,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 33.22,
-      "mariadb_dual_balanced": true,
-      "mariadb_counts": {
-        "balanced": true,
-        "erp_total": 283,
-        "treasury_total": 283,
-        "erp_posted": 189,
-        "treasury_posted": 189,
-        "erp_only_keys": [],
-        "treasury_only_keys": [],
-        "amount_mismatch": [],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 657,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 376.44,
-      "p95_latency_ms": 11482.75
-    },
-    {
-      "label": "tick_23",
-      "elapsed_sec": 1396.8,
-      "timestamp": "2026-12-04T07:57:06.220872+00:00",
-      "server_rss_mb": 321.0,
-      "server_fds_or_handles": 676,
-      "live_chromium_processes": 1,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 29.65,
-      "mariadb_dual_balanced": true,
-      "mariadb_counts": {
-        "balanced": true,
-        "erp_total": 297,
-        "treasury_total": 297,
-        "erp_posted": 199,
-        "treasury_posted": 199,
-        "erp_only_keys": [],
-        "treasury_only_keys": [],
-        "amount_mismatch": [],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 690,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 376.04,
-      "p95_latency_ms": 11453.95
-    },
-    {
-      "label": "tick_24",
-      "elapsed_sec": 1457.4,
-      "timestamp": "2026-12-04T07:58:06.837708+00:00",
-      "server_rss_mb": 320.92,
-      "server_fds_or_handles": 699,
-      "live_chromium_processes": 2,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 22.02,
-      "mariadb_dual_balanced": true,
-      "mariadb_counts": {
-        "balanced": true,
-        "erp_total": 311,
-        "treasury_total": 311,
-        "erp_posted": 209,
-        "treasury_posted": 209,
-        "erp_only_keys": [],
-        "treasury_only_keys": [],
-        "amount_mismatch": [],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 720,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 377.32,
-      "p95_latency_ms": 11421.64
-    },
-    {
-      "label": "tick_25",
-      "elapsed_sec": 1518.3,
-      "timestamp": "2026-12-04T07:59:07.656767+00:00",
-      "server_rss_mb": 316.63,
-      "server_fds_or_handles": 657,
-      "live_chromium_processes": 1,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 17.6,
-      "mariadb_dual_balanced": false,
-      "mariadb_counts": {
-        "balanced": false,
-        "erp_total": 325,
-        "treasury_total": 323,
-        "erp_posted": 219,
-        "treasury_posted": 217,
-        "erp_only_keys": [
-          "SCN-C-B4C1C4",
-          "SCN-C-CE338A"
-        ],
-        "treasury_only_keys": [],
-        "amount_mismatch": [],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 750,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 380.01,
-      "p95_latency_ms": 11386.06
-    },
-    {
-      "label": "tick_26",
-      "elapsed_sec": 1579.1,
-      "timestamp": "2026-12-04T08:00:08.455415+00:00",
-      "server_rss_mb": 321.73,
-      "server_fds_or_handles": 680,
-      "live_chromium_processes": 1,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 17.09,
-      "mariadb_dual_balanced": false,
-      "mariadb_counts": {
-        "balanced": false,
-        "erp_total": 338,
-        "treasury_total": 337,
-        "erp_posted": 226,
-        "treasury_posted": 225,
-        "erp_only_keys": [
-          "SCN-A-3A6D14"
-        ],
-        "treasury_only_keys": [],
-        "amount_mismatch": [],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 786,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 382.68,
-      "p95_latency_ms": 11377.71
-    },
-    {
-      "label": "tick_27",
-      "elapsed_sec": 1639.6,
-      "timestamp": "2026-12-04T08:01:09.053512+00:00",
-      "server_rss_mb": 323.79,
-      "server_fds_or_handles": 674,
-      "live_chromium_processes": 1,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 16.87,
-      "mariadb_dual_balanced": false,
-      "mariadb_counts": {
-        "balanced": false,
-        "erp_total": 353,
-        "treasury_total": 352,
-        "erp_posted": 237,
-        "treasury_posted": 236,
-        "erp_only_keys": [
-          "SCN-B-A7E43E"
-        ],
-        "treasury_only_keys": [],
-        "amount_mismatch": [],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 818,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 384.06,
-      "p95_latency_ms": 11377.71
-    },
-    {
-      "label": "tick_28",
-      "elapsed_sec": 1700.4,
-      "timestamp": "2026-12-04T08:02:09.757018+00:00",
-      "server_rss_mb": 326.59,
-      "server_fds_or_handles": 700,
-      "live_chromium_processes": 1,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 17.16,
-      "mariadb_dual_balanced": false,
-      "mariadb_counts": {
-        "balanced": false,
-        "erp_total": 366,
-        "treasury_total": 365,
-        "erp_posted": 246,
-        "treasury_posted": 245,
-        "erp_only_keys": [
-          "SCN-C-DFD1A3"
-        ],
-        "treasury_only_keys": [],
-        "amount_mismatch": [],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 848,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 387.23,
-      "p95_latency_ms": 11354.24
-    },
-    {
-      "label": "tick_29",
-      "elapsed_sec": 1760.9,
-      "timestamp": "2026-12-04T08:03:10.345803+00:00",
-      "server_rss_mb": 313.18,
-      "server_fds_or_handles": 679,
-      "live_chromium_processes": 0,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 6.33,
-      "mariadb_dual_balanced": true,
-      "mariadb_counts": {
-        "balanced": true,
-        "erp_total": 379,
-        "treasury_total": 379,
-        "erp_posted": 253,
-        "treasury_posted": 253,
-        "erp_only_keys": [],
-        "treasury_only_keys": [],
-        "amount_mismatch": [],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 883,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 390.14,
-      "p95_latency_ms": 11354.24
-    },
-    {
-      "label": "tick_30",
-      "elapsed_sec": 1800.7,
-      "timestamp": "2026-12-04T08:03:50.083236+00:00",
-      "server_rss_mb": 321.22,
-      "server_fds_or_handles": 672,
-      "live_chromium_processes": 2,
-      "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 25.04,
-      "mariadb_dual_balanced": false,
-      "mariadb_counts": {
-        "balanced": false,
-        "erp_total": 389,
-        "treasury_total": 387,
-        "erp_posted": 261,
-        "treasury_posted": 259,
-        "erp_only_keys": [
-          "SCN-B-86EDC5",
-          "SCN-B-9ACAFB"
-        ],
-        "treasury_only_keys": [],
-        "amount_mismatch": [],
-        "duplicate_keys": {
-          "erp": [],
-          "treasury": []
-        }
-      },
-      "total_requests": 902,
-      "error_count": 0,
-      "error_rate_pct": 0.0,
-      "p50_latency_ms": 390.17,
-      "p95_latency_ms": 11354.24
-    },
-    {
-      "label": "post_cooldown",
-      "elapsed_sec": 1819.4,
-      "timestamp": "2026-12-04T08:04:08.814518+00:00",
-      "server_rss_mb": 322.21,
+      "elapsed_sec": 1335.4,
+      "timestamp": "2026-12-09T09:04:36.918220+00:00",
+      "server_rss_mb": 371.83,
       "server_fds_or_handles": 678,
       "live_chromium_processes": 0,
       "peak_browsers_live": 2,
-      "peak_browsers_twin": 2,
-      "redis_ping_ms": 18.83,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 15.49,
       "mariadb_dual_balanced": true,
       "mariadb_counts": {
         "balanced": true,
-        "erp_total": 389,
-        "treasury_total": 389,
-        "erp_posted": 261,
-        "treasury_posted": 261,
+        "erp_total": 346,
+        "treasury_total": 346,
+        "erp_posted": 232,
+        "treasury_posted": 232,
         "erp_only_keys": [],
         "treasury_only_keys": [],
         "amount_mismatch": [],
@@ -1106,11 +814,309 @@
           "treasury": []
         }
       },
-      "total_requests": 902,
+      "total_requests": 805,
       "error_count": 0,
       "error_rate_pct": 0.0,
-      "p50_latency_ms": 390.44,
-      "p95_latency_ms": 11354.24
+      "p50_latency_ms": 427.83,
+      "p95_latency_ms": 8909.75
+    },
+    {
+      "label": "tick_23",
+      "elapsed_sec": 1396.0,
+      "timestamp": "2026-12-09T09:05:37.468528+00:00",
+      "server_rss_mb": 356.09,
+      "server_fds_or_handles": 656,
+      "live_chromium_processes": 1,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 22.71,
+      "mariadb_dual_balanced": false,
+      "mariadb_counts": {
+        "balanced": false,
+        "erp_total": 361,
+        "treasury_total": 360,
+        "erp_posted": 242,
+        "treasury_posted": 241,
+        "erp_only_keys": [
+          "SCN-C-38AF80"
+        ],
+        "treasury_only_keys": [],
+        "amount_mismatch": [],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 838,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 428.73,
+      "p95_latency_ms": 8915.79
+    },
+    {
+      "label": "tick_24",
+      "elapsed_sec": 1456.7,
+      "timestamp": "2026-12-09T09:06:38.191231+00:00",
+      "server_rss_mb": 371.42,
+      "server_fds_or_handles": 677,
+      "live_chromium_processes": 1,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 6.69,
+      "mariadb_dual_balanced": true,
+      "mariadb_counts": {
+        "balanced": true,
+        "erp_total": 376,
+        "treasury_total": 376,
+        "erp_posted": 252,
+        "treasury_posted": 252,
+        "erp_only_keys": [],
+        "treasury_only_keys": [],
+        "amount_mismatch": [],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 875,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 431.59,
+      "p95_latency_ms": 8915.79
+    },
+    {
+      "label": "tick_25",
+      "elapsed_sec": 1517.3,
+      "timestamp": "2026-12-09T09:07:38.749428+00:00",
+      "server_rss_mb": 375.21,
+      "server_fds_or_handles": 694,
+      "live_chromium_processes": 2,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 8.6,
+      "mariadb_dual_balanced": false,
+      "mariadb_counts": {
+        "balanced": false,
+        "erp_total": 392,
+        "treasury_total": 391,
+        "erp_posted": 263,
+        "treasury_posted": 261,
+        "erp_only_keys": [
+          "SCN-A-2260FF",
+          "SCN-C-C51933"
+        ],
+        "treasury_only_keys": [],
+        "amount_mismatch": [],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 908,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 431.59,
+      "p95_latency_ms": 8915.79
+    },
+    {
+      "label": "tick_26",
+      "elapsed_sec": 1578.0,
+      "timestamp": "2026-12-09T09:08:39.473376+00:00",
+      "server_rss_mb": 367.77,
+      "server_fds_or_handles": 664,
+      "live_chromium_processes": 2,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 25.22,
+      "mariadb_dual_balanced": false,
+      "mariadb_counts": {
+        "balanced": false,
+        "erp_total": 408,
+        "treasury_total": 407,
+        "erp_posted": 274,
+        "treasury_posted": 273,
+        "erp_only_keys": [
+          "SCN-C-5688BF"
+        ],
+        "treasury_only_keys": [],
+        "amount_mismatch": [],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 945,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 432.19,
+      "p95_latency_ms": 8912.34
+    },
+    {
+      "label": "tick_27",
+      "elapsed_sec": 1638.6,
+      "timestamp": "2026-12-09T09:09:40.127212+00:00",
+      "server_rss_mb": 361.88,
+      "server_fds_or_handles": 654,
+      "live_chromium_processes": 1,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 21.59,
+      "mariadb_dual_balanced": false,
+      "mariadb_counts": {
+        "balanced": false,
+        "erp_total": 424,
+        "treasury_total": 423,
+        "erp_posted": 284,
+        "treasury_posted": 283,
+        "erp_only_keys": [
+          "SCN-B-C7608E"
+        ],
+        "treasury_only_keys": [],
+        "amount_mismatch": [],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 984,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 432.19,
+      "p95_latency_ms": 8909.75
+    },
+    {
+      "label": "tick_28",
+      "elapsed_sec": 1699.2,
+      "timestamp": "2026-12-09T09:10:40.683419+00:00",
+      "server_rss_mb": 372.28,
+      "server_fds_or_handles": 672,
+      "live_chromium_processes": 0,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 6.59,
+      "mariadb_dual_balanced": false,
+      "mariadb_counts": {
+        "balanced": false,
+        "erp_total": 439,
+        "treasury_total": 439,
+        "erp_posted": 294,
+        "treasury_posted": 294,
+        "erp_only_keys": [],
+        "treasury_only_keys": [],
+        "amount_mismatch": [
+          {
+            "key": "SCN-C-901EFC",
+            "erp": 19200.0,
+            "treasury": 17280.0
+          }
+        ],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 1020,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 436.36,
+      "p95_latency_ms": 8912.34
+    },
+    {
+      "label": "tick_29",
+      "elapsed_sec": 1759.8,
+      "timestamp": "2026-12-09T09:11:41.282602+00:00",
+      "server_rss_mb": 370.51,
+      "server_fds_or_handles": 655,
+      "live_chromium_processes": 1,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 26.7,
+      "mariadb_dual_balanced": false,
+      "mariadb_counts": {
+        "balanced": false,
+        "erp_total": 455,
+        "treasury_total": 454,
+        "erp_posted": 305,
+        "treasury_posted": 304,
+        "erp_only_keys": [
+          "SCN-B-44662E"
+        ],
+        "treasury_only_keys": [],
+        "amount_mismatch": [],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 1057,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 439.06,
+      "p95_latency_ms": 8909.75
+    },
+    {
+      "label": "tick_30",
+      "elapsed_sec": 1800.8,
+      "timestamp": "2026-12-09T09:12:22.244701+00:00",
+      "server_rss_mb": 371.3,
+      "server_fds_or_handles": 660,
+      "live_chromium_processes": 1,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 24.12,
+      "mariadb_dual_balanced": false,
+      "mariadb_counts": {
+        "balanced": false,
+        "erp_total": 465,
+        "treasury_total": 464,
+        "erp_posted": 311,
+        "treasury_posted": 310,
+        "erp_only_keys": [
+          "SCN-A-1E1B75"
+        ],
+        "treasury_only_keys": [],
+        "amount_mismatch": [],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 1082,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 440.19,
+      "p95_latency_ms": 8859.71
+    },
+    {
+      "label": "post_cooldown",
+      "elapsed_sec": 1821.8,
+      "timestamp": "2026-12-09T09:12:43.261366+00:00",
+      "server_rss_mb": 373.72,
+      "server_fds_or_handles": 665,
+      "live_chromium_processes": 0,
+      "peak_browsers_live": 2,
+      "peak_browsers_twin": 1,
+      "redis_ping_ms": 12.11,
+      "mariadb_dual_balanced": true,
+      "mariadb_counts": {
+        "balanced": true,
+        "erp_total": 466,
+        "treasury_total": 466,
+        "erp_posted": 312,
+        "treasury_posted": 312,
+        "erp_only_keys": [],
+        "treasury_only_keys": [],
+        "amount_mismatch": [],
+        "duplicate_keys": {
+          "erp": [],
+          "treasury": []
+        }
+      },
+      "total_requests": 1082,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_latency_ms": 441.07,
+      "p95_latency_ms": 8859.71
     }
   ]
 }

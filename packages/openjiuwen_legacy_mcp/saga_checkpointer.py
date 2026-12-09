@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
@@ -27,6 +28,8 @@ from packages.openjiuwen_legacy_mcp.storage_utils import (
     get_file_lock,
     locked_read_json,
 )
+
+logger = logging.getLogger(__name__)
 
 _STR_TAG = b"\x00STR:"
 _BIN_TAG = b"\x00BIN:"
@@ -79,7 +82,7 @@ class _RedisPipelineWrapper:
     async def execute(self) -> List[Any]:
         raw_res = await self._pipe.execute()
         out: List[Any] = []
-        for op, item in zip(self._ops, raw_res):
+        for op, item in zip(self._ops, raw_res, strict=False):
             if op == "get":
                 out.append(_decode_kv_value(item))
             elif op == "exists":
@@ -154,7 +157,7 @@ class RedisKVStore(BaseKVStore):
             return {}
         raws = await self.client.mget(matched_keys)
         result: dict[str, str | bytes] = {}
-        for k, val in zip(matched_keys, raws):
+        for k, val in zip(matched_keys, raws, strict=False):
             decoded = _decode_kv_value(val)
             if decoded is not None:
                 result[self._strip_prefix(k)] = decoded
@@ -199,9 +202,11 @@ class InterruptRecord(BaseModel):
     evidence: Dict[str, Any] = Field(default_factory=dict)
     twin_diff: List[str] = Field(default_factory=list)
     screenshot_b64: str = ""
-    status: Literal["PENDING", "APPROVED", "REJECTED"] = "PENDING"
+    status: Literal["PENDING", "APPROVED", "REJECTED", "EXPIRED"] = "PENDING"
     approver_signature: str = ""
+    approver_role: str = ""
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    expires_at: str = ""
     resumed_at: str = ""
 
 
@@ -251,6 +256,25 @@ class PersistentInterruptCheckpointer:
                 atomic_write_json(self.store_path, {})
         self.redis_url = redis_url if redis_url is not None else get_settings().redis_url
         self.redis_prefix = redis_prefix
+        self.default_ttl_sec = get_settings().hitl_approval_ttl_sec
+
+    @staticmethod
+    def _compute_expires_at(created_at_iso: str, ttl_sec: int) -> str:
+        base = datetime.fromisoformat(created_at_iso)
+        return (base + timedelta(seconds=max(1, int(ttl_sec)))).isoformat()
+
+    @staticmethod
+    def _is_expired(rec: InterruptRecord, now: Optional[datetime] = None) -> bool:
+        if rec.status != "PENDING" or not rec.expires_at:
+            return False
+        cur = now or datetime.now(timezone.utc)
+        try:
+            exp = datetime.fromisoformat(rec.expires_at)
+            if exp.tzinfo is None:
+                exp = exp.replace(tzinfo=timezone.utc)
+            return cur >= exp
+        except ValueError:
+            return False
 
     def _redis_sync_client(self) -> Optional[redis.Redis]:
         if not self.redis_url:
@@ -303,8 +327,11 @@ class PersistentInterruptCheckpointer:
         evidence: Optional[Dict[str, Any]] = None,
         twin_diff: Optional[List[str]] = None,
         screenshot_b64: str = "",
+        ttl_sec: Optional[int] = None,
     ) -> InterruptRecord:
         interrupt_id = f"INT-{uuid.uuid4().hex[:8].upper()}"
+        now_iso = datetime.now(timezone.utc).isoformat()
+        eff_ttl = self.default_ttl_sec if ttl_sec is None else ttl_sec
         rec = InterruptRecord(
             interrupt_id=interrupt_id,
             run_id=run_id,
@@ -317,6 +344,8 @@ class PersistentInterruptCheckpointer:
             evidence=evidence or {},
             twin_diff=list(twin_diff or []),
             screenshot_b64=screenshot_b64,
+            created_at=now_iso,
+            expires_at=self._compute_expires_at(now_iso, eff_ttl),
         )
         self._save_record(rec)
         return rec
@@ -335,7 +364,19 @@ class PersistentInterruptCheckpointer:
     def list_pending(self) -> List[InterruptRecord]:
         with get_file_lock(self.store_path):
             data = self._load()
-        return [InterruptRecord(**v) for v in data.values() if v.get("status") == "PENDING"]
+        out: List[InterruptRecord] = []
+        expired_recs: List[InterruptRecord] = []
+        for v in data.values():
+            if v.get("status") == "PENDING":
+                rec = InterruptRecord(**v)
+                if self._is_expired(rec):
+                    rec.status = "EXPIRED"
+                    expired_recs.append(rec)
+                else:
+                    out.append(rec)
+        for rec in expired_recs:
+            self._save_record(rec)
+        return out
 
     def list_all(self) -> List[InterruptRecord]:
         with get_file_lock(self.store_path):
@@ -348,15 +389,21 @@ class PersistentInterruptCheckpointer:
         decision: Literal["APPROVE", "REJECT"],
         approver_id: str,
         comment: str = "",
+        approver_role: str = "approver",
     ) -> InterruptRecord:
         with get_file_lock(self.store_path):
             data = self._load()
             if interrupt_id not in data:
                 raise KeyError(f"Interrupt not found: {interrupt_id}")
             rec = InterruptRecord(**data[interrupt_id])
+            if rec.status == "EXPIRED" or self._is_expired(rec):
+                rec.status = "EXPIRED"
+                self._save_record(rec)
+                raise TimeoutError(f"Interrupt {interrupt_id} has expired at {rec.expires_at}")
             sig = hashlib.sha256(f"{interrupt_id}:{approver_id}:{decision}:{comment}".encode("utf-8")).hexdigest()[:24]
             rec.status = "APPROVED" if decision == "APPROVE" else "REJECTED"
             rec.approver_signature = f"{approver_id}_sha256_{sig}"
+            rec.approver_role = approver_role
             rec.resumed_at = datetime.now(timezone.utc).isoformat()
             self._save_record(rec)
             return rec
@@ -373,8 +420,11 @@ class PersistentInterruptCheckpointer:
         evidence: Optional[Dict[str, Any]] = None,
         twin_diff: Optional[List[str]] = None,
         screenshot_b64: str = "",
+        ttl_sec: Optional[int] = None,
     ) -> InterruptRecord:
         interrupt_id = f"INT-{uuid.uuid4().hex[:8].upper()}"
+        now_iso = datetime.now(timezone.utc).isoformat()
+        eff_ttl = self.default_ttl_sec if ttl_sec is None else ttl_sec
         rec = InterruptRecord(
             interrupt_id=interrupt_id,
             run_id=run_id,
@@ -387,6 +437,8 @@ class PersistentInterruptCheckpointer:
             evidence=evidence or {},
             twin_diff=list(twin_diff or []),
             screenshot_b64=screenshot_b64,
+            created_at=now_iso,
+            expires_at=self._compute_expires_at(now_iso, eff_ttl),
         )
         with get_file_lock(self.store_path):
             data = locked_read_json(self.store_path, {})
@@ -407,6 +459,8 @@ class PersistentInterruptCheckpointer:
                 raw = await kv.get(interrupt_id)
                 if isinstance(raw, str):
                     return InterruptRecord.model_validate_json(raw)
+            except (redis.exceptions.RedisError, OSError) as exc:
+                logger.warning("Redis aget(%s) offline fallback to local snapshot: %s", interrupt_id, exc)
             finally:
                 await kv.aclose()
         return self.get(interrupt_id)
@@ -421,7 +475,11 @@ class PersistentInterruptCheckpointer:
                     if isinstance(val, str):
                         rec = InterruptRecord.model_validate_json(val)
                         if rec.status == "PENDING":
-                            out.append(rec)
+                            if self._is_expired(rec):
+                                rec.status = "EXPIRED"
+                                await kv.set(rec.interrupt_id, rec.model_dump_json())
+                            else:
+                                out.append(rec)
                 if out:
                     return out
             finally:
@@ -434,11 +492,26 @@ class PersistentInterruptCheckpointer:
         decision: Literal["APPROVE", "REJECT"],
         approver_id: str,
         comment: str = "",
+        approver_role: str = "approver",
     ) -> InterruptRecord:
         rec = await self.aget(interrupt_id)
+        if rec.status == "EXPIRED" or self._is_expired(rec):
+            rec.status = "EXPIRED"
+            with get_file_lock(self.store_path):
+                data = locked_read_json(self.store_path, {})
+                data[rec.interrupt_id] = rec.model_dump()
+                atomic_write_json(self.store_path, data)
+            if self.redis_url:
+                kv = RedisKVStore(self.redis_url, namespace=self.redis_prefix.rstrip(":"))
+                try:
+                    await kv.set(rec.interrupt_id, rec.model_dump_json())
+                finally:
+                    await kv.aclose()
+            raise TimeoutError(f"Interrupt {interrupt_id} has expired at {rec.expires_at}")
         sig = hashlib.sha256(f"{interrupt_id}:{approver_id}:{decision}:{comment}".encode("utf-8")).hexdigest()[:24]
         rec.status = "APPROVED" if decision == "APPROVE" else "REJECTED"
         rec.approver_signature = f"{approver_id}_sha256_{sig}"
+        rec.approver_role = approver_role
         rec.resumed_at = datetime.now(timezone.utc).isoformat()
         with get_file_lock(self.store_path):
             data = locked_read_json(self.store_path, {})

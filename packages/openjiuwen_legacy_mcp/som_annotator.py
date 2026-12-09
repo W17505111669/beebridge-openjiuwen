@@ -1,9 +1,13 @@
 """Module 2：真实 Set-of-Mark (SoM) 视觉标注器与脱敏 DOM 可访问性树采集。"""
 from __future__ import annotations
 
+import logging
+
 from typing import Any, Dict, Iterable, List, Tuple
 
 from packages.openjiuwen_legacy_mcp.sanitizer import sanitize_text
+
+logger = logging.getLogger(__name__)
 
 _COLLECT_SOM_JS = """
 ([offsetX, offsetY]) => {
@@ -184,8 +188,8 @@ async def annotate_page_with_som(
     finally:
         try:
             await page.evaluate(_REMOVE_OVERLAY_JS)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored non-fatal exception: %s", _exc)
     return som_png, all_marks
 
 

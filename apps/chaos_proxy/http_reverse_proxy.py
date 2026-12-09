@@ -6,8 +6,7 @@ import re
 import socket
 import threading
 import time
-from typing import Dict, Iterable, Iterator, Optional, Tuple
-from urllib.parse import urlsplit
+from typing import Dict, Iterable, Iterator, Tuple
 
 import httpx
 import uvicorn

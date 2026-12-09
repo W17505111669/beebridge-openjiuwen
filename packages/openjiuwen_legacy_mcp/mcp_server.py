@@ -17,8 +17,8 @@ if _STDIO_MODE:
 
 from mcp.server.fastmcp import FastMCP
 
-from apps.chaos_proxy.fault_catalog import FaultId
-from apps.chaos_proxy.playwright_interceptor import PlaywrightChaosInterceptor
+from packages.openjiuwen_legacy_mcp.fault_catalog import FaultId
+from packages.openjiuwen_legacy_mcp.playwright_interceptor import PlaywrightChaosInterceptor
 from packages.openjiuwen_legacy_mcp.config import get_settings
 from packages.openjiuwen_legacy_mcp.dolibarr_adapter import (
     DOLIBARR_ERP_URL,

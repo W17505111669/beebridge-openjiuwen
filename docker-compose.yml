@@ -35,7 +35,7 @@ services:
       retries: 10
 
   dolibarr-erp:
-    image: dolibarr/dolibarr:latest
+    image: dolibarr/dolibarr:24.0.3
     container_name: beebridge-dolibarr-erp
     depends_on:
       mariadb:
@@ -61,7 +61,7 @@ services:
       - doli-erp-docs:/var/www/documents
 
   dolibarr-treasury:
-    image: dolibarr/dolibarr:latest
+    image: dolibarr/dolibarr:24.0.3
     container_name: beebridge-dolibarr-treasury
     depends_on:
       mariadb:

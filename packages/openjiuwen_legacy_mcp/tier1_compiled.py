@@ -1,6 +1,8 @@
 """Module 2：真实异步 Playwright 执行器（Tier 0 受控协议直连 + Tier 1 编译型 0 Token 浏览器执行）。"""
 from __future__ import annotations
 
+import logging
+
 import asyncio
 import base64
 from contextlib import asynccontextmanager
@@ -34,6 +36,8 @@ from packages.openjiuwen_legacy_mcp.schemas import (
     ExecutionTraceEvent,
     SOPStep,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class Tier0ProtocolExecutor:
@@ -163,13 +167,13 @@ async def managed_playwright_browser(
             if obj is not None:
                 try:
                     await obj.close()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("Ignored non-fatal exception: %s", _exc)
         if pw is not None:
             try:
                 await pw.stop()
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored non-fatal exception: %s", _exc)
         if counted:
             record_browser_exit(kind)
         sem.release()
@@ -238,14 +242,14 @@ class BrowserSessionManager:
             if obj is not None:
                 try:
                     await obj.close()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("Ignored non-fatal exception: %s", _exc)
                 setattr(self, attr, None)
         if self._pw is not None:
             try:
                 await self._pw.stop()
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored non-fatal exception: %s", _exc)
             self._pw = None
         if self._counted_active:
             record_browser_exit(self.browser_kind)
@@ -304,21 +308,21 @@ class Tier1CompiledExecutor:
         for attempt in range(3):
             try:
                 await page.wait_for_load_state("domcontentloaded", timeout=1500)
-            except PlaywrightError:
-                pass
+            except PlaywrightError as _exc:
+                logger.debug("Ignored non-fatal exception: %s", _exc)
             try:
                 png = await page.screenshot(type="png")
                 if cls._is_non_blank_png(png):
                     digest = hashlib.sha256(png).hexdigest()
                     b64 = base64.b64encode(png).decode("ascii") if encode_b64 else None
                     return digest, b64
-            except PlaywrightError:
-                pass
+            except PlaywrightError as _exc:
+                logger.debug("Ignored non-fatal exception: %s", _exc)
             if attempt < 2:
                 try:
                     await page.wait_for_load_state("load", timeout=1000)
-                except PlaywrightError:
-                    pass
+                except PlaywrightError as _exc:
+                    logger.debug("Ignored non-fatal exception: %s", _exc)
                 await page.wait_for_timeout(250)
         return "", None
 
@@ -660,14 +664,14 @@ class Tier1CompiledExecutor:
             if "socid=" in page.url:
                 try:
                     await page.wait_for_load_state("load", timeout=2500)
-                except PlaywrightError:
-                    pass
+                except PlaywrightError as _exc:
+                    logger.debug("Ignored non-fatal exception: %s", _exc)
                 try:
                     await page.locator("#id-right, div.fiche, .arearef, #id-left").first.wait_for(
                         state="visible", timeout=2000
                     )
-                except PlaywrightError:
-                    pass
+                except PlaywrightError as _exc:
+                    logger.debug("Ignored non-fatal exception: %s", _exc)
                 await page.wait_for_timeout(150)
                 return f"POSTED:{page.url}"
 

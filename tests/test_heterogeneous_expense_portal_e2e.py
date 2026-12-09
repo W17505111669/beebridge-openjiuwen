@@ -1,7 +1,6 @@
 """任务 3 端到端实测：基于 TargetSystemProfile 零核心改码适配第二真实异构系统 Legacy Expense Portal (SSR HTML + SQLite)。"""
 from __future__ import annotations
 
-import os
 import shutil
 import socket
 import threading

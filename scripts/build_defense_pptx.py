@@ -294,6 +294,14 @@ def build_deck() -> Path:
     bb_ab = ab_map.get("BeeBridge-4.0", {})
     bb_tok = float(bb_ab.get("avg_tokens", 0))
     ab_drop_pct = ((online_tok - bb_tok) / online_tok * 100.0) if online_tok > 0 else 0.0
+    cb_full = json.loads((ROOT / "benchmarks" / "legacyui_chaosbench" / "results" / "chaosbench_results.json").read_text(encoding="utf-8"))
+    bb_raw = [r for r in cb_full.get("raw_records", []) if r.get("baseline") == "BeeBridge-4.0"]
+    cold_toks = [int(r.get("total_tokens", 0)) for r in bb_raw if int(r.get("total_tokens", 0)) > 0]
+    cold_cnt = len(cold_toks)
+    hot_cnt = len(bb_raw) - cold_cnt
+    cold_min_tok = min(cold_toks) if cold_toks else 0
+    cold_max_tok = max(cold_toks) if cold_toks else 0
+    cold_avg_tok = (sum(cold_toks) / cold_cnt) if cold_cnt else 0.0
 
     with tempfile.TemporaryDirectory() as td:
         chart_soak, chart_sota = _generate_charts(Path(td))
@@ -398,7 +406,7 @@ def build_deck() -> Path:
             ("每运行总线隔离", "按 <role>@<run_id> 隔离全局 _Bus，彻底根治并发请求下 Handler 相互覆盖。"),
             ("六角色闭环流转", "Leader(预算) → Guardian(风控) → Runner(0-Tok) ⇄ Scout(诊断) → Weaver(断网孪生) → Auditor(UI 对账/Saga)。"),
             ("准入与预算熔断", "接入 ConcurrencyGovernor（max_workflows 准入）与 BudgetLedger（50,000 单单预算前熔断）。"),
-            ("零死角企业鉴权", "全敏感读写 HTTP 401 + WS 4401 鉴权；PUBLIC_DEMO_MODE 开启 12 req/min 滑动窗口限流。"),
+            ("企业安全与可观测性", "HTTP 401/WS 4401 + 12/min 限流、双密钥 Maker-Checker 隔离、SSRF 协议门控、4 域解耦 Router 与 X-Trace-Id 结构化日志。"),
         ], size=11.5)
         _add_picture_fit(s3, SHOTS / "01_studio_standby.png", 5.7, 1.52, 7.08, 5.05, caption="实机截图 01：BeeBridge Studio 4.0 1440×900 零翻页控制面（6 角色蜂巢 + 双视口）")
 
@@ -427,7 +435,7 @@ def build_deck() -> Path:
             5.62,
             11.83,
             1.1,
-            "• 持久断点恢复 0% → 100%：自研异步 RedisKVStore 完整实现 openjiuwen 10 接口 BaseKVStore，服务重启后待签批单据 100% 恢复不丢失。\n"
+            "• 持久断点恢复 0% → 100%：自研异步 RedisKVStore 完整实现 openjiuwen 10 接口 BaseKVStore，配合 HITL_APPROVAL_TTL_SEC 过期管控与 OPS_APPROVER_API_KEY 审批隔离。\n"
             "• 代理层真注入（零引擎作弊）：F12 仅在 PlaywrightChaosInterceptor 拦截 :8102 表单 POST 改为 0.9×；默认 DB_ORACLE_MODE=false 严守纯浏览器核对与 UI 作废并封存 SHA-256 账本。",
             size=11.2,
             color=INK,
@@ -447,7 +455,7 @@ def build_deck() -> Path:
 
         # --- Slide 7: 30-Minute Soak & Stability ---
         s7 = prs.slides.add_slide(blank)
-        _add_header(s7, 7, "06 · 技术稳定性", f"并发资源治理与满 30 分钟长稳压测实证（{soak['total_requests']} 请求 / {soak['error_count']} 错误）", "严格遵循官方 2.3 节 30 分钟稳定运行要求，无末尾 demo/reset 洗白、全表无 LIMIT 直查对称")
+        _add_header(s7, 7, "06 · 技术稳定性", f"并发资源治理与满 30 分钟长稳压测实证（{soak['total_requests']} 请求 / {soak['error_count']} 错误）", "遵循官方 2.3 节 30 分钟稳定运行要求（无 demo/reset 洗白全表直查），并内置 ruff/mypy/AST CI 门禁与锁定依赖")
         _add_card(s7, 0.55, 1.52, 5.45, 5.32, fill=WHITE, border=BORDER)
         _add_bullets(s7, 0.72, 1.68, 5.1, 5.0, [
             ("并发防死锁防泄漏", "分离 live/twin BrowserSemaphore（各上限 2），移交前先释放上下文，managed_playwright_browser 确保异常 0 泄漏。"),
@@ -487,7 +495,7 @@ def build_deck() -> Path:
             11.95,
             0.48,
             f"• 公平边界说明：BeeBridge 对比稳态预编译热路径+断网自愈（接入新系统前置编写 18~34 行 Profile+冷编译），browser-use 为零先验通用探索，二者属范式差异。\n"
-            f"• 冷/热 Token 分层：BeeBridge 仅 3/60 单冷自愈耗 13,800~14,623 Token，经 3/3 门禁回编译后其余 57/60 单归 0，均摊仅 {bb_tok:.1f} tok/单（较在线 VLM 降 {ab_drop_pct:.1f}%）。",
+            f"• 冷/热 Token 分层：BeeBridge 仅 {cold_cnt}/{len(bb_raw)} 单冷自愈耗 {cold_min_tok:,}~{cold_max_tok:,}（均 {cold_avg_tok:,.1f}）Token，经 3/3 门禁回编译后其余 {hot_cnt}/{len(bb_raw)} 单归 0，均摊仅 {bb_tok:.1f} tok/单（较在线 VLM 降 {ab_drop_pct:.1f}%）。",
             size=8.8,
             color=INK,
         )
@@ -495,7 +503,7 @@ def build_deck() -> Path:
         # --- Slide 9: Deep openJiuwen Ecosystem Usage ---
         s9 = prs.slides.add_slide(blank)
         _add_header(s9, 9, "08 · 生态深度使用", "全栈深度集成 openJiuwen==0.1.21 核心能力与实时生态遥测", "覆盖 JiuwenSwarm、BaseKVStore、EvolutionStore、ExternalMemoryRail 与 FastMCP 六大支柱")
-        _add_picture_fit(s9, SHOTS / "07_ecosystem_telemetry.png", 0.55, 1.52, 7.2, 5.05, caption="实机截图 07：openJiuwen 6 大生态组件实时遥测看板（BudgetLedger & Redis 245/245 自洽）")
+        _add_picture_fit(s9, SHOTS / "07_ecosystem_telemetry.png", 0.55, 1.52, 7.2, 5.05, caption="实机截图 07：openJiuwen 6 大生态组件实时遥测看板（BudgetLedger & Redis 7 状态自洽）")
         _add_card(s9, 7.95, 1.52, 4.83, 5.32, fill=WHITE, border=BORDER)
         _add_bullets(s9, 8.12, 1.72, 4.5, 4.95, [
             ("TeamSpec & SwarmflowInfra", "packages/swarm_agents/swarmflow_entry.py 声明 6 角色原生组织规范与并发调度。"),

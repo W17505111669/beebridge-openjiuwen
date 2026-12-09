@@ -1,0 +1,57 @@
+name: BeeBridge CI Quality Gate
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  quality-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install locked dependencies and quality tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.lock
+          pip install --no-deps -e .
+          pip install ruff mypy pip-audit
+
+      - name: Lint with Ruff
+        run: ruff check packages/ apps/ tests/
+
+      - name: Static type check core modules with mypy
+        run: |
+          mypy packages/openjiuwen_legacy_mcp/config.py \
+               packages/openjiuwen_legacy_mcp/schemas.py \
+               packages/openjiuwen_legacy_mcp/logging_config.py
+
+      - name: Run non-Docker core and ecosystem test suites
+        run: |
+          pytest -q \
+            tests/test_security.py \
+            tests/test_architecture_and_observability.py \
+            tests/test_schemas.py \
+            tests/test_pack_submission_compliance.py \
+            tests/test_platform_repro.py \
+            tests/test_storage_concurrency.py \
+            tests/test_chaosbench_integrity.py \
+            -k "not dolibarr"
+          pytest -q \
+            ecosystem_assets/openjiuwen-connector-legacy-mcp/tests/test_connector.py \
+            ecosystem_assets/openjiuwen-swarmskill-self-healing-ops/tests/test_swarmskill_ops.py
+
+      - name: Verify submission compliance gates
+        run: python scripts/pack_submission.py
+
+      - name: Dependency vulnerability scan (pip-audit)
+        continue-on-error: true
+        run: pip-audit -r requirements.lock

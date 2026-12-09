@@ -6,7 +6,6 @@ from typing import Any, Dict, List, Optional
 
 from openjiuwen.core.single_agent.rail.base import AgentCallbackContext
 from openjiuwen.harness.rails.base import DeepAgentRail
-from openjiuwen.harness.rails.memory.external_memory_rail import ExternalMemoryRail
 from openjiuwen.harness.rails.skills.skill_use_rail import SkillUseRail
 
 from packages.openjiuwen_legacy_mcp.audit_ledger import (

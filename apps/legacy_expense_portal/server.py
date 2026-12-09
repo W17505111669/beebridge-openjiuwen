@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hmac
 import html
+import math
 import os
 import secrets
 import sqlite3
@@ -14,6 +15,10 @@ from typing import Any, Dict, List, Optional
 import uvicorn
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+
+from packages.openjiuwen_legacy_mcp.logging_config import configure_logging
+
+configure_logging()
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / ".runtime" / "expense_portal.db"
 
@@ -231,7 +236,35 @@ def create_expense_portal_app() -> FastAPI:
     ) -> Response:
         if not _is_authenticated(request):
             return RedirectResponse("/login", status_code=303)
-        amt = round(float(expense_amount.strip().replace(",", "")), 2)
+        clean_ticket = ticket_no.strip()
+        clean_vendor = vendor_name.strip()
+        clean_cc = cost_center.strip()
+        if not clean_ticket or len(clean_ticket) > 64 or not clean_vendor or len(clean_vendor) > 120 or not clean_cc:
+            return HTMLResponse(
+                _render_layout(
+                    "提交校验失败",
+                    '<div class="alert-error">参数校验失败：报销单号、供应商与成本中心均不能为空且不得超长。</div>',
+                ),
+                status_code=422,
+            )
+        try:
+            amt = round(float(expense_amount.strip().replace(",", "")), 2)
+        except ValueError:
+            return HTMLResponse(
+                _render_layout(
+                    "提交校验失败",
+                    '<div class="alert-error">参数校验失败：报销金额必须为合法数字。</div>',
+                ),
+                status_code=422,
+            )
+        if not math.isfinite(amt) or amt <= 0 or amt > 1_000_000_000:
+            return HTMLResponse(
+                _render_layout(
+                    "提交校验失败",
+                    '<div class="alert-error">参数校验失败：报销金额必须大于 0 且不超过 1,000,000,000。</div>',
+                ),
+                status_code=422,
+            )
         conn = _connect()
         try:
             cur = conn.execute(

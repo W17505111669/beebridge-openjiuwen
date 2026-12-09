@@ -1,11 +1,14 @@
 """Step 14：WorkSwarm SwarmFlow 六角色消息驱动原生编排入口（openjiuwen.agent_teams + InProcessMessager + ConcurrencyGovernor + BudgetLedger）。"""
 from __future__ import annotations
 
+import logging
+
 import argparse
 import asyncio
 import os
 import time
 import uuid
+
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -22,11 +25,9 @@ from openjiuwen.agent_teams.workflow.concurrency import (
 from openjiuwen.agent_teams.workflow.engine.budget import BudgetLedger
 from openjiuwen.agent_teams.workflow.swarmflow_infra import SwarmflowInfra
 
-from apps.chaos_proxy.fault_catalog import FaultId
-from apps.chaos_proxy.playwright_interceptor import PlaywrightChaosInterceptor
+from packages.openjiuwen_legacy_mcp.fault_catalog import FaultId
+from packages.openjiuwen_legacy_mcp.playwright_interceptor import PlaywrightChaosInterceptor
 from packages.openjiuwen_legacy_mcp.dolibarr_adapter import (
-    DOLIBARR_ERP_URL,
-    DOLIBARR_TREASURY_URL,
     ensure_legacy_stack_ready,
 )
 from packages.openjiuwen_legacy_mcp.errors import (
@@ -45,6 +46,8 @@ from packages.openjiuwen_legacy_mcp.workflow_engine import (
 )
 from packages.twin_sandbox.snapshot_capture import PlaywrightTrafficRecorder, capture_live_twin_snapshot
 from packages.twin_sandbox.twin_runner import ShadowTwinSandbox
+
+logger = logging.getLogger(__name__)
 
 TEMPLATE_PATH = Path(__file__).resolve().parent / "agent_templates.yaml"
 
@@ -519,8 +522,8 @@ class BeeBridgeSwarmOrchestrator:
                     # 交接给 Auditor/Guardian 前立即关闭生产浏览器释放并发槽位，避免与 UI 对账产生嵌套信号量死锁
                     try:
                         await ctx.browser_mgr.__aexit__(None, None, None)
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logger.debug("Ignored non-fatal exception: %s", _exc)
                     ctx.browser_mgr = None
                     ctx.live_page = None
             if next_handoff is not None:
@@ -746,18 +749,18 @@ class BeeBridgeSwarmOrchestrator:
             if ctx.browser_mgr is not None:
                 try:
                     await ctx.browser_mgr.__aexit__(None, None, None)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("Ignored non-fatal exception: %s", _exc)
             try:
                 await self.infra.concurrency_governor.release_workflow(admission.ticket)
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored non-fatal exception: %s", _exc)
             for m in messagers.values():
                 for op in (m.unregister_direct_message_handler(), m.unsubscribe(topic_name), m.stop()):
                     try:
                         await op
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logger.debug("Ignored non-fatal exception: %s", _exc)
 
     def render_run_tree(self, run_id: str) -> str:
         """渲染可审计的 WorkSwarm SwarmFlow 运行树文本视图。"""
@@ -785,9 +788,9 @@ def main() -> None:
     infra = build_swarmflow_infra(budget_tokens=args.budget)
     if args.dry_run or args.verify_topology:
         roles = ",".join(members.keys())
-        print(f"SWARM_TEAM={team_spec.team_name} BUDGET={infra.budget.total} ROLES={roles}")
+        logger.info("SWARM_TEAM=%s BUDGET=%s ROLES=%s", team_spec.team_name, infra.budget.total, roles)
         for name, spec in members.items():
-            print(f"  - {name} ({spec.role_type.value}): model={spec.model_name} | {spec.desc}")
+            logger.info("  - %s (%s): model=%s | %s", name, spec.role_type.value, spec.model_name, spec.desc)
 
 
 if __name__ == "__main__":

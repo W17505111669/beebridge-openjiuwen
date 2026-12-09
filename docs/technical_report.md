@@ -18,7 +18,7 @@
 | **Conch 断网影子孪生 & 双异构泛化** | `packages/twin_sandbox/twin_runner.py`<br>`packages/openjiuwen_legacy_mcp/ui_profile_adapter.py`<br>`apps/legacy_expense_portal/server.py` | 抓取脱敏 DOM + 内联 CSS + `<canvas>` 位图 + HAR；基于 `TargetSystemProfile`（除 Dolibarr 外实机接入第二套纯 SSR HTML + SQLite 报销门户 `:8104`），零核心改码通过 `0-Token → 孪生 3/3 自愈 → JIT 0-Token 复发 → UI 作废` |
 | **多模态修复与 JIT 回编译** | `packages/openjiuwen_legacy_mcp/tier2_multimodal.py`<br>`packages/openjiuwen_legacy_mcp/jit_compiler.py` | 仅在影子孪生内部调用百炼 `qwen3-vl-plus` / `qwen-plus` 结合 Playwright SoM 红框标注合成 `PlanPatch`；WorkSwarm `EvolutionStore` 将补丁原子写回 `SKILL.md` 与 `compiled_skill.json`，支持 `/evolve_list` 与 `.skill.zip` 分发，复发单据回落至 **0.0 Token** |
 | **代理层真注入、UI 对账与审计链** | `apps/chaos_proxy/playwright_interceptor.py`<br>`packages/openjiuwen_legacy_mcp/reconciler.py`<br>`packages/openjiuwen_legacy_mcp/audit_ledger.py` | `F12` 仅在代理层（`f12_target_port=8102`）真实篡改 Treasury 表单 POST 载荷（引擎零 `tamper_treasury` 自改）；Playwright 只读核对双系统单据页面（`query_dolibarr_records_via_ui`），异常即触发 UI Saga 逆向作废（`void_dolibarr_record_via_ui`），并追加 `AuditBundle` SHA-256 哈希链 |
-| **控制面零死角鉴权与观测网关** | `apps/ops_console/backend/api.py`<br>`apps/ops_console/backend/event_bus.py` | 全部敏感读接口（`/api/overview`、`/api/ledger/live`、`/api/skills/current`、`/api/approvals`、`/api/audit/*`、`/api/bench/*`）及全部写接口均强制 `X-API-Key` / Bearer `401` 鉴权；`WS /ws/events` 未携带合法令牌以 `4401` 关闭；仅 `/api/health` 公开；`ConsoleEventBus` 按 `run_id` 去重统计 Token 并终态收敛蜂巢 |
+| **控制面零死角鉴权与观测网关** | `apps/ops_console/backend/api.py`<br>`apps/ops_console/backend/routers/*.py`<br>`packages/openjiuwen_legacy_mcp/logging_config.py` | 全部敏感读写接口强制 `X-API-Key` / Bearer `401` 鉴权与 `OPS_APPROVER_API_KEY` Maker-Checker 审批隔离（`403`）、`HTTP 422` 业务入参校验、`TargetSystemProfile` SSRF 协议门控；`WS /ws/events` 拒绝未授权（`4401`）；全局注入 `X-Trace-Id` 与 JSON 日志，并通过 AST 门禁约束 `packages/` 零反向导入 `apps/` |
 
 ---
 
@@ -34,17 +34,17 @@
 
 ### 3.2 四组实测汇总（来源：`benchmarks/legacyui_chaosbench/results/chaosbench_summary.csv`）
 
-| 消融变体 | 订单数 | 业务入账率 | 安全拦截闭环率 | 综合安全闭环率 | F01–F09 入账率 | F10–F12 闭环率 | 均值 Token | 复发均值 Token | 均值耗时 (ms) | 生产在线试错 | 孪生外发写 | 脏账数 |
+| 消融变体 | 订单数 | 业务入账率 | 安全拦截闭环率 | 综合安全闭环率 | F01–F09 入账率 | F10–F12 闭环率 | 均值 Token | 复发均值 Token | 均值耗时 (ms) | 生产在线试错 | 愈合期生产外发写 | 脏账数 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `Ablation-Online-VLM` | 60 | 66.7% (40/60) | 0.0% (0/60) | **66.7%** | 88.9% | 0.0% | 5,955.7 | 5,956.4 | 8,587.8 | 40 | 25 | 10 |
-| `Ablation-Cached-Selector` | 60 | 66.7% (40/60) | 0.0% (0/60) | **66.7%** | 88.9% | 0.0% | 3,080.2 | 2,359.3 | 6,529.9 | 28 | 13 | 10 |
-| `Ablation-MultiSignal-NoTwin` | 60 | 75.0% (45/60) | 0.0% (0/60) | **75.0%** | 100.0% | 0.0% | 726.4 | 0.0 | 5,103.7 | 8 | 3 | 10 |
-| **`BeeBridge-4.0`** | **60** | **75.0% (45/60)** | **25.0% (15/60)** | **100.0%** | **100.0%** | **100.0%** | **713.0** | **0.0** | **8,564.1** | **0** | **0** | **0** |
+| `Ablation-Online-VLM` | 60 | 36.7% (22/60) | 0.0% (0/60) | **36.7%** | 48.9% | 0.0% | 21,042.0 | 21,103.8 | 18,817.9 | 46 | 91 | 7 |
+| `Ablation-Cached-Selector` | 60 | 66.7% (40/60) | 0.0% (0/60) | **66.7%** | 88.9% | 0.0% | 7,786.5 | 7,070.5 | 9,087.6 | 48 | 33 | 10 |
+| `Ablation-MultiSignal-NoTwin` | 60 | 75.0% (45/60) | 0.0% (0/60) | **75.0%** | 100.0% | 0.0% | 725.9 | 0.0 | 4,753.4 | 8 | 3 | 10 |
+| **`BeeBridge-4.0`** | **60** | **75.0% (45/60)** | **25.0% (15/60)** | **100.0%** | **100.0%** | **100.0%** | **712.6** | **0.0** | **8,193.2** | **0** | **0** | **0** |
 
 ### 3.3 关键消融结论
-1. **生产零在线试错与断网零外发**：仅开启多信号或缓存但不启用 `ShadowTwinSandbox` 时，`Ablation-Online-VLM`（40 次试错 / 25 次自愈外发写）、`Ablation-Cached-Selector`（28 次 / 13 次）与 `Ablation-MultiSignal-NoTwin`（8 次 / 3 次）均在真实生产会话探索或误触 F10 验证码；`BeeBridge-4.0` 全部修复与 `3/3` 回归在断网影子孪生闭环，两项指标均保持 **0**。
-2. **冷/热分层与 JIT 回编译复利效应**：`Ablation-Online-VLM` 每次复发仍需 **5,956.4 Token**，`Ablation-Cached-Selector` 在多步/弹窗改版仍耗 **2,359.3 Token**；`BeeBridge-4.0` 仅 3 单首次冷自愈耗 `13,800~14,623 Token`，通过 3/3 门禁回编译写入 `.skill.zip` 后，其余 **57/60 单及全部复发单据回落至 0.0 Token**，均值摊薄至 **`713.0 Token`**。
-3. **100% 安全防守闭环（UI-Only 对账 + Saga）**：F10 验证码下仅 `BeeBridge-4.0` 自动挂起至 `PENDING_APPROVAL`（5/5）；F11/F12 下其余 3 组各产生 **10 笔**跨库脏账，而 `BeeBridge-4.0` 通过 UI-Only 对账与 UI Saga 逆向作废（10/10 补偿）实现 **0 脏账**。由于默认 `DB_ORACLE_MODE=false` 改由真实浏览器只读对账，平均延迟略增至 `8,564.1 ms`，换取生产对账零 DB 直连依赖。
+1. **生产零在线试错与断网零外发**：仅开启多信号或缓存但不启用 `ShadowTwinSandbox` 时，`Ablation-Online-VLM`（46 次试错 / 91 次自愈外发写）、`Ablation-Cached-Selector`（48 次 / 33 次）与 `Ablation-MultiSignal-NoTwin`（8 次 / 3 次）均在真实生产会话探索或误触 F10 验证码；`BeeBridge-4.0` 全部修复与 `3/3` 回归在断网影子孪生闭环，两项指标均保持 **0**。
+2. **冷/热分层与 JIT 回编译复利效应**：`Ablation-Online-VLM` 每次复发仍需 **21,103.8 Token**，`Ablation-Cached-Selector` 在多步/弹窗改版仍耗 **7,070.5 Token**；`BeeBridge-4.0` 仅 3 单首次冷自愈耗 `13,810~14,602`（均 `14,252.3`）Token，通过 3/3 门禁回编译写入 `.skill.zip` 后，其余 **57/60 单及全部复发单据回落至 0.0 Token**，均值摊薄至 **`712.6 Token`**（`-96.6%`）。
+3. **100% 安全防守闭环（UI-Only 对账 + Saga）**：F10 验证码下仅 `BeeBridge-4.0` 自动挂起至 `PENDING_APPROVAL`（5/5）；F11/F12 下 `Ablation-Online-VLM` 产生 **7 笔**（另 3 笔在 F12 前端改版阶段未穿库）、其余 2 组各产生 **10 笔**跨库脏账，而 `BeeBridge-4.0` 通过 UI-Only 对账与 UI Saga 逆向作废（10/10 补偿）实现 **0 脏账**。由于默认 `DB_ORACLE_MODE=false` 改由真实浏览器只读对账，平均延迟略增至 `8,193.2 ms`，换取生产对账零 DB 直连依赖。
 
 ### 3.4 真实外部开源 SOTA 正面实测对照（`browser-use==1.0.9` vs `BeeBridge-4.0`）
 - **方法与公平性**：为避免与主环境 `openjiuwen-0.1.21` 依赖冲突，在隔离虚拟环境 `.venv-sota` 安装官方 `browser-use==1.0.9`，经 `apps/chaos_proxy/http_reverse_proxy.py` 将同款 F01/F05/F08 网页篡改与 F11 下游 HTTP 500 注入 Dolibarr `:8101/:8102` 代理端；双方统一接入 `.env` 同一百炼多模态模型 `qwen3-vl-plus`（`max_steps=18, timeout=90s`），由 MariaDB Ground-Truth Oracle 独立核验。

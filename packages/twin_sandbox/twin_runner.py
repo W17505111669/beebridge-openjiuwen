@@ -1,6 +1,8 @@
 """Module 3：Conch 完全断网隔离影子数字孪生沙箱（支持通用 TargetSystemProfile + ShadowWriteStub + 3/3 形式化回归）。"""
 from __future__ import annotations
 
+import logging
+
 import html as html_lib
 import json
 import re
@@ -23,6 +25,8 @@ from packages.openjiuwen_legacy_mcp.tier1_compiled import (
 )
 from packages.openjiuwen_legacy_mcp.tier2_multimodal import PlanPatch, Tier2MultimodalHealer
 from packages.twin_sandbox.profiles import load_target_profile
+
+logger = logging.getLogger(__name__)
 
 
 def _first_nonempty(payload: Dict[str, Any], aliases: List[str], default: Any = "") -> Any:
@@ -433,13 +437,13 @@ async def _isolated_shadow_context(
             if obj is not None:
                 try:
                     await obj.close()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("Ignored non-fatal exception: %s", _exc)
         if pw is not None:
             try:
                 await pw.stop()
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored non-fatal exception: %s", _exc)
         if counted:
             record_browser_exit("twin")
         sem.release()
@@ -488,8 +492,8 @@ class ShadowTwinSandbox:
             finally:
                 try:
                     await page.close()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("Ignored non-fatal exception: %s", _exc)
 
         return await self.healer.heal_in_twin(
             sanitized_html=twin_html,

@@ -4,6 +4,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
+import random
+
 import os
 import re
 import time
@@ -22,6 +25,9 @@ _ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
 load_dotenv(_ENV_PATH, override=False)
 
 _PLACEHOLDER_KEYS = {"", "your_api_key_here", "your_vlm_api_key_here"}
+
+
+logger = logging.getLogger(__name__)
 
 
 class SiteNode(BaseModel):
@@ -171,15 +177,29 @@ class Tier2MultimodalHealer:
                         json=payload,
                     )
                     if resp.status_code in {429, 502, 503, 504} and attempt < 3:
-                        await asyncio.sleep(1.5 * (attempt + 1))
+                        delay = random.uniform(0.5, min(15.0, 1.0 * (2**attempt)))
+                        logger.warning(
+                            "LLM/VLM HTTP %s on attempt %d; retrying in %.2fs (exponential backoff + jitter)",
+                            resp.status_code,
+                            attempt + 1,
+                            delay,
+                        )
+                        await asyncio.sleep(delay)
                         continue
                     resp.raise_for_status()
                     data = resp.json()
                     break
-                except (httpx.ConnectError, httpx.ReadTimeout, httpx.ConnectTimeout, httpx.RemoteProtocolError):
+                except (httpx.ConnectError, httpx.ReadTimeout, httpx.ConnectTimeout, httpx.RemoteProtocolError) as exc:
                     if attempt == 3:
                         raise
-                    await asyncio.sleep(1.0 * (attempt + 1))
+                    delay = random.uniform(0.5, min(15.0, 1.0 * (2**attempt)))
+                    logger.warning(
+                        "LLM/VLM transport error (%s) on attempt %d; retrying in %.2fs",
+                        type(exc).__name__,
+                        attempt + 1,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
         latency_ms = round((time.perf_counter() - t0) * 1000, 2)
         usage = data.get("usage") or {}
         return {

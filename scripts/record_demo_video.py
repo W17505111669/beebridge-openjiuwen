@@ -42,8 +42,8 @@ NARRATION_CUES: Tuple[NarrationCue, ...] = (
     NarrationCue(
         key="01_overview",
         tag="1/7 控制面与双语",
-        subtitle="蜂桥 BeeBridge 4.0：全链路零死角鉴权解锁 WS LIVE · 支持中英秒级切换与六角色蜂巢监控",
-        speech="欢迎来到蜂桥四点零，基于 openJiuwen 多智能体底座构建的遗留系统自愈网关。控制面已完成严格鉴权，支持中英切换与六角色蜂巢监控。",
+        subtitle="蜂桥 BeeBridge 4.0：四域解耦路由 + X-Trace-Id + 双密钥鉴权解锁 WS LIVE · 六角色蜂巢监控",
+        speech="欢迎来到蜂桥四点零，基于 openJiuwen 多智能体底座与四域解耦路由构建的遗留系统自愈网关。控制面已完成双密钥与追踪透传鉴权，支持中英切换与六角色蜂巢监控。",
     ),
     NarrationCue(
         key="02_scn_a_heal",
@@ -72,8 +72,8 @@ NARRATION_CUES: Tuple[NarrationCue, ...] = (
     NarrationCue(
         key="06_scn_b_approve",
         tag="3/7 审批放行续跑",
-        subtitle="点击「批准放行」恢复断点上下文，自动写通 Dolibarr ERP 与 Treasury 并完成 UI 对账",
-        speech="人工批准放行后，引擎自动唤醒原断点上下文，顺序写通双库后台并在前端完成余额核对，同时我们在满三十分钟九百零二次并发压测中保持零错误与双库百分百对称。",
+        subtitle="点击「批准放行」恢复断点上下文，写通双库并与 30 分钟 1,082 次并发压测保持 0 错误 / 全表对称",
+        speech="人工批准放行后，引擎自动唤醒原断点上下文，顺序写通双库后台并在前端完成余额核对，同时我们在满三十分钟一千零八十二次并发压测中保持零错误与全表双库百分百对称。",
     ),
     NarrationCue(
         key="07_scn_c_saga",
@@ -96,8 +96,8 @@ NARRATION_CUES: Tuple[NarrationCue, ...] = (
     NarrationCue(
         key="10_sota_bench",
         tag="6/7 SOTA 与消融实测",
-        subtitle="vs 官方 browser-use==1.0.9：安全闭环 25%→100%、Token 降 90.6%、速度 8.9×；240 单同底座消融 0 脏账",
-        speech="混沌基准实测显示，相比官方 browser-use 一点零点九，蜂桥安全闭环率由百分之二十五升至百分之百，Token 降低百分之九十点六，速度提升八点九倍，并在两百四十单同底座消融中实现零脏账。",
+        subtitle="vs browser-use==1.0.9：安全闭环 25%→100% / Token-90.6% / 8.9×；240 单同底座消融 712.6(-96.6%) · 0 脏账",
+        speech="混沌基准实测显示，相比官方 browser-use 一点零点九，蜂桥安全闭环率由百分之二十五升至百分之百，Token 降低百分之九十点六，速度提升八点九倍；在两百四十单同底座消融中均单 Token 降至七百一十二点六，大幅下降百分之九十六点六并保持零脏账。",
     ),
     NarrationCue(
         key="11_audit_team",

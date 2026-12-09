@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+import logging
 from datetime import datetime, timezone
 from typing import Any, Deque, Dict, List, Set
 
 from fastapi import WebSocket
+
+logger = logging.getLogger(__name__)
 
 
 def _now_iso() -> str:
@@ -73,7 +76,7 @@ class ConsoleEventBus:
         try:
             self._loop = loop or asyncio.get_running_loop()
         except RuntimeError:
-            pass
+            logger.debug("No active asyncio event loop available during bind_loop")
 
     async def connect(self, websocket: WebSocket) -> None:
         self.bind_loop()
@@ -241,5 +244,5 @@ class ConsoleEventBus:
                 try:
                     asyncio.run_coroutine_threadsafe(self.broadcast(envelope), self._loop)
                 except Exception:
-                    pass
+                    logger.warning("Failed to dispatch threadsafe WebSocket broadcast", exc_info=True)
         return envelope

@@ -1,6 +1,8 @@
 """Module 3：Record-to-Twin 改版熔断实时快照采集器（Playwright 请求/响应 HAR + 内联 CSS + Canvas 位图 + 全量脱敏）。"""
 from __future__ import annotations
 
+import logging
+
 import asyncio
 import base64
 import hashlib
@@ -22,6 +24,8 @@ from packages.openjiuwen_legacy_mcp.som_annotator import (
     annotate_page_with_som,
     extract_sanitized_a11y_tree,
 )
+
+logger = logging.getLogger(__name__)
 
 _SENSITIVE_BODY_KEYS = {"password", "operator_secret", "secret", "token", "api_key"}
 
@@ -80,8 +84,8 @@ def _parse_request_body(raw_post: Optional[str]) -> Dict[str, Any]:
                     k: ("***REDACTED***" if str(k).lower() in _SENSITIVE_BODY_KEYS else v)
                     for k, v in obj.items()
                 }
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored non-fatal exception: %s", _exc)
     pairs = parse_qsl(raw_str, keep_blank_values=False)
     if pairs:
         return {
@@ -136,8 +140,8 @@ class PlaywrightTrafficRecorder:
                     response_body=body_text,
                 )
             )
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored non-fatal exception: %s", _exc)
 
     async def flush(self) -> None:
         if not self._pending_tasks:
@@ -283,8 +287,8 @@ async def capture_live_twin_snapshot(
             bitmaps = await frame.evaluate(_COLLECT_CANVAS_BITMAPS_JS)
             if isinstance(bitmaps, dict):
                 canvas_bitmaps.update(bitmaps)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored non-fatal exception: %s", _exc)
 
         if frame == main_frame:
             continue
@@ -298,13 +302,13 @@ async def capture_live_twin_snapshot(
             elif fname:
                 f_sel = f"iframe[name='{fname}']"
             frame_html_map[f_sel] = await frame.content()
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored non-fatal exception: %s", _exc)
 
     try:
         await page.wait_for_load_state("domcontentloaded", timeout=1500)
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored non-fatal exception: %s", _exc)
     raw_png = await page.screenshot(type="png")
     screenshot_b64 = base64.b64encode(raw_png).decode("ascii")
     som_png, som_marks = await annotate_page_with_som(page, registered_secrets=secrets_list)

@@ -18,19 +18,20 @@
 ```bash
 # 1. 克隆仓库并准备环境变量（严禁提交真实 .env 至版本库）
 cp .env.example .env
-# 按需填写 .env 中的 LLM_API_KEY、VLM_API_KEY、OPS_CONSOLE_API_KEY、CREDENTIAL_VAULT_KEY
+# 按需填写 .env 中的 LLM_API_KEY、VLM_API_KEY、OPS_CONSOLE_API_KEY、OPS_APPROVER_API_KEY、CREDENTIAL_VAULT_KEY
+# 注：设置 BEEBRIDGE_ENV=production 时，将强制校验上述全部密钥及 Dolibarr/MariaDB/Expense Portal 口令不得使用开发默认值
 
-# 2. 一键拉起基础设施容器：
+# 2. 一键拉起基础设施容器（docker-compose.yml 已锁定 dolibarr/dolibarr:24.0.3、mariadb:10.11、redis:7-alpine）：
 #    - MariaDB 10.11（空卷首次启动自动挂载 docker/mariadb-init/01_init.sql 创建 doli_erp 与 doli_treasury 并授权）
 #    - Redis 7 AOF（90 天级持久化断点仓库）
 #    - 双 Dolibarr 24.0.3 实例 (:8101 ERP 与 :8102 Treasury)
-#    - 异构第二真实系统 Legacy Expense Portal (:8104) 与 Ops Console (:8100)
+#    - 异构第二真实系统 Legacy Expense Portal (:8104) 与 Ops Console (:8100，内置 non-root appuser 与 requirements.lock)
 docker compose up -d
 
-# 3. 本地开发/评审模式安装全量依赖与 Chromium
+# 3. 本地开发/评审模式安装锁定依赖与 Chromium
 python -m venv .venv
 source .venv/bin/activate          # Windows: .\.venv\Scripts\Activate.ps1
-pip install -e ".[full]"
+pip install -r requirements.lock && pip install -e . --no-deps
 playwright install chromium
 
 # 4. 启动后端服务与异构门户（本地源码调试）
@@ -65,9 +66,10 @@ MAX_CONCURRENT_BROWSERS=2
 | :--- | :--- | :--- |
 | **合成测试夹具** | 供应商 `Alibaba-Cloud-East` / `TestVendor-Cloud`、税号 `91330100MA2800001X`、测试口令均由 `.env.example` / `CredentialVault` 运行时加密注入 | 0 真实商业隐私泄露 |
 | **脏数据一键清洗** | `python scripts/cleanup_dirty_records.py` | 输出 `dual_db_posted_balanced: true` |
-| **全量主仓测试** | `pytest tests/ -q` | 含并发护栏、双异构门户、WebSocket 与合规测试 100% 通过 |
+| **全量主仓测试** | `pytest tests/ -q` | 含并发护栏、Maker-Checker/SSRF、AST 架构门禁、双异构门户与合规测试 100% 通过 |
+| **静态质量门禁** | `ruff check packages/ apps/ tests/` & `mypy` | 0 Lint 错误、0 反向导入、0 静默 `except: pass` |
 | **生态资产测试** | `pytest ecosystem_assets/ -q` | 4 个独立开源资产全部 100% 通过且 0 Dolibarr 耦合 |
-| **长稳并发压测** | `python scripts/soak_test_30min.py --duration-minutes 3 --concurrency 2` | `0` 错误、`0` 残余 Chromium、MariaDB 双库对称 |
+| **长稳并发压测** | `python scripts/soak_test_30min.py --duration-minutes 30 --concurrency 2` | `1,082` 请求 `0` 错误、`0` 残余 Chromium、MariaDB 全表对称 |
 
 ---
 

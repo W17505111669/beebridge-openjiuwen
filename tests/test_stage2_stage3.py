@@ -1,7 +1,6 @@
 """Step 5–13 全量集成与单元测试：零明文安全、多信号歧义熔断、真实 Dolibarr 0 Token、影子孪生、不变量与 JIT 回编译。"""
 from __future__ import annotations
 
-import asyncio
 import json
 import socket
 import tempfile
@@ -26,7 +25,6 @@ from packages.openjiuwen_legacy_mcp.dolibarr_adapter import (
     build_dolibarr_baseline_skill,
     delete_dolibarr_test_records,
     ensure_legacy_stack_ready,
-    login_dolibarr_page,
     query_dolibarr_records,
 )
 from packages.openjiuwen_legacy_mcp.errors import (
@@ -39,7 +37,7 @@ from packages.openjiuwen_legacy_mcp.fingerprint import extract_candidates_from_h
 from packages.openjiuwen_legacy_mcp.jit_compiler import JITSkillCompiler, WorkSwarmSkillEvolver
 from packages.openjiuwen_legacy_mcp.mcp_server import LegacyMCPServer, LegacyMCPSelfHealingRail
 from packages.openjiuwen_legacy_mcp.sanitizer import sanitize_headers, sanitize_text, verify_no_secret_leak
-from packages.openjiuwen_legacy_mcp.schemas import ElementFingerprint, HAREntry, SOPStep, VirtualMCPToolSpec
+from packages.openjiuwen_legacy_mcp.schemas import ElementFingerprint, HAREntry, VirtualMCPToolSpec
 from packages.openjiuwen_legacy_mcp.som_annotator import annotate_page_with_som, extract_sanitized_a11y_tree
 from packages.openjiuwen_legacy_mcp.tier1_compiled import (
     BrowserSessionManager,
@@ -316,7 +314,7 @@ class TestStage2And3Pipeline(unittest.IsolatedAsyncioTestCase):
         rail = LegacyMCPSelfHealingRail(server)
         reg = {}
         self.assertIn("dolibarr.create_thirdparty", rail.register_tools_to_agent(reg))
-        r1 = await rail.invoke("dolibarr.create_thirdparty", {"idempotency_key": "IDEM-1"})
+        await rail.invoke("dolibarr.create_thirdparty", {"idempotency_key": "IDEM-1"})
         r2 = await rail.invoke("dolibarr.create_thirdparty", {"idempotency_key": "IDEM-1"})
         self.assertEqual(call_count, 1)
         self.assertTrue(r2.get("idempotent_replay"))

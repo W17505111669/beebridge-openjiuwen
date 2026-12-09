@@ -231,20 +231,203 @@ async def test_real_playwright_dolibarr_safe_fill_secret_zero_leak(dolibarr_erp_
         delete_dolibarr_test_records([key], ERP_DB_NAME)
 
 
-def test_production_env_rejects_default_weak_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_production_env_rejects_weak_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    """BEEBRIDGE_ENV=production 必须拒绝默认弱密钥、弱控制台 Token 及未分离的审批密钥。"""
     from packages.openjiuwen_legacy_mcp.config import get_settings
 
     try:
         monkeypatch.setenv("BEEBRIDGE_ENV", "production")
         monkeypatch.setenv("CREDENTIAL_VAULT_KEY", "beebridge_dev_vault_master_key_change_in_prod")
-        monkeypatch.setenv("OPS_CONSOLE_API_KEY", "beebridge_console_dev_token_2026")
-        with pytest.raises(RuntimeError, match="BEEBRIDGE_ENV=production"):
+        monkeypatch.setenv("OPS_CONSOLE_API_KEY", "prod_console_token_xyz_2026_secure")
+        monkeypatch.setenv("OPS_APPROVER_API_KEY", "prod_approver_token_abc_2026_secure")
+        with pytest.raises(RuntimeError, match="CREDENTIAL_VAULT_KEY"):
             get_settings(reload=True)
 
-        monkeypatch.setenv("CREDENTIAL_VAULT_KEY", "p9X4kM8vR2nL7wQ5tZ1cB6hJ3dF0yG4u")
-        monkeypatch.setenv("OPS_CONSOLE_API_KEY", "s8W2mN6qK9pR4vT1xZ7bC3jH5fD0gL2y")
-        prod_cfg = get_settings(reload=True)
-        assert prod_cfg.beebridge_env == "production"
+        monkeypatch.setenv("CREDENTIAL_VAULT_KEY", "prod_vault_key_xyz_2026_secure")
+        monkeypatch.setenv("OPS_CONSOLE_API_KEY", "beebridge_console_dev_token_2026")
+        with pytest.raises(RuntimeError, match="OPS_CONSOLE_API_KEY"):
+            get_settings(reload=True)
+
+        monkeypatch.setenv("OPS_CONSOLE_API_KEY", "prod_console_token_xyz_2026_secure")
+        monkeypatch.setenv("OPS_APPROVER_API_KEY", "prod_console_token_xyz_2026_secure")
+        with pytest.raises(RuntimeError, match="Maker-Checker"):
+            get_settings(reload=True)
+
+        monkeypatch.setenv("OPS_APPROVER_API_KEY", "prod_approver_token_abc_2026_secure")
+        monkeypatch.setenv("DOLIBARR_ADMIN_PASSWORD", "ProdDoliAdmin#2026_Strong")
+        monkeypatch.setenv("MARIADB_PASSWORD", "ProdMariaDB#2026_Strong")
+        monkeypatch.setenv("EXPENSE_PORTAL_PASSWORD", "ProdExpense#2026_Strong")
+        cfg = get_settings(reload=True)
+        assert cfg.beebridge_env == "production"
+        assert cfg.ops_approver_api_key == "prod_approver_token_abc_2026_secure"
     finally:
         monkeypatch.undo()
         get_settings(reload=True)
+
+
+def test_dolibarr_query_supports_unlimited_full_table_audit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """query_dolibarr_records(limit=None) 必须生成无 LIMIT 200 截断的全表 SQL。"""
+    from packages.openjiuwen_legacy_mcp import dolibarr_adapter
+
+    executed_sql: list[str] = []
+
+    class _FakeCursor:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, sql, params=None):
+            executed_sql.append(sql)
+        def fetchall(self):
+            return [(1, "V1", "KEY-1", 100.0, "TAX1", 1)]
+
+    class _FakeConn:
+        def cursor(self):
+            return _FakeCursor()
+        def close(self):
+            pass
+
+    monkeypatch.setattr(dolibarr_adapter, "_connect_mariadb", lambda db: _FakeConn())
+    rows = dolibarr_adapter.query_dolibarr_records("doli_erp", limit=None)
+    assert len(rows) == 1
+    assert "LIMIT" not in executed_sql[-1].upper()
+
+
+def test_root_apache_license_file_present() -> None:
+    """仓库根目录必须包含标准 Apache-2.0 LICENSE 文件。"""
+    lic = Path(__file__).resolve().parents[1] / "LICENSE"
+    assert lic.is_file(), "Root LICENSE file missing!"
+    assert "Apache License" in lic.read_text(encoding="utf-8")
+
+
+def test_target_profile_ssrf_and_scheme_protection() -> None:
+    """TargetSystemProfile 必须阻断 file://、javascript: 与云元数据 SSRF 地址。"""
+    from pydantic import ValidationError
+    from packages.openjiuwen_legacy_mcp.schemas import TargetSystemProfile
+
+    base = {
+        "profile_id": "ssrf-test",
+        "display_name": "SSRF Test",
+        "entry_path": "/form",
+        "list_path": "/list",
+    }
+    for bad_url in (
+        "file:///etc/passwd",
+        "ftp://127.0.0.1/data",
+        "javascript:alert(1)",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://metadata.google.internal/computeMetadata/v1/",
+        "http://100.100.100.200/latest/meta-data/",
+    ):
+        with pytest.raises(ValidationError):
+            TargetSystemProfile.model_validate({**base, "base_url": bad_url})
+
+    ok = TargetSystemProfile.model_validate({**base, "base_url": "http://127.0.0.1:8104"})
+    assert ok.base_url == "http://127.0.0.1:8104"
+
+
+def test_api_input_validation_offline_fallback_and_maker_checker(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """验证 MCPTriggerRequest 参数校验(422)、离线 /api/approvals & /api/demo/reset 降级(200)及 Maker-Checker 审批隔离(403)。"""
+    from fastapi.testclient import TestClient
+    from apps.ops_console.backend import api as ops_api
+    from packages.openjiuwen_legacy_mcp.saga_checkpointer import PersistentInterruptCheckpointer
+
+    monkeypatch.setenv("PUBLIC_DEMO_MODE", "false")
+    monkeypatch.setenv("OPS_CONSOLE_API_KEY", "op_key_2026_test")
+    monkeypatch.setenv("OPS_APPROVER_API_KEY", "approver_key_2026_test")
+
+    client = TestClient(ops_api.app)
+    op_headers = {"X-API-Key": "op_key_2026_test"}
+    approver_headers = {"X-API-Key": "approver_key_2026_test"}
+
+    # 1.1 Negative amount & empty vendor rejected with 422
+    r_neg = client.post("/api/mcp/trigger", json={"vendor": "Acme", "amount": -500}, headers=op_headers)
+    assert r_neg.status_code == 422
+    r_empty = client.post("/api/mcp/trigger", json={"vendor": "   ", "amount": 100}, headers=op_headers)
+    assert r_empty.status_code == 422
+
+    # 1.3 SSRF import rejected with 422
+    r_ssrf = client.post(
+        "/api/profiles/import",
+        json={
+            "profile": {
+                "profile_id": "evil-ssrf",
+                "display_name": "Evil",
+                "entry_path": "/a",
+                "list_path": "/b",
+                "base_url": "http://169.254.169.254/latest/meta-data/",
+            }
+        },
+        headers=op_headers,
+    )
+    assert r_ssrf.status_code == 422
+
+    # 1.2 Offline /api/approvals returns 200 (never 500)
+    async def _boom_pending():
+        raise ConnectionError("Redis offline")
+
+    monkeypatch.setattr(ops_api.CHECKPOINTER, "alist_pending", _boom_pending)
+    r_app = client.get("/api/approvals", headers=op_headers)
+    assert r_app.status_code == 200
+    assert r_app.json()["checkpointer_available"] is False
+
+    # 1.2 Offline /api/demo/reset returns 200 with warnings (never 500)
+    r_reset = client.post("/api/demo/reset", headers=op_headers)
+    assert r_reset.status_code == 200
+    assert "warnings" in r_reset.json()
+
+    # 2.1 Maker-Checker: operator key gets 403 on approval resume; approver key passes auth (404 for unknown id)
+    r_forbid = client.post(
+        "/api/approvals/INT-NOPE/resume",
+        json={"decision": "APPROVE", "approver_id": "op_user", "auto_execute": False},
+        headers=op_headers,
+    )
+    assert r_forbid.status_code == 403
+    assert r_forbid.json()["detail"]["error_code"] == "MAKER_CHECKER_FORBIDDEN"
+
+    # 2.1 HITL TTL expiration returns 410 Gone
+    cp = PersistentInterruptCheckpointer(tmp_path / "int_ttl.json", redis_url="")
+    rec = cp.suspend(
+        run_id="r1",
+        idempotency_key="K-TTL-1",
+        tool_name="erp.create_voucher",
+        reason="high amount",
+        risk_level="high",
+        step_index=6,
+        payload={"idempotency_key": "K-TTL-1", "vendor": "V1", "amount": 60000.0},
+        ttl_sec=1,
+    )
+    rec.expires_at = "2020-01-01T00:00:00+00:00"
+    cp._save_record(rec)
+    assert cp.list_pending() == []
+    assert cp.get(rec.interrupt_id).status == "EXPIRED"
+
+    monkeypatch.setattr(ops_api, "CHECKPOINTER", cp)
+    r_exp = client.post(
+        f"/api/approvals/{rec.interrupt_id}/resume",
+        json={"decision": "APPROVE", "approver_id": "boss", "auto_execute": False},
+        headers=approver_headers,
+    )
+    assert r_exp.status_code == 410
+    assert r_exp.json()["detail"]["error_code"] == "INTERRUPT_EXPIRED"
+
+
+def test_expense_portal_rejects_negative_and_invalid_amount(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Legacy Expense Portal 必须拒绝负数、零、非数字金额与空供应商(422)。"""
+    from fastapi.testclient import TestClient
+    from apps.legacy_expense_portal import server as exp_server
+
+    monkeypatch.setenv("EXPENSE_DB_PATH", str(tmp_path / "exp.db"))
+    app = exp_server.create_expense_portal_app()
+    client = TestClient(app)
+    login_resp = client.post("/login", data={"username": "finance_ops", "password": "ExpensePass2026!"}, follow_redirects=False)
+    assert login_resp.status_code == 303
+
+    for bad_data in (
+        {"ticket_no": "T-1", "vendor_name": "V1", "expense_amount": "-100", "cost_center": "CC1"},
+        {"ticket_no": "T-2", "vendor_name": "V1", "expense_amount": "0", "cost_center": "CC1"},
+        {"ticket_no": "T-3", "vendor_name": "V1", "expense_amount": "not_a_number", "cost_center": "CC1"},
+        {"ticket_no": "T-4", "vendor_name": "   ", "expense_amount": "100", "cost_center": "CC1"},
+    ):
+        resp = client.post("/expense/submit", data=bad_data, follow_redirects=False)
+        assert resp.status_code == 422, f"Expected 422 for {bad_data}, got {resp.status_code}"

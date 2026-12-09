@@ -87,7 +87,7 @@ sequenceDiagram
 
 ## 三、关键边界与零盲区安全设计
 
-1. **三端主链唯一收口**：`apps/ops_console/backend/api.py`（控制台剧本 A/B/C 与派单）、`packages/openjiuwen_legacy_mcp/mcp_server.py`（FastMCP `erp.create_voucher`）与 `benchmarks/legacyui_chaosbench/run_bench.py` 三端共享同一个 `BeeBridgeSwarmOrchestrator`，前端蜂巢节点状态 100% 源自真实 `InProcessMessager` `swarm_handoff` 广播。
-2. **每运行实例总线隔离（`node_id = f"{role}@{run_id}"`）**：消除了 `openjiuwen.agent_teams.InProcessMessager` 进程全局 `_Bus` 在并发场景下按裸角色名覆盖 DirectMessage Handler 的隐患，在 30 分钟（`1819.5s`）无末尾重置并发压测中实现 `902/902` 请求 0 错误与全表双库对称。
+1. **三端主链唯一收口**：`apps/ops_console/backend/api.py` + `routers/{approvals,profiles,scenarios,telemetry}.py`（控制台剧本 A/B/C 与派单）、`packages/openjiuwen_legacy_mcp/mcp_server.py`（FastMCP `erp.create_voucher`）与 `benchmarks/legacyui_chaosbench/run_bench.py` 三端共享同一个 `BeeBridgeSwarmOrchestrator`，前端蜂巢节点状态 100% 源自真实 `InProcessMessager` `swarm_handoff` 广播；AST 测试强制约束 `packages/` 零反向导入 `apps/`，且全过程通过 `logging_config.py` 注入 `X-Trace-Id` 结构化 JSON 日志。
+2. **每运行实例总线隔离（`node_id = f"{role}@{run_id}"`）**：消除了 `openjiuwen.agent_teams.InProcessMessager` 进程全局 `_Bus` 在并发场景下按裸角色名覆盖 DirectMessage Handler 的隐患，在 30 分钟（`1821.84s`）无末尾重置并发压测中实现 `1,082/1,082` 请求 0 错误与全表双库（`466/466`）对称。
 3. **死锁免疫与零泄漏并发池**：`get_browser_semaphore("live" | "twin")` 严格分离执行视口与孪生视口信号量配额，并在 `_runner_p2p` 移交至 `auditor`/`guardian` 前主动释放 `live` 浏览器实例，确保冷却后活跃 Chromium 数始终归 `0`。
-4. **控制面零死角鉴权 + 公共演示限流**：除 `GET /api/health` 与静态前端资源外，全部读写 API 校验 `X-API-Key` / `Authorization: Bearer`（未授权 `401`），`WS /ws/events` 拒绝未授权握手（`4401`）。开启 `PUBLIC_DEMO_MODE=true` 后自动启用 `12 req/min` 滑动窗口限流并暴露匿名受控 `POST /api/demo/reset` 一键复原按钮，防止云端公网滥用。
+4. **控制面零死角鉴权 + Maker-Checker + SSRF 门控**：除 `GET /api/health` 与静态前端资源外，全部读写 API 校验 `X-API-Key` / `Authorization: Bearer`（未授权 `401`），`WS /ws/events` 拒绝未授权握手（`4401`）；审批放行强制校验独立 `OPS_APPROVER_API_KEY`（同权操作密钥返回 `403 MAKER_CHECKER_FORBIDDEN`）与 `HITL_APPROVAL_TTL_SEC` 过期拦截（`410`）；`TargetSystemProfile` 内置 `http/https` 与云元数据 SSRF 拦截；开启 `PUBLIC_DEMO_MODE=true` 后启用 `12 req/min` 滑动窗口限流。

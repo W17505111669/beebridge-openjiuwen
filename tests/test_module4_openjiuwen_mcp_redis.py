@@ -7,7 +7,7 @@ import sys
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Generator, List
+from typing import Generator, List
 
 import pytest
 from mcp import ClientSession, StdioServerParameters
@@ -24,7 +24,6 @@ from openjiuwen.harness.rails.skills.skill_use_rail import SkillUseRail
 from packages.openjiuwen_legacy_mcp.audit_ledger import AuditLedger, BeeBridgeMemoryProvider, ExternalMemoryStore
 from packages.openjiuwen_legacy_mcp.dolibarr_adapter import (
     DOLIBARR_ERP_URL,
-    DOLIBARR_TREASURY_URL,
     ERP_DB_NAME,
     TREASURY_DB_NAME,
     delete_dolibarr_test_records,

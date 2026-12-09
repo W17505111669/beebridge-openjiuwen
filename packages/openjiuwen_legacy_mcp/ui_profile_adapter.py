@@ -1,16 +1,18 @@
 """基于 TargetSystemProfile 驱动的零核心改码通用老系统 UI 适配与 Twin 闭环执行器。"""
 from __future__ import annotations
 
+import logging
+
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urljoin
 
 from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Page, async_playwright
+from playwright.async_api import Page
 
-from apps.chaos_proxy.fault_catalog import FaultId
-from apps.chaos_proxy.playwright_interceptor import PlaywrightChaosInterceptor
+from packages.openjiuwen_legacy_mcp.fault_catalog import FaultId
+from packages.openjiuwen_legacy_mcp.playwright_interceptor import PlaywrightChaosInterceptor
 from packages.openjiuwen_legacy_mcp.credential_vault import CredentialVault, VaultHandle
 from packages.openjiuwen_legacy_mcp.errors import LocatorNotFoundError
 from packages.openjiuwen_legacy_mcp.jit_compiler import JITSkillCompiler, WorkSwarmSkillEvolver
@@ -29,6 +31,8 @@ from packages.openjiuwen_legacy_mcp.tier1_compiled import (
 from packages.openjiuwen_legacy_mcp.tier2_multimodal import Tier2MultimodalHealer
 from packages.twin_sandbox.snapshot_capture import PlaywrightTrafficRecorder, capture_live_twin_snapshot
 from packages.twin_sandbox.twin_runner import ShadowTwinSandbox
+
+logger = logging.getLogger(__name__)
 
 
 def build_profile_baseline_skill(
@@ -213,8 +217,8 @@ async def void_profile_record_via_ui(
                 st_attr = await page.locator(profile.receipt_selector).first.get_attribute("data-status")
                 if st_attr:
                     new_status = st_attr.strip()
-            except PlaywrightError:
-                pass
+            except PlaywrightError as _exc:
+                logger.debug("Ignored non-fatal exception: %s", _exc)
         return {
             "status": new_status,
             "mode": "ui_playwright",
@@ -321,8 +325,8 @@ async def execute_profile_order_with_twin(
         if profile.receipt_selector:
             try:
                 await page.locator(profile.receipt_selector).first.wait_for(state="visible", timeout=3500)
-            except PlaywrightError:
-                pass
+            except PlaywrightError as _exc:
+                logger.debug("Ignored non-fatal exception: %s", _exc)
         detail_url = page.url
         if include_screenshot_b64:
             _, final_shot_b64 = await executor._screenshot_digest(page, encode_b64=True)

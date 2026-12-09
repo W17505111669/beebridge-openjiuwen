@@ -363,7 +363,10 @@ def query_dolibarr_records(
     idempotency_key: Optional[str] = None,
     limit: Optional[int] = 200,
 ) -> List[Dict[str, Any]]:
-    """[GROUND-TRUTH ORACLE FOR CHAOSBENCH & TESTS ONLY] 直连 MariaDB llx_societe 反查独立真值账本。"""
+    """[GROUND-TRUTH ORACLE FOR CHAOSBENCH & TESTS ONLY] 直连 MariaDB llx_societe 反查独立真值账本。
+
+    当 limit=None 或 limit<=0 时执行无截断全量查询（用于长稳压测与双库一致性全表核验）。
+    """
     conn = _connect_mariadb(db_name)
     try:
         with conn.cursor() as cur:
@@ -373,11 +376,11 @@ def query_dolibarr_records(
                     "FROM llx_societe WHERE name_alias = %s ORDER BY rowid DESC",
                     (idempotency_key,),
                 )
-            elif limit is not None:
+            elif limit is not None and int(limit) > 0:
                 cur.execute(
                     "SELECT rowid, nom, name_alias, capital, siren, status "
                     "FROM llx_societe WHERE name_alias IS NOT NULL AND name_alias != '' ORDER BY rowid DESC LIMIT %s",
-                    (max(1, int(limit)),),
+                    (int(limit),),
                 )
             else:
                 cur.execute(

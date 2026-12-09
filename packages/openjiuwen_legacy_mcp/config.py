@@ -5,7 +5,7 @@ import logging
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import List, Optional
+from typing import List
 
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
@@ -17,6 +17,12 @@ _ENV_PATH = _REPO_ROOT / ".env"
 _WEAK_VAULT_KEYS = {
     "",
     "beebridge_dev_vault_master_key_change_in_prod",
+    "change-me",
+    "default",
+}
+_WEAK_API_KEYS = {
+    "",
+    "beebridge_console_dev_token_2026",
     "change-me",
     "default",
 }
@@ -50,6 +56,8 @@ class BeeBridgeSettings(BaseModel):
     chaos_proxy_url: str = Field(default="http://127.0.0.1:8103")
     ops_console_port: int = Field(default=8100)
     ops_console_api_key: str = Field(default="beebridge_console_dev_token_2026")
+    ops_approver_api_key: str = Field(default="")
+    hitl_approval_ttl_sec: int = Field(default=86400)
     ops_console_cors_origins: List[str] = Field(
         default_factory=lambda: ["http://127.0.0.1:8100", "http://localhost:8100"]
     )
@@ -66,14 +74,6 @@ class BeeBridgeSettings(BaseModel):
     vlm_model_name: str = Field(default="qwen3-vl-plus")
 
 
-_WEAK_CONSOLE_TOKENS = {
-    "",
-    "beebridge_console_dev_token_2026",
-    "change-me",
-    "default",
-}
-
-
 @lru_cache(maxsize=1)
 def _cached_settings() -> BeeBridgeSettings:
     load_dotenv(_ENV_PATH, override=False)
@@ -84,27 +84,34 @@ def _cached_settings() -> BeeBridgeSettings:
         "BEEBRIDGE_VAULT_KEY",
         default="beebridge_dev_vault_master_key_change_in_prod",
     )
-    console_token = _env_first("OPS_CONSOLE_API_KEY", default="beebridge_console_dev_token_2026")
-
+    console_api_key = _env_first("OPS_CONSOLE_API_KEY", default="beebridge_console_dev_token_2026")
+    approver_api_key = _env_first("OPS_APPROVER_API_KEY", default="")
+    dolibarr_admin_password = _env_first("DOLIBARR_ADMIN_PASSWORD", default="BeeBridgeAdmin2026")
+    mariadb_password = _env_first("MARIADB_PASSWORD", default="doli_pass_2026")
+    expense_portal_password = _env_first("EXPENSE_PORTAL_PASSWORD", default="ExpensePass2026!")
     if beebridge_env == "production":
-        missing: List[str] = []
         if vault_key in _WEAK_VAULT_KEYS:
-            missing.append("CREDENTIAL_VAULT_KEY")
-        if console_token in _WEAK_CONSOLE_TOKENS:
-            missing.append("OPS_CONSOLE_API_KEY")
-        if missing:
+            raise RuntimeError("BEEBRIDGE_ENV=production requires a strong CREDENTIAL_VAULT_KEY.")
+        if console_api_key in _WEAK_API_KEYS:
+            raise RuntimeError("BEEBRIDGE_ENV=production requires a strong OPS_CONSOLE_API_KEY.")
+        if approver_api_key in _WEAK_API_KEYS:
+            raise RuntimeError("BEEBRIDGE_ENV=production requires a strong OPS_APPROVER_API_KEY.")
+        if approver_api_key == console_api_key:
             raise RuntimeError(
-                f"BEEBRIDGE_ENV=production 禁止使用弱默认或空安全凭据，请在 .env 中配置强密钥: {', '.join(missing)}"
+                "BEEBRIDGE_ENV=production requires OPS_APPROVER_API_KEY to be distinct from OPS_CONSOLE_API_KEY (Maker-Checker)."
             )
+        if dolibarr_admin_password in {"", "BeeBridgeAdmin2026"}:
+            raise RuntimeError("BEEBRIDGE_ENV=production requires a non-default DOLIBARR_ADMIN_PASSWORD.")
+        if mariadb_password in {"", "doli_pass_2026"}:
+            raise RuntimeError("BEEBRIDGE_ENV=production requires a non-default MARIADB_PASSWORD.")
+        if expense_portal_password in {"", "ExpensePass2026!"}:
+            raise RuntimeError("BEEBRIDGE_ENV=production requires a non-default EXPENSE_PORTAL_PASSWORD.")
     else:
+        if not approver_api_key:
+            approver_api_key = console_api_key
         if vault_key in _WEAK_VAULT_KEYS:
             logger.warning(
                 "CREDENTIAL_VAULT_KEY is using a development default or weak value; "
-                "set a strong secret in .env before production deployment."
-            )
-        if console_token in _WEAK_CONSOLE_TOKENS:
-            logger.warning(
-                "OPS_CONSOLE_API_KEY is using a development default or weak value; "
                 "set a strong secret in .env before production deployment."
             )
 
@@ -116,17 +123,19 @@ def _cached_settings() -> BeeBridgeSettings:
             "DOLIBARR_TREASURY_URL", "TARGET_FINANCE_URL", default="http://127.0.0.1:8102"
         ).rstrip("/"),
         dolibarr_admin_user=_env_first("DOLIBARR_ADMIN_USER", default="admin"),
-        dolibarr_admin_password=_env_first("DOLIBARR_ADMIN_PASSWORD", default="BeeBridgeAdmin2026"),
+        dolibarr_admin_password=dolibarr_admin_password,
         mariadb_host=_env_first("MARIADB_HOST", default="127.0.0.1"),
         mariadb_port=int(_env_first("MARIADB_PORT", default="33060")),
         mariadb_user=_env_first("MARIADB_USER", default="doli"),
-        mariadb_password=_env_first("MARIADB_PASSWORD", default="doli_pass_2026"),
+        mariadb_password=mariadb_password,
         dolibarr_erp_db=_env_first("DOLIBARR_ERP_DB", default="doli_erp"),
         dolibarr_treasury_db=_env_first("DOLIBARR_TREASURY_DB", default="doli_treasury"),
         redis_url=_env_first("REDIS_URL", default="redis://127.0.0.1:6379/0"),
         chaos_proxy_url=_env_first("CHAOS_PROXY_URL", default="http://127.0.0.1:8103").rstrip("/"),
         ops_console_port=int(_env_first("OPS_CONSOLE_PORT", default="8100")),
-        ops_console_api_key=console_token,
+        ops_console_api_key=console_api_key,
+        ops_approver_api_key=approver_api_key,
+        hitl_approval_ttl_sec=max(1, int(_env_first("HITL_APPROVAL_TTL_SEC", default="86400"))),
         ops_console_cors_origins=[
             o.strip()
             for o in _env_first(
@@ -143,7 +152,7 @@ def _cached_settings() -> BeeBridgeSettings:
         demo_rate_limit_per_min=max(1, int(_env_first("DEMO_RATE_LIMIT_PER_MIN", default="12"))),
         legacy_expense_portal_url=_env_first("LEGACY_EXPENSE_PORTAL_URL", default="http://127.0.0.1:8104").rstrip("/"),
         expense_portal_user=_env_first("EXPENSE_PORTAL_USER", default="finance_ops"),
-        expense_portal_password=_env_first("EXPENSE_PORTAL_PASSWORD", default="ExpensePass2026!"),
+        expense_portal_password=expense_portal_password,
         llm_model_name=_env_first("LLM_MODEL_NAME", default="qwen-plus"),
         vlm_model_name=_env_first("VLM_MODEL_NAME", default="qwen3-vl-plus"),
     )

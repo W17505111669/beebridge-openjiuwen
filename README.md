@@ -11,7 +11,7 @@
 
 ## 一、核心工程定位与四大架构突破
 
-1. **全链路切入 openJiuwen / JiuwenSwarm 六角色原生协同**：`apps/ops_console/backend/api.py`（控制台）、`packages/openjiuwen_legacy_mcp/mcp_server.py`（FastMCP）与 `benchmarks/legacyui_chaosbench/run_bench.py`（基准评估）三大主入口唯一收口 `BeeBridgeSwarmOrchestrator`，采用 `<role>@<run_id>` 按运行实例隔离 `InProcessMessager` 全局总线，`ConcurrencyGovernor` 并发准入与 `BudgetLedger` 预算熔断协同防护。
+1. **全链路切入 openJiuwen / JiuwenSwarm 六角色原生协同**：`apps/ops_console/backend/api.py` + `routers/`（四域解耦控制面、双密钥 Maker-Checker、`X-Trace-Id` 结构化日志）、`packages/openjiuwen_legacy_mcp/mcp_server.py`（FastMCP）与 `benchmarks/legacyui_chaosbench/run_bench.py`（基准评估）三大主入口唯一收口 `BeeBridgeSwarmOrchestrator`，采用 `<role>@<run_id>` 按运行实例隔离 `InProcessMessager` 全局总线，`ConcurrencyGovernor` 并发准入与 `BudgetLedger` 预算熔断协同防护。
 2. **Conch 断网影子数字孪生（0 生产试错）**：所有视觉/VLM 自愈探索均在 `ShadowTwinSandbox` 断网上下文（`context.route("**/*")` 硬拦截非 GET 写流量至本地 `ShadowWriteStub`，`outbound_prod_calls == 0`）结合 SoM 红框标注执行；补丁必须通过 **3/3 边界单据形式化回归门禁** 才 JIT 回编译至 `.skill.zip`，实现 **复发 0.0 Token**。
 3. **金融级护栏：Redis 7 AOF `GraphInterrupt` + UI-Only 对账 Saga**：基于 `openjiuwen.core.foundation.store.base_kv_store.BaseKVStore` 自研异步 `RedisKVStore`，确保高额（`>= 50,000`）或 F10 验证码挂起后跨进程重启 **100%** 恢复；生产态严守 `DB_ORACLE_MODE=false` UI-Only 只读核对，遇代理层 `F12`（0.9× 篡改）或 `F11` HTTP 500 立即触发 UI Saga 逆序冲销（`VOIDED`）并封存 SHA-256 防篡改账本，全程 **0 脏账**。
 4. **双异构真实老系统与 No-Code 热接入**：除双容器 Dolibarr 外，已端到端打通自研异构 SSR HTML + `<form>` + SQLite 门户 **`Legacy Expense Portal (:8104)`**；支持通过 **18–34 行声明式 JSON `TargetSystemProfile`** 或控制台 **Zero-Code Profile 导入弹窗** 一键扩展新系统 MCP 工具。
@@ -23,8 +23,8 @@
 | 维度 / 对比对象 | 对照组 / 基线表现 | BeeBridge 4.0（实测表现） | 关键数据来源 |
 | :--- | :--- | :--- | :--- |
 | **vs 官方外部 SOTA `browser-use==1.0.9`**<br/>（`max_steps=16, timeout=90s`, `qwen3-vl-plus`, 24 单） | `25.0%` 安全闭环（`0.0%` 入账）<br/>均值 **`25,260.9 tok`** · `78,661.2 ms` | **`100.0%`** 安全闭环（`75.0%` 入账）<br/>均值 **`2,365.0 tok`（`-90.6%`）** · **`8,836.7 ms`（`8.9×` 提速）** | `benchmarks/legacyui_chaosbench/results/chaosbench_external_sota.json`（见开源代码仓） |
-| **vs 同底座控制变量 3 组消融**<br/>（12 类故障 × 5 单 × 4 变体 = 240 单） | 闭环 `66.7%~75.0%` · 脏账 **`16.7%`** (`10/60`)<br/>愈合外发写 `3~25` 次 · 复发高达 `5,956.4 tok` | **`100.0%`** 安全闭环 · **`0` 脏账 (`0.0%`)**<br/>**`0` 愈合期生产外发写** · 均值 **`713.0 tok` (`-88.0%`)** · **复发 `0.0 tok`** | `benchmarks/legacyui_chaosbench/results/chaosbench_summary.csv`（见开源代码仓） |
-| **并发长稳与资源零泄漏压测**<br/>（`1819.5s` 满 30 分钟混合压测，`130A+130B挂+130B批+128C+384读=902`） | 并发浏览器句柄与全局总线冲突隐患 | **`902/902` 请求 0 错误（`0.0%`）** · 混合 P50 `390.44 ms`（全量只读 `n=384` P50 `48.53 ms` / 写剧本 `n=518` P50 `7,549.95 ms`）<br/>无末尾重置全表对账 `389/389` (`261/261 POSTED`) 对称 `True` · 冷却残余 Chromium **`0`** | [docs/soak_test_summary.md](docs/soak_test_summary.md) · [docs/soak_test_report.json](docs/soak_test_report.json) |
+| **vs 同底座控制变量 3 组消融**<br/>（12 类故障 × 5 单 × 4 变体 = 240 单） | 闭环 `36.7%~75.0%` · 脏账 **`11.7%~16.7%`** (`7~10/60`)<br/>愈合外发写 `3~91` 次 · 复发高达 `21,103.8 tok` | **`100.0%`** 安全闭环 · **`0` 脏账 (`0.0%`)**<br/>**`0` 愈合期生产外发写** · 均值 **`712.6 tok` (`-96.6%`)** · **复发 `0.0 tok`** | `benchmarks/legacyui_chaosbench/results/chaosbench_summary.csv`（见开源代码仓） |
+| **并发长稳与资源零泄漏压测**<br/>（`1821.84s` 满 30 分钟混合压测，`156A+155B挂+155B批+154C+462读=1082`） | 并发浏览器句柄与全局总线冲突隐患 | **`1,082/1,082` 请求 0 错误（`0.0%`）** · 混合 P50 `441.07 ms`（全量只读 `n=462` P50 `67.77 ms` / 写剧本 `n=620` P50 `6,396.52 ms`）<br/>无末尾重置全表对账 `466/466` (`312/312 POSTED`) 对称 `True` · 冷却残余 Chromium **`0`** | [docs/soak_test_summary.md](docs/soak_test_summary.md) · [docs/soak_test_report.json](docs/soak_test_report.json) |
 | **HITL 跨进程断点重启恢复** | 内存 Checkpointer 重启丢失 (`0.0%`) | `RedisKVStore` (`BaseKVStore`) + Redis 7 AOF **`100.0%`** | `benchmarks/legacyui_chaosbench/results/ecosystem_impact_report.json`（见开源代码仓） |
 
 ---

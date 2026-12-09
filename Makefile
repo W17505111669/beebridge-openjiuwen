@@ -31,3 +31,6 @@ mcp:
 
 pack-submission:
 	python scripts/pack_submission.py
+
+install-locked:
+	pip install -r requirements.lock && pip install --no-deps -e .
