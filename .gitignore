@@ -17,10 +17,14 @@ __pycache__/
 twin_artifacts/
 
 # Archives, Build Outputs, Logs & Local Configs
+backups/
+graphify-out/
 *.zip
 /dist/
 /logs/
 *.log
+node_modules/
+apps/ops_console/frontend_src/node_modules/
 packages/swarm_agents/skills/*/archive/
 submission_links.json
 docs/reference/

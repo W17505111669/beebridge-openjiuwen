@@ -75,7 +75,56 @@ async def resume_approval(
     exec_result: Optional[Dict[str, Any]] = None
     void_result: Optional[Dict[str, Any]] = None
     payload = dict(rec.payload or {})
-    if req.auto_execute and payload.get("idempotency_key") and payload.get("vendor"):
+    if req.auto_execute and payload.get("app_type") == "desktop":
+        if rec.status == "APPROVED":
+            from packages.openjiuwen_legacy_mcp.desktop_auto_agent import DesktopAutoAgent
+
+            agent = DesktopAutoAgent(skills_root=_api().SKILLS_ROOT, audit_ledger=_api().LEDGER)
+            d_res = await agent.auto_run(
+                title_regex=str(payload.get("title_regex") or ""),
+                profile_id=str(payload.get("profile_id") or ""),
+                goal=str(payload.get("goal") or ""),
+                params=dict(payload.get("params") or {}),
+                approved=True,
+                dry_run_dialog_cancel=bool(payload.get("dry_run_dialog_cancel", False)),
+            )
+            exec_result = d_res.to_dict()
+            if exec_result.get("snapshot_b64"):
+                _api().EVENT_BUS.latest_prod_screenshot_b64 = str(exec_result["snapshot_b64"])
+            if exec_result.get("som_screenshot_b64"):
+                _api().EVENT_BUS.latest_twin_som_screenshot_b64 = str(exec_result["som_screenshot_b64"])
+            await asyncio.to_thread(
+                svc.append_run_history,
+                {
+                    "run_id": d_res.run_id,
+                    "profile_id": d_res.profile_id,
+                    "app_type": "desktop",
+                    "idempotency_key": rec.idempotency_key,
+                    "status": d_res.status,
+                    "summary": f"[HITL Approved] {d_res.message}",
+                    "goal": str(payload.get("goal") or ""),
+                    "window_title": d_res.window_title,
+                    "step_timeline": list(getattr(d_res, "step_timeline", []) or []),
+                    "suggestions": list(getattr(d_res, "suggestions", []) or []),
+                    "latency_ms": d_res.total_ms,
+                    "token_used": 0,
+                    "audit_sha256": d_res.audit_sha256,
+                },
+            )
+        else:
+            bundle = _api().LEDGER.append(
+                AuditBundle(
+                    run_id=rec.run_id,
+                    idempotency_key=rec.idempotency_key,
+                    tool_name=rec.tool_name,
+                    tier_used="Tier0_PolicyGate",
+                    twin_verified=True,
+                    reconciliation_rate=1.0,
+                    approver_signature=rec.approver_signature or f"rejected:{req.approver_id}",
+                )
+            )
+            void_result = {"status": "REJECTED_BLOCKED", "audit_sha256": bundle.bundle_sha256}
+    elif req.auto_execute and payload.get("idempotency_key") and (payload.get("vendor") or payload.get("extra_payload")):
         if rec.status == "APPROVED":
             saved_faults = _api()._INTERRUPT_FAULTS.pop(interrupt_id, None)
             saved_profile = _api()._INTERRUPT_PROFILES.pop(interrupt_id, str(payload.get("profile_id") or "dolibarr-erp-sync"))
@@ -83,11 +132,12 @@ async def resume_approval(
                 tool_name=rec.tool_name or "erp.create_voucher",
                 profile_id=saved_profile,
                 idempotency_key=str(payload["idempotency_key"]),
-                vendor=str(payload["vendor"]),
-                amount=float(payload.get("amount", 0.0)),
+                vendor=str(payload.get("vendor") or "CustomWebEntry"),
+                amount=float(payload.get("amount", 1.0)) if float(payload.get("amount", 1.0)) > 0 else 1.0,
                 tax_id=str(payload.get("tax_id", "91330100MA2800001X")),
                 approved_interrupt_id=interrupt_id,
                 faults=saved_faults,
+                payload=dict(payload.get("extra_payload") or {}),
             )
             exec_result = await svc._run_trigger_via_engine(trig)
         else:

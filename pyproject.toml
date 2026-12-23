@@ -34,6 +34,8 @@ full = [
     "mcp>=1.26.0",
     "Pillow>=10.0.0",
     "python-pptx>=1.0.2",
+    "pywin32>=306; sys_platform == 'win32'",
+    "uiautomation>=2.0.20; sys_platform == 'win32'",
 ]
 proxy = [
     "mitmproxy>=10.0.0",

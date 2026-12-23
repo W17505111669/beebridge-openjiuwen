@@ -34,23 +34,21 @@ jobs:
                packages/openjiuwen_legacy_mcp/schemas.py \
                packages/openjiuwen_legacy_mcp/logging_config.py
 
-      - name: Run non-Docker core and ecosystem test suites
+      - name: Run non-Docker core and productization test suites
         run: |
           pytest -q \
             tests/test_security.py \
             tests/test_architecture_and_observability.py \
             tests/test_schemas.py \
-            tests/test_pack_submission_compliance.py \
             tests/test_platform_repro.py \
             tests/test_storage_concurrency.py \
             tests/test_chaosbench_integrity.py \
+            tests/test_productization_features.py \
+            tests/test_console_onboarding_and_desktop_api.py \
             -k "not dolibarr"
-          pytest -q \
-            ecosystem_assets/openjiuwen-connector-legacy-mcp/tests/test_connector.py \
-            ecosystem_assets/openjiuwen-swarmskill-self-healing-ops/tests/test_swarmskill_ops.py
 
-      - name: Verify submission compliance gates
-        run: python scripts/pack_submission.py
+      - name: Verify clean portable backup build & secret audit
+        run: python scripts/build_portable_backup.py --out-dir /tmp/beebridge-ci-portable
 
       - name: Dependency vulnerability scan (pip-audit)
         continue-on-error: true

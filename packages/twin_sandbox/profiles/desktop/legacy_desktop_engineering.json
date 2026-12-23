@@ -1,0 +1,51 @@
+{
+  "profile_id": "legacy-desktop-engineering",
+  "display_name": "LegacySim Studio 2004 (Native Win32/Tk Engineering Workbench)",
+  "window_title_regex": "LegacySim Studio 2004.*",
+  "executable_name": "python.exe",
+  "controls": [
+    {
+      "field_key": "sim_id",
+      "control_type": "Edit",
+      "control_name": "Simulation ID",
+      "action": "set_text"
+    },
+    {
+      "field_key": "module_name",
+      "control_type": "Edit",
+      "control_name": "Signal Module",
+      "action": "set_text"
+    },
+    {
+      "field_key": "carrier_freq_mhz",
+      "control_type": "Edit",
+      "control_name": "Carrier Freq (MHz)",
+      "action": "set_text"
+    },
+    {
+      "field_key": "snr_db",
+      "control_type": "Edit",
+      "control_name": "SNR Threshold (dB)",
+      "action": "set_text"
+    },
+    {
+      "field_key": "submit",
+      "control_type": "Button",
+      "control_name": "Run & Save Simulation",
+      "action": "click"
+    },
+    {
+      "field_key": "status",
+      "control_type": "Text",
+      "control_name": "STATUS_READOUT",
+      "action": "read_text"
+    }
+  ],
+  "submit_control_key": "submit",
+  "status_control_key": "status",
+  "high_risk_actions": ["batch_hardware_flash"],
+  "high_risk_threshold_field": "carrier_freq_mhz",
+  "high_risk_threshold_value": 10000.0,
+  "require_approval_for_high_risk": true,
+  "notes": "Demonstrates Tier-1 Win32 control automation, Canvas custom-button drift fallback via Snapshot Shadow Twin + SoM, and high-frequency HITL guardrail."
+}

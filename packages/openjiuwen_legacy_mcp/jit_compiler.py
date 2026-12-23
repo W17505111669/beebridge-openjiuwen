@@ -219,7 +219,9 @@ class WorkSwarmSkillEvolver:
             if (skill_dir / "SKILL.md").exists():
                 await self.evolution_store.archive_skill_body(evolved.skill_id)
 
-            meta = self._write_skill_artifacts(evolved, diff_lines, reconciliation_rate)
+            meta: Dict[str, Any] = dict(
+                self._write_skill_artifacts(evolved, diff_lines, reconciliation_rate)
+            )
 
             evo_patch = EvolutionPatch(
                 section="Instructions",

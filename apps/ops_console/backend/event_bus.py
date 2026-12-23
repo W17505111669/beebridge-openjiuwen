@@ -6,7 +6,9 @@ from collections import deque
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Any, Deque, Dict, List, Optional, Set
+from pathlib import Path
+import re
+from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 import uuid
 
 from fastapi import WebSocket
@@ -21,6 +23,13 @@ def _now_iso() -> str:
 
 
 _ALL_ROLES = ("leader", "scout", "weaver", "runner", "guardian", "auditor")
+_MIN_SCREENSHOT_B64_LEN = 200
+_PREVIEW_SLUG_RE = re.compile(r"[^A-Za-z0-9._\-]")
+
+
+def _profile_preview_slug(profile_id: str) -> str:
+    slug = _PREVIEW_SLUG_RE.sub("_", (profile_id or "").strip())[:96].strip("._")
+    return slug or "default"
 
 
 class ConsoleEventBus:
@@ -44,6 +53,8 @@ class ConsoleEventBus:
         self.last_pubsub_mode: str = "redis_pubsub" if self.redis_url else "memory_only"
         self.latest_prod_screenshot_b64: str = ""
         self.latest_twin_som_screenshot_b64: str = ""
+        self.prod_screenshots_by_profile: Dict[str, str] = {}
+        self.som_screenshots_by_profile: Dict[str, str] = {}
         self.active_roles: Dict[str, str] = {role: "IDLE" for role in _ALL_ROLES}
         self.cumulative_prompt_tokens: int = 0
         self.cumulative_completion_tokens: int = 0
@@ -94,6 +105,71 @@ class ConsoleEventBus:
             self._loop = loop or asyncio.get_running_loop()
         except RuntimeError:
             logger.debug("No active asyncio event loop available during bind_loop")
+
+    @staticmethod
+    def _preview_paths(profile_id: str, runtime_dir: Path) -> Tuple[Path, Path]:
+        base = Path(runtime_dir) / "previews"
+        slug = _profile_preview_slug(profile_id)
+        return base / f"{slug}.prod.b64", base / f"{slug}.som.b64"
+
+    def set_profile_screenshots(
+        self,
+        profile_id: str,
+        *,
+        prod_b64: str = "",
+        som_b64: str = "",
+        runtime_dir: Optional[Path] = None,
+    ) -> None:
+        """按应用隔离缓存实时画面与 SoM 标注图（可选持久化至 runtime_dir/previews 以便重启后仍可展示）。"""
+        pid = (profile_id or "").strip()
+        prod = prod_b64 if isinstance(prod_b64, str) and len(prod_b64) > _MIN_SCREENSHOT_B64_LEN else ""
+        som = som_b64 if isinstance(som_b64, str) and len(som_b64) > _MIN_SCREENSHOT_B64_LEN else ""
+        if not pid or (not prod and not som):
+            return
+        if prod:
+            self.prod_screenshots_by_profile[pid] = prod
+            self.latest_prod_screenshot_b64 = prod
+        if som:
+            self.som_screenshots_by_profile[pid] = som
+            self.latest_twin_som_screenshot_b64 = som
+        if runtime_dir is None:
+            return
+        prod_path, som_path = self._preview_paths(pid, Path(runtime_dir))
+        try:
+            prod_path.parent.mkdir(parents=True, exist_ok=True)
+            if prod:
+                prod_path.write_text(prod, encoding="ascii")
+            if som:
+                som_path.write_text(som, encoding="ascii")
+        except (OSError, UnicodeEncodeError) as exc:
+            logger.warning("Failed to persist preview screenshots for profile %r: %s", pid, exc)
+
+    def get_profile_screenshots(
+        self,
+        profile_id: str,
+        *,
+        runtime_dir: Optional[Path] = None,
+    ) -> Tuple[str, str]:
+        """返回指定应用的 (生产画面, SoM 标注图)；绝不回退到其他应用的全局截图。"""
+        pid = (profile_id or "").strip()
+        if not pid:
+            return "", ""
+        prod = self.prod_screenshots_by_profile.get(pid, "")
+        som = self.som_screenshots_by_profile.get(pid, "")
+        if runtime_dir is not None and (not prod or not som):
+            prod_path, som_path = self._preview_paths(pid, Path(runtime_dir))
+            try:
+                if not prod and prod_path.is_file():
+                    prod = prod_path.read_text(encoding="ascii").strip()
+                    if prod:
+                        self.prod_screenshots_by_profile[pid] = prod
+                if not som and som_path.is_file():
+                    som = som_path.read_text(encoding="ascii").strip()
+                    if som:
+                        self.som_screenshots_by_profile[pid] = som
+            except (OSError, UnicodeDecodeError) as exc:
+                logger.debug("Failed to load persisted preview screenshots for profile %r: %s", pid, exc)
+        return prod, som
 
     async def connect(self, websocket: WebSocket) -> None:
         self.bind_loop()
@@ -204,12 +280,17 @@ class ConsoleEventBus:
                 self._redis_pub_client = None
 
     def _update_state(self, event_type: str, data: Dict[str, Any]) -> None:
+        pid = str(data.get("profile_id") or self.active_profile_id or "").strip()
         shot = data.get("screenshot_b64")
-        if isinstance(shot, str) and len(shot) > 4000:
+        if isinstance(shot, str) and len(shot) > _MIN_SCREENSHOT_B64_LEN:
             self.latest_prod_screenshot_b64 = shot
+            if pid:
+                self.prod_screenshots_by_profile[pid] = shot
         som_shot = data.get("som_screenshot_b64")
-        if isinstance(som_shot, str) and len(som_shot) > 4000:
+        if isinstance(som_shot, str) and len(som_shot) > _MIN_SCREENSHOT_B64_LEN:
             self.latest_twin_som_screenshot_b64 = som_shot
+            if pid:
+                self.som_screenshots_by_profile[pid] = som_shot
         if event_type == "run_started":
             for r in _ALL_ROLES:
                 self.active_roles[r] = "IDLE"
@@ -285,7 +366,11 @@ class ConsoleEventBus:
                     "new_version": str(data.get("new_version") or data.get("skill_version") or ""),
                     "evolved_from": str(data.get("evolved_from") or ""),
                     "twin_passed": str(data.get("twin_passed") or f"{ver_rep.get('passed_count', 0)}/{ver_rep.get('total_count', 0)}"),
-                    "outbound_prod_calls": int(data.get("outbound_prod_calls", ver_rep.get("outbound_prod_calls", 0))),
+                    "outbound_prod_calls": int(
+                        data["outbound_prod_calls"]
+                        if data.get("outbound_prod_calls") is not None
+                        else (ver_rep.get("outbound_prod_calls") or 0)
+                    ),
                     "diff_lines": list(data.get("diff_lines") or []),
                     "model_name": str(data.get("model_name") or ""),
                     "prompt_tokens": int(data.get("prompt_tokens") or 0),

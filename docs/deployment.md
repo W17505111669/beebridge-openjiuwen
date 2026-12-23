@@ -70,6 +70,7 @@ MAX_CONCURRENT_BROWSERS=2
 | **静态质量门禁** | `ruff check .` & `mypy` | 0 Lint 错误、0 反向导入、0 静默 `except: pass` |
 | **Profile 自动生成** | `beebridge profile-init --url "http://127.0.0.1:8104/expense/submit.html" --login-url "http://127.0.0.1:8104/login"` | Playwright 自动提取 DOM 多信号并输出合法 `TargetSystemProfile` JSON |
 | **Prometheus 观测指标** | `curl -s http://127.0.0.1:8100/metrics` | 返回 200 及 `beebridge_requests_total`、`beebridge_request_duration_seconds`、`beebridge_browser_pool_active`、`beebridge_self_heal_total`、`beebridge_hitl_approvals_total` |
+| **Windows 桌面 / 零配置自发现** | `python scripts/demo_desktop_bridge.py` & `python scripts/demo_systemview_e2e.py` | 验证 Win32 `LegacySim 2004` GDI 漂移 3/3 自愈（`08_desktop_sim_drift_som.png`）与本机 `SystemView 5.0` 6 阶段调参/HITL/仿真对比（`09_systemview_live_e2e.png`）；零配置全自动执行可调 `beebridge desktop-auto` 或 `POST /api/desktop/auto-run` |
 | **生态资产测试** | `pytest ecosystem_assets/ -q` | 4 个独立开源资产全部 100% 通过且 0 Dolibarr 耦合 |
 | **长稳并发压测** | `python scripts/soak_test_30min.py --duration-minutes 30 --concurrency 2` | `1,082` 请求 `0` 错误、`0` 残余 Chromium、MariaDB 全表对称 |
 

@@ -42,9 +42,11 @@ def _encode_kv_value(value: str | bytes) -> bytes:
     return _STR_TAG + value.encode("utf-8")
 
 
-def _decode_kv_value(raw: Optional[bytes]) -> Optional[str | bytes]:
+def _decode_kv_value(raw: Optional[bytes | str]) -> Optional[str | bytes]:
     if raw is None:
         return None
+    if isinstance(raw, str):
+        return raw
     if raw.startswith(_BIN_TAG):
         return raw[len(_BIN_TAG) :]
     if raw.startswith(_STR_TAG):
@@ -452,6 +454,8 @@ class PersistentInterruptCheckpointer:
             kv = RedisKVStore(self.redis_url, namespace=self.redis_prefix.rstrip(":"))
             try:
                 await kv.set(rec.interrupt_id, rec.model_dump_json())
+            except (redis.exceptions.RedisError, OSError, TimeoutError) as exc:
+                logger.warning("Redis asuspend(%s) offline fallback to local snapshot: %s", rec.interrupt_id, exc)
             finally:
                 await kv.aclose()
         return rec
@@ -509,6 +513,8 @@ class PersistentInterruptCheckpointer:
                 kv = RedisKVStore(self.redis_url, namespace=self.redis_prefix.rstrip(":"))
                 try:
                     await kv.set(rec.interrupt_id, rec.model_dump_json())
+                except (redis.exceptions.RedisError, OSError, TimeoutError) as exc:
+                    logger.warning("Redis expire(%s) offline fallback to local snapshot: %s", rec.interrupt_id, exc)
                 finally:
                     await kv.aclose()
             record_hitl_outcome("expired")
@@ -526,6 +532,8 @@ class PersistentInterruptCheckpointer:
             kv = RedisKVStore(self.redis_url, namespace=self.redis_prefix.rstrip(":"))
             try:
                 await kv.set(rec.interrupt_id, rec.model_dump_json())
+            except (redis.exceptions.RedisError, OSError, TimeoutError) as exc:
+                logger.warning("Redis aresume(%s) offline fallback to local snapshot: %s", rec.interrupt_id, exc)
             finally:
                 await kv.aclose()
         record_hitl_outcome(rec.status)

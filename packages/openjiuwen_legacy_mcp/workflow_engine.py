@@ -396,16 +396,17 @@ class BeeBridgeWorkflowEngine:
                     lambda: void_dolibarr_record(TREASURY_DB_NAME, eff_key, reason="Saga rollback on mismatch/500"),
                 )
         else:
+            erp_void_url = erp_card_url
             saga.record_async_step(
                 "erp.void_voucher",
-                lambda u=erp_card_url: void_dolibarr_record_via_ui(
+                lambda: void_dolibarr_record_via_ui(
                     self.erp_url,
                     eff_key,
                     vault=self.vault,
                     secret_handle=self.secret_handle,
                     reason="Saga UI rollback on mismatch/500",
                     headless=self.headless,
-                    card_url=u,
+                    card_url=erp_void_url,
                 ),
             )
             if sync_treasury:

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from enum import Enum
 import ipaddress
 import os
+import re
 from typing import Any, Dict, List, Literal, Optional, Tuple
 from urllib.parse import urlparse
 
@@ -73,9 +74,11 @@ class SOPStep(BaseModel):
         "login",
         "fill",
         "fill_secret",
+        "select",
         "click",
         "click_canvas",
         "check",
+        "upload_file",
         "dismiss_modal",
         "confirm_dialog",
         "wait",
@@ -91,6 +94,41 @@ class SOPStep(BaseModel):
     pre_assertion: str = ""
     post_assertion: str = ""
     origin: Literal["baseline", "L1_healed", "L2_healed"] = "baseline"
+
+
+class FormFieldSpec(BaseModel):
+    """通用 Web 表单字段声明：支持除默认 4 财务字段外的任意遗留系统表单输入。"""
+
+    key: str
+    label: str = ""
+    selector: str = ""
+    field_type: Literal[
+        "text",
+        "email",
+        "url",
+        "tel",
+        "search",
+        "number",
+        "range",
+        "color",
+        "select",
+        "textarea",
+        "date",
+        "time",
+        "datetime-local",
+        "month",
+        "week",
+        "checkbox",
+        "radio",
+        "file",
+        "password",
+    ] = "text"
+    required: bool = False
+    default_value: str = ""
+    aliases: List[str] = Field(default_factory=list)
+    options: List[str] = Field(default_factory=list)
+    multiple: bool = False
+    accept: str = ""
 
 
 class TargetSystemProfile(BaseModel):
@@ -123,8 +161,17 @@ class TargetSystemProfile(BaseModel):
     detail_url_pattern: str = ""
     void_button_selector: str = ""
     submit_button_selector: str = ""
+    submit_button_label: str = ""
     receipt_selector: str = ""
     field_selectors: Dict[str, str] = Field(default_factory=dict)
+    custom_fields: List[FormFieldSpec] = Field(default_factory=list)
+    skipped_fields: List[Dict[str, str]] = Field(default_factory=list)
+    ai_enhancement: Dict[str, Any] = Field(default_factory=dict)
+    healthcheck_path: str = ""
+    reconcile_mode: Literal["ui_table", "receipt_text", "none"] = "ui_table"
+    requires_auth: bool = False
+    credential_ref: str = ""
+    is_builtin_demo: bool = False
 
     @staticmethod
     def _validate_safe_url(raw: str, field_name: str, *, allow_relative: bool = False) -> str:
@@ -170,7 +217,7 @@ class TargetSystemProfile(BaseModel):
     def _check_base_url(cls, v: str) -> str:
         return cls._validate_safe_url(v, "base_url", allow_relative=False)
 
-    @field_validator("entry_path", "list_path", "login_path", "detail_url_pattern")
+    @field_validator("entry_path", "list_path", "login_path", "detail_url_pattern", "healthcheck_path")
     @classmethod
     def _check_path_urls(cls, v: str, info: Any) -> str:
         return cls._validate_safe_url(v, str(info.field_name), allow_relative=True)
@@ -179,6 +226,60 @@ class TargetSystemProfile(BaseModel):
     @classmethod
     def _check_write_endpoints(cls, v: List[str]) -> List[str]:
         return [cls._validate_safe_url(item, "write_endpoint_paths", allow_relative=True) for item in v]
+
+
+class DesktopControlSpec(BaseModel):
+    """桌面遗留软件单个控件的 UIA/Win32 与相对坐标多信号描述。"""
+
+    field_key: str
+    control_type: Literal["Edit", "Button", "CheckBox", "RadioButton", "ComboBox", "CanvasRegion", "MenuItem", "Text"] = "Edit"
+    automation_id: str = ""
+    control_name: str = ""
+    class_name: str = ""
+    rel_bbox: Optional[Tuple[float, float, float, float]] = None
+    action: Literal["set_text", "click", "click_canvas", "read_text"] = "set_text"
+    high_risk: bool = False
+
+
+class DesktopAppProfile(BaseModel):
+    """Windows/桌面老软件声明式配置画像（如 SystemView / LegacySim 2004 等 Win32/MFC/Tkinter 客户端）。"""
+
+    profile_id: str
+    display_name: str
+    window_title_regex: str
+    executable_name: str = ""
+    controls: List[DesktopControlSpec] = Field(default_factory=list)
+    menu_commands: Dict[str, int] = Field(default_factory=dict)
+    submit_control_key: str = "submit"
+    status_control_key: str = "status"
+    high_risk_actions: List[str] = Field(default_factory=list)
+    high_risk_threshold_field: str = ""
+    high_risk_threshold_value: float = 0.0
+    require_approval_for_high_risk: bool = True
+    disabled_controls_skipped: int = 0
+    ai_enhancement: Dict[str, Any] = Field(default_factory=dict)
+    notes: str = ""
+
+    @field_validator("window_title_regex")
+    @classmethod
+    def _check_window_regex(cls, v: str) -> str:
+        val = (v or "").strip()
+        if not val:
+            raise ValueError("window_title_regex must not be empty")
+        try:
+            re.compile(val)
+        except re.error as exc:
+            raise ValueError(f"Invalid window_title_regex {val!r}: {exc}") from exc
+        return val
+
+    @field_validator("executable_name")
+    @classmethod
+    def _check_executable_name(cls, v: str) -> str:
+        val = (v or "").strip()
+        forbidden = (";", "|", "&", "$", "`", "<", ">", "\n", "\r")
+        if any(ch in val for ch in forbidden):
+            raise ValueError(f"executable_name contains forbidden shell characters: {val!r}")
+        return val
 
 
 class CompiledSkillSpec(BaseModel):

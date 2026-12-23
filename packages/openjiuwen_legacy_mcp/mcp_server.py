@@ -17,6 +17,12 @@ if _STDIO_MODE:
 
 from mcp.server.fastmcp import FastMCP
 
+from packages.openjiuwen_legacy_mcp.audit_ledger import AuditLedger
+from packages.openjiuwen_legacy_mcp.desktop_adapter import (
+    DesktopTaskRunner,
+    Win32DesktopBackend,
+    available_desktop_profiles,
+)
 from packages.openjiuwen_legacy_mcp.fault_catalog import FaultId
 from packages.openjiuwen_legacy_mcp.playwright_interceptor import PlaywrightChaosInterceptor
 from packages.openjiuwen_legacy_mcp.config import get_settings
@@ -470,6 +476,121 @@ def create_official_mcp_server(
         name="finance.reconcile_ledger",
         description="Reconcile Dolibarr ERP vs Dolibarr Treasury MariaDB ledgers and auto-trigger Saga rollback on mismatch or 500.",
     )
+
+    @mcp.tool(
+        name="desktop.list_profiles",
+        description="List declarative Windows desktop application profiles (e.g. SystemView / LegacySim 2004).",
+    )
+    def desktop_list_profiles() -> List[Dict[str, Any]]:
+        return available_desktop_profiles()
+
+    @mcp.tool(
+        name="desktop.execute_task",
+        description="Execute a legacy Windows desktop GUI task via Tier-1 Win32/UIA, Snapshot Shadow Twin SoM healing, and HITL guardrails.",
+    )
+    async def desktop_execute_task(
+        profile_id: str,
+        payload: Dict[str, Any],
+        approved: bool = False,
+    ) -> Dict[str, Any]:
+        runner = DesktopTaskRunner(
+            Win32DesktopBackend(),
+            skills_root=gw.skills_root,
+            audit_ledger=gw.audit_ledger if isinstance(gw.audit_ledger, AuditLedger) else None,
+        )
+        res = await runner.execute_task(profile_id, payload, approved=approved)
+        return {
+            "run_id": res.run_id,
+            "status": res.status,
+            "tier_used": res.tier_used,
+            "token_used": res.token_used,
+            "latency_ms": res.latency_ms,
+            "outbound_twin_actions": res.outbound_twin_actions,
+            "prod_trial_errors": res.prod_trial_errors,
+            "verified_cases": res.verified_cases,
+            "audit_sha256": res.audit_sha256,
+            "message": res.message,
+        }
+
+    @mcp.tool(
+        name="desktop.systemview_workflow",
+        description="Run 6-stage real SystemView 5.0 DSP simulation workflow safely against an isolated .svu copy.",
+    )
+    async def desktop_systemview_workflow(
+        sample_rate_hz: str = "100",
+        amplitude_v: str = "1.5",
+        frequency_hz: str = "12",
+    ) -> Dict[str, Any]:
+        import asyncio
+        import tempfile
+
+        from packages.openjiuwen_legacy_mcp.systemview_controller import SystemViewController
+
+        ctrl = SystemViewController(
+            skills_root=gw.skills_root,
+            audit_ledger=gw.audit_ledger if isinstance(gw.audit_ledger, AuditLedger) else None,
+        )
+        with tempfile.TemporaryDirectory(prefix="beebridge_sv_mcp_", ignore_cleanup_errors=True) as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            result = await asyncio.to_thread(
+                ctrl.run_full_qam_workflow,
+                work_dir=tmp_path,
+                comparison_out=tmp_path / "systemview_e2e_comparison.png",
+                sample_rate_hz=sample_rate_hz,
+                amplitude_v=amplitude_v,
+                frequency_hz=frequency_hz,
+            )
+            return result.to_dict()
+
+    @mcp.tool(
+        name="desktop.auto_discover",
+        description="Zero-touch discover a running Windows desktop app's neighbor-labeled controls and full Win32 menu tree.",
+    )
+    def desktop_auto_discover(
+        title_regex: str,
+        save_profile: bool = False,
+    ) -> Dict[str, Any]:
+        from packages.openjiuwen_legacy_mcp.desktop_auto_agent import DesktopAutoAgent
+
+        agent = DesktopAutoAgent(
+            skills_root=gw.skills_root,
+            audit_ledger=gw.audit_ledger if isinstance(gw.audit_ledger, AuditLedger) else None,
+        )
+        prof, ctrl_count, disc_ms = agent.auto_discover(title_regex, save_profile=save_profile)
+        return {
+            "profile_id": prof.profile_id,
+            "display_name": prof.display_name,
+            "controls_discovered": ctrl_count,
+            "menus_discovered": len(prof.menu_commands),
+            "discovery_ms": disc_ms,
+            "profile": prof.model_dump(),
+        }
+
+    @mcp.tool(
+        name="desktop.auto_run",
+        description="Zero-touch execute a natural-language goal and parameters on any running Windows desktop app.",
+    )
+    async def desktop_auto_run(
+        title_regex: str,
+        goal: str = "",
+        params: Optional[Dict[str, Any]] = None,
+        approved: bool = False,
+        dry_run_dialog_cancel: bool = False,
+    ) -> Dict[str, Any]:
+        from packages.openjiuwen_legacy_mcp.desktop_auto_agent import DesktopAutoAgent
+
+        agent = DesktopAutoAgent(
+            skills_root=gw.skills_root,
+            audit_ledger=gw.audit_ledger if isinstance(gw.audit_ledger, AuditLedger) else None,
+        )
+        res = await agent.auto_run(
+            title_regex=title_regex,
+            goal=goal,
+            params=params or {},
+            approved=approved,
+            dry_run_dialog_cancel=dry_run_dialog_cancel,
+        )
+        return res.to_dict()
 
     @mcp.resource("beebridge://skills/dolibarr-erp-sync", mime_type="text/markdown")
     def read_dolibarr_skill() -> str:
