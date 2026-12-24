@@ -1,9 +1,11 @@
-"""蜂桥 4.0 控制面 FastAPI 应用装配入口（鉴权、限流、trace_id 中间件与领域 Router 注册）。"""
+"""蜂桥控制面 FastAPI 应用装配入口（鉴权、限流、trace_id 中间件与领域 Router 注册）。"""
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 import hmac
 import logging
-import math
+from packages.openjiuwen_legacy_mcp.version import RELEASE, VERSION
 import os
 from pathlib import Path
 import time
@@ -18,7 +20,9 @@ from pydantic import BaseModel, Field, field_validator
 
 from apps.ops_console.backend.event_bus import ConsoleEventBus
 from packages.openjiuwen_legacy_mcp.audit_ledger import AuditLedger, ExternalMemoryStore
+from packages.openjiuwen_legacy_mcp.amounts import as_money
 from packages.openjiuwen_legacy_mcp.config import get_settings
+from packages.openjiuwen_legacy_mcp.credential_vault import CredentialVault
 from packages.openjiuwen_legacy_mcp.distributed_state import (
     DistributedRateLimiter,
     InMemorySlidingWindowRateLimiter as SlidingWindowRateLimiter,  # noqa: F401
@@ -32,6 +36,7 @@ from packages.openjiuwen_legacy_mcp.logging_config import (
 from packages.openjiuwen_legacy_mcp.mcp_server import LegacyMCPServer
 from packages.openjiuwen_legacy_mcp.metrics import record_http_request
 from packages.openjiuwen_legacy_mcp.saga_checkpointer import PersistentInterruptCheckpointer
+from packages.openjiuwen_legacy_mcp.user_settings import apply_settings_to_env, load_user_settings
 from packages.twin_sandbox.profiles import list_target_profiles
 
 configure_logging()
@@ -41,27 +46,62 @@ REPO_ROOT = _CFG.repo_root
 RUNTIME_DIR = Path(__file__).resolve().parent / ".runtime"
 SKILLS_ROOT = REPO_ROOT / "packages" / "swarm_agents" / "skills"
 FRONTEND_DIR = Path(__file__).resolve().parents[1] / "frontend"
-FRONTEND_HTML = FRONTEND_DIR / "index.html"
+FRONTEND_DIST_DIR = FRONTEND_DIR / "dist"
+FRONTEND_HTML = FRONTEND_DIST_DIR / "index.html"
+
+
+def get_profile_vault() -> CredentialVault:
+    """获取按应用隔离的 Fernet 持久化凭据库（零明文落盘、永不回传前端）。"""
+    return CredentialVault(
+        master_key=_CFG.credential_vault_key,
+        storage_path=RUNTIME_DIR / "vault.enc.json",
+    )
+
+
+def get_desktop_profiles_dir() -> Path:
+    return RUNTIME_DIR / "desktop_profiles"
+
+
+def get_run_history_path() -> Path:
+    return RUNTIME_DIR / "run_history.json"
 
 CHECKPOINTER = PersistentInterruptCheckpointer(RUNTIME_DIR / "interrupts.json", redis_url=_CFG.redis_url)
 LEDGER = AuditLedger(RUNTIME_DIR / "audit_ledger.json")
 MEMORY_STORE = ExternalMemoryStore(store_path=RUNTIME_DIR / "external_memory.json")
-EVENT_BUS = ConsoleEventBus(max_history=250, redis_url=_CFG.redis_url)
+EVENT_BUS = ConsoleEventBus(max_history=250, redis_url=_CFG.redis_url, runtime_dir=RUNTIME_DIR)
+
+if (RUNTIME_DIR / "user_settings.json").exists():
+    try:
+        apply_settings_to_env(load_user_settings(RUNTIME_DIR), get_profile_vault())
+    except Exception as _startup_settings_exc:
+        logger.warning("Failed to apply persisted user settings on startup: %s", _startup_settings_exc)
 
 _ALLOWED_CORS_ORIGINS = [
     o for o in (_CFG.ops_console_cors_origins or []) if o and o != "*"
 ] or ["http://127.0.0.1:8100", "http://localhost:8100"]
 
-app = FastAPI(title="BeeBridge 4.0 Ops Console API", version="4.0.0")
+@asynccontextmanager
+async def _lifespan(_: FastAPI):
+    from apps.ops_console.backend.execution_service import stop_local_expense_portal
+
+    try:
+        yield
+    finally:
+        await asyncio.to_thread(stop_local_expense_portal)
+
+
+app = FastAPI(title=f"BeeBridge {RELEASE} Ops Console API", version=VERSION, lifespan=_lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_ALLOWED_CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "X-API-Key", "X-Trace-Id"],
 )
-if FRONTEND_DIR.exists():
-    app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+if (FRONTEND_DIST_DIR / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST_DIR / "assets")), name="spa_assets")
+if FRONTEND_DIST_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(FRONTEND_DIST_DIR)), name="static")
 
 
 def _get_console_api_key() -> str:
@@ -85,6 +125,15 @@ def _is_public_demo_mode() -> bool:
     return bool(_CFG.public_demo_mode)
 
 
+def _is_local_desktop_mode() -> bool:
+    """仅当显式开启 BEEBRIDGE_LOCAL_NO_AUTH 且非生产环境时放行本机桌面免密钥模式。"""
+    env_mode = (os.getenv("BEEBRIDGE_ENV") or _CFG.beebridge_env or "development").strip().lower()
+    if env_mode == "production":
+        return False
+    raw = (os.getenv("BEEBRIDGE_LOCAL_NO_AUTH") or "").strip().lower()
+    return raw in {"1", "true", "yes"}
+
+
 def _get_demo_rate_limit_per_min() -> int:
     raw = os.getenv("DEMO_RATE_LIMIT_PER_MIN")
     if raw is not None and raw.strip():
@@ -98,15 +147,14 @@ def _get_demo_rate_limit_per_min() -> int:
 DEMO_RATE_LIMITER = DistributedRateLimiter(redis_url=_CFG.redis_url, window_seconds=60.0)
 _INTERRUPT_FAULTS: Dict[str, List[FaultId]] = {}
 _INTERRUPT_PROFILES: Dict[str, str] = {}
-_RUNTIME_MCP_SERVER = LegacyMCPServer()
-for _init_prof in list_target_profiles(RUNTIME_DIR / "profiles"):
-    _RUNTIME_MCP_SERVER.register_profile_tool(_init_prof)
 
 _RATE_LIMITED_POST_PREFIXES = (
     "/api/scenarios/",
     "/api/mcp/trigger",
     "/api/approvals/",
     "/api/chaos/",
+    "/api/desktop/",
+    "/api/profiles/discover",
 )
 
 
@@ -160,6 +208,8 @@ async def require_console_auth(
     x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
     authorization: Optional[str] = Header(default=None, alias="Authorization"),
 ) -> str:
+    if _is_local_desktop_mode():
+        return "local_desktop"
     expected = _get_console_api_key()
     if not expected:
         raise HTTPException(
@@ -194,6 +244,8 @@ async def require_approver_auth(
     authorization: Optional[str] = Header(default=None, alias="Authorization"),
 ) -> str:
     """Maker-Checker 审批鉴权：生产/配置独立 OPS_APPROVER_API_KEY 时拒绝仅持操作密钥者越权审批。"""
+    if _is_local_desktop_mode():
+        return "local_desktop"
     env_mode = (os.getenv("BEEBRIDGE_ENV") or _CFG.beebridge_env or "development").strip().lower()
     if _is_public_demo_mode() and env_mode != "production":
         return "public_demo_approver"
@@ -247,6 +299,7 @@ class MCPTriggerRequest(BaseModel):
     sync_treasury: bool = True
     approved_interrupt_id: str = ""
     faults: Optional[List[FaultId]] = None
+    payload: Dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("vendor")
     @classmethod
@@ -256,12 +309,10 @@ class MCPTriggerRequest(BaseModel):
             raise ValueError("vendor must be a non-empty string with length 1..120")
         return clean
 
-    @field_validator("amount")
+    @field_validator("amount", mode="before")
     @classmethod
-    def _validate_amount(cls, v: float) -> float:
-        if not math.isfinite(v) or v <= 0 or v > 1_000_000_000:
-            raise ValueError("amount must be a finite number in (0, 1_000_000_000]")
-        return round(float(v), 2)
+    def _validate_amount(cls, v: object) -> float:
+        return as_money(v)
 
 
 class ProfileImportRequest(BaseModel):
@@ -275,9 +326,17 @@ class ChaosSetRequest(BaseModel):
 
 
 # Register domain routers after auth dependencies and schemas are defined
-from apps.ops_console.backend.routers import approvals, profiles, scenarios, telemetry  # noqa: E402
+from apps.ops_console.backend.routers import (  # noqa: E402
+    approvals,
+    desktop,
+    order_batches,
+    profiles,
+    scenarios,
+    settings,
+    telemetry,
+)
 
-app.include_router(telemetry.router)
-app.include_router(approvals.router)
-app.include_router(profiles.router)
-app.include_router(scenarios.router)
+_RUNTIME_MCP_SERVER: LegacyMCPServer = profiles.build_profile_server(list_target_profiles(RUNTIME_DIR / "profiles"))
+_ROUTER_MODULES: tuple[Any, ...] = (telemetry, approvals, desktop, order_batches, profiles, scenarios, settings)
+for _router_mod in _ROUTER_MODULES:
+    app.include_router(_router_mod.router)

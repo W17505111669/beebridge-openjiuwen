@@ -94,6 +94,29 @@ class JITSkillCompiler:
         )
         return evolved, diff_lines
 
+    def compile_candidate(self, base: CompiledSkillSpec, patch: PlanPatch, stage, *, failed_step: int):
+        """Compile only the specific locator that failed. Never infer a submission step."""
+        indices = [i for i, step in enumerate(base.steps) if step.step_id == failed_step]
+        if type(failed_step) is not int or len(indices) != 1:
+            raise ValueError("Missing or ambiguous failed step")
+        index = indices[0]
+        old = base.steps[index]
+        locator_only = (
+            patch.level == "L1_locator" and not patch.added_steps and not patch.post_steps
+            and patch.updated_action in {"", old.action} and old.action in {"click", "fill", "select", "check"}
+            and not patch.updated_frame_selector and patch.visual_bbox is None and not patch.updated_fingerprint
+            and bool(patch.updated_selector.strip()) and bool(old.selector) and old.selector != patch.updated_selector
+        )
+        candidate = base.model_copy(deep=True, update={
+            "version": _bump_minor_version(base.version), "evolved_from": base.version,
+        })
+        if locator_only:
+            candidate.steps[index] = old.model_copy(deep=True, update={
+                "origin": "L1_healed", "selector": patch.updated_selector,
+                "fallback_selector": old.fallback_selector or old.selector,
+            })
+        return candidate, stage.stage(base, candidate, locator_only and candidate.version != base.version)
+
     def render_playwright_code(self, skill: CompiledSkillSpec) -> str:
         """将编译后的确定性技能渲染为可独立审阅的 0 Token Python Playwright 指令代码。"""
         lines = [
@@ -219,7 +242,9 @@ class WorkSwarmSkillEvolver:
             if (skill_dir / "SKILL.md").exists():
                 await self.evolution_store.archive_skill_body(evolved.skill_id)
 
-            meta = self._write_skill_artifacts(evolved, diff_lines, reconciliation_rate)
+            meta: Dict[str, Any] = dict(
+                self._write_skill_artifacts(evolved, diff_lines, reconciliation_rate)
+            )
 
             evo_patch = EvolutionPatch(
                 section="Instructions",

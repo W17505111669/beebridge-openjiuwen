@@ -1,0 +1,803 @@
+import React, { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Copy,
+  FileCheck2,
+  ListChecks,
+  ShieldCheck,
+  Sparkles,
+  X,
+  XCircle,
+} from "lucide-react";
+import { tr } from "../lib/i18n";
+import { WorkspaceDialog } from "./WorkspaceDialog";
+import { api } from "../lib/api";
+import type { AppKind, AuditEvidence, FieldReadbackItem, Lang, StepTimelineItem, RunHistoryItem } from "../types";
+
+export interface ExecutionReportData extends AuditEvidence {
+  active_page?: string;
+  next_window?: string;
+  workflow_steps?: RunHistoryItem["workflow_steps"];
+  business_id?: string | null;
+  save_verified?: boolean;
+  readback_verified?: Record<string, boolean>;
+  suggestions?: string[];
+  root_run_id?: string;
+  decision?: string;
+  write_http?: number | null;
+  reconcile_checks?: { rejected?: boolean };
+  run_id?: string;
+  profile_id?: string;
+  app_type?: AppKind;
+  app_name?: string;
+  idempotency_key?: string;
+  vendor?: string;
+  amount?: number;
+  goal?: string;
+  window_title?: string;
+  status: string;
+  summary?: string;
+  healed?: boolean;
+  latency_ms?: number;
+  token_used?: number;
+  audit_sha256?: string;
+  interrupt_id?: string;
+  created_at?: string;
+  fields_updated?: Record<string, string>;
+  menu_command_executed?: string;
+  button_clicked?: string;
+  field_readbacks?: FieldReadbackItem[];
+  step_timeline?: StepTimelineItem[];
+}
+
+interface ExecutionReportModalProps {
+  lang: Lang;
+  report: ExecutionReportData | null;
+  developerMode: boolean;
+  onClose: () => void;
+}
+
+export function isRollback(report: ExecutionReportData): boolean {
+  return ["ROLLED_BACK", "VOIDED"].includes((report.status || "").toUpperCase());
+}
+
+// Mirror audit_facts.evidence(). A receipt, HTTP status or audit seal alone
+// never establishes a posting. Conflicting nested evidence also fails closed.
+function postingVerified(report: ExecutionReportData) {
+  const facts = report.evidence_v2;
+  return !report.audit_blocked && report.app_type !== "desktop" &&
+    (report.status === "POSTED" || report.status === "RECONCILED") &&
+    report.business_state === "VERIFIED" && report.evidence_level === "LEDGER" &&
+    (facts?.business_state === undefined || facts.business_state === "VERIFIED") &&
+    (facts?.evidence_level === undefined || facts.evidence_level === "LEDGER");
+}
+
+function saveVerified(report: ExecutionReportData) {
+  if (report.status !== "COMPLETED" || report.app_type === "web" || report.audit_blocked ||
+      report.save_verified === false) return false;
+  const facts = report.evidence_v2;
+  if ([report.business_state, facts?.business_state].some(value => !!value && value !== "COMPLETED") ||
+      [report.evidence_level, facts?.evidence_level].some(value => !!value && value !== "DESKTOP_READBACK")) return false;
+  // Some legacy desktop results and individual workflow steps only have the explicit receipt.
+  return (report.app_type === "desktop" && report.save_verified === true) ||
+    (report.business_state === "COMPLETED" && report.evidence_level === "DESKTOP_READBACK");
+}
+
+function rollbackProof(report: ExecutionReportData) {
+  const proof = report.evidence_v2?.evidence_refs?.compensation;
+  const present = (s: unknown) => typeof s === "string" && !!s.trim();
+  if (!isRollback(report) || report.business_state !== "ROLLED_BACK" ||
+      report.evidence_v2?.business_state !== "ROLLED_BACK" || report.evidence_level !== "LEDGER" ||
+      !proof || !present(proof.original_run_id) || !Array.isArray(proof.targets) || !proof.targets.length) {
+    return null;
+  }
+  const targets = new Set<string>();
+  for (const row of proof.targets) {
+    if (!row || !present(row.target) || targets.has(row.target) || !present(row.source) ||
+        !present(row.rowid) || row.status !== "VOIDED" || !present(row.read_at) ||
+        !Number.isFinite(Date.parse(row.read_at))) return null;
+    targets.add(row.target);
+  }
+  return proof;
+}
+
+export function RollbackDetails({ report, lang }: { report: ExecutionReportData; lang: Lang }) {
+  const proof = rollbackProof(report);
+  if (!proof) return null;
+  return (
+    <div className="mt-3 space-y-1 break-all text-xs text-slate-700">
+      <p>{tr(lang, "冲销复查 · 原运行", "Rollback review · Original run")} {proof.original_run_id}</p>
+      {proof.targets.map(row => (
+        <p key={row.target}>{row.target} · {row.source} · #{row.rowid} · {row.status} · {row.read_at}</p>
+      ))}
+    </div>
+  );
+}
+
+export function AuditFacts({ report, lang }: { report: ExecutionReportData; lang: Lang }) {
+  const missing = tr(lang, "未记录", "Not recorded");
+  const proof = rollbackProof(report);
+  const business = {
+    VERIFIED: postingVerified(report) ? tr(lang, "已核实入账", "Posting verified")
+      : report.evidence_level === "RECEIPT_ONLY" ? tr(lang, "仅有回执，入账待核实", "Receipt only, posting unverified")
+      : tr(lang, "入账待核实", "Posting unverified"),
+    FAILED: tr(lang, "失败", "Failed"),
+    REVIEW_REQUIRED: tr(lang, "待复核", "Review required"),
+    UNVERIFIED: report.evidence_level === "RECEIPT_ONLY"
+      ? tr(lang, "仅有回执，入账待核实", "Receipt only, posting unverified")
+      : tr(lang, "待核实", "Unverified"),
+    COMPLETED: saveVerified(report) ? tr(lang, "已核实保存", "Save verified") : tr(lang, "保存待核实", "Save unverified"),
+    ROLLED_BACK: proof ? tr(lang, "已回滚", "Rolled back") : tr(lang, "冲销待核实", "Rollback unverified"),
+    REJECTED_BLOCKED: tr(lang, "已驳回", "Rejected"),
+    APPROVED_NOT_EXECUTED: tr(lang, "未执行", "Not executed"),
+    BUDGET_EXHAUSTED: tr(lang, "预算耗尽", "Budget exhausted"),
+  } as Record<string, string>;
+  const twin = {
+    VERIFIED: tr(lang, "通过 3/3", "Passed 3/3"),
+    NOT_RUN: tr(lang, "未运行", "Not run"),
+    FAILED: tr(lang, "未通过", "Failed"),
+  } as Record<string, string>;
+  const pending = report.audit_status === "PENDING";
+  const audit = report.audit_blocked ? tr(lang, "本次未执行，受审计冻结影响", "This run was blocked by an audit freeze")
+    : pending ? tr(lang, "待补存，写入已冻结", "Pending recovery, writes frozen")
+    : report.audit_status === "SEALED" ? tr(lang, "已存证", "Sealed") : missing;
+  const coordinates = report.evidence_v2?.coordinate_verified;
+  const level = {
+    LEDGER: tr(lang, "台账", "Ledger"),
+    DESKTOP_READBACK: tr(lang, "桌面回读", "Desktop readback"),
+    UNKNOWN: tr(lang, "未知", "Unknown"),
+    RECEIPT_ONLY: tr(lang, "仅有回执", "Receipt only"),
+    NONE: tr(lang, "无", "None"),
+  } as Record<string, string>;
+  return (
+    <dl className="ws-audit-facts mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs leading-5 text-slate-600">
+      {report.evidence_level && <div><dt className="inline">{tr(lang, "证据", "Evidence")} </dt>
+        <dd className="inline font-medium">{level[report.evidence_level] ?? report.evidence_level}</dd></div>}
+      <div><dt className="inline">{tr(lang, "业务", "Business")} </dt>
+        <dd className="inline font-medium">{business[report.business_state || ""] || missing}</dd></div>
+      <div><dt className="inline">{tr(lang, "网页孪生", "Web twin")} </dt>
+        <dd className="inline font-medium">{twin[report.twin_state || ""] || missing}</dd></div>
+      {typeof coordinates === "boolean" && <div><dt className="inline">{tr(lang, "桌面坐标", "Desktop coordinates")} </dt>
+        <dd className="inline font-medium">{coordinates ? tr(lang, "已核实", "Verified") : tr(lang, "未核实", "Unverified")}</dd></div>}
+      <div><dt className="inline">{tr(lang, "审计", "Audit")} </dt>
+        <dd className={pending ? "inline font-semibold text-amber-800" : "inline font-medium"}>{audit}</dd></div>
+    </dl>
+  );
+}
+
+export function getStatusMeta(report: ExecutionReportData, lang: Lang): {
+  tone: "success" | "warn" | "error";
+  label: string;
+} {
+  const s = (report.status || "").toUpperCase();
+  if (s === "COMPLETED" && report.app_type !== "web") {
+    return saveVerified(report)
+      ? { tone: report.audit_status === "PENDING" ? "warn" : "success", label: tr(lang, "已核实保存结果", "Save verified") }
+      : { tone: "warn", label: tr(lang, "执行结束，保存结果待核实，请勿重复提交", "Execution ended. Save unverified. Check before retrying.") };
+  }
+  if (report.app_type === "desktop") {
+    switch (s) {
+      case "WINDOW_AMBIGUOUS":
+        return {tone:"warn", label:tr(lang,"匹配到多个窗口，请选择唯一目标","Multiple matches. Choose one unique window.")};
+      case "WINDOW_BLOCKED":
+        return {tone:"warn", label:tr(lang,"目标窗口已禁用，请先处理弹窗","Window disabled. Resolve the dialog first.")};
+      case "WINDOW_CHANGED":
+        return {tone:"warn", label:tr(lang,"窗口或控件已变化，请重新识别","Window or controls changed. Scan again.")};
+      case "WINDOW_OPENED":
+        return {tone:"success", label:tr(lang,"已打开后续窗口","Next window opened")};
+      case "NAVIGATED":
+        return {tone:"success", label:tr(lang,"已切换页面","Navigated to another page")};
+      case "BACKFILLED":
+        return {tone:"success", label:tr(lang,"已回填上级窗口","Parent window backfilled")};
+      case "CANCELLED":
+        return {tone:"success", label:tr(lang,"已取消操作","Action cancelled")};
+      case "DRY_RUN":
+        return { tone: "warn", label: tr(lang, "仅预检，未点击、未写入", "Preflight only. No clicks or writes.") };
+      case "AWAITING_CONFIRMATION":
+        return { tone: "warn", label: tr(lang, "等待目标弹窗确认，请勿重复提交", "Awaiting confirmation in the target dialog. Do not resubmit.") };
+      case "PENDING_APPROVAL":
+        return { tone: "warn", label: tr(lang, "已暂停，待人工审批", "Paused for approval") };
+      case "FAILED":
+        return { tone: "error", label: tr(lang, "目标系统拒收", "Rejected by target") };
+    }
+  }
+  if (s === "POSTED" || s === "RECONCILED") {
+    if (report.evidence_level === "RECEIPT_ONLY") {
+      return { tone: "warn", label: tr(lang, "仅有回执，入账待核实，请勿重复提交", "Receipt only. Check the ledger before retrying.") };
+    }
+    if (!postingVerified(report)) {
+      return { tone: "warn", label: tr(lang, "入账待核实", "Posting unverified") };
+    }
+    return { tone: report.audit_status === "PENDING" ? "warn" : "success",
+      label: tr(lang, "已核实入账", "Posting verified") };
+  }
+  if (s === "UNVERIFIED") {
+    return { tone: "warn", label: tr(lang, "提交结果待核实，请先查验目标系统，勿重复提交", "Unverified. Check the target before retrying.") };
+  }
+  if (s === "FAILED" && report.reconcile_checks?.rejected) {
+    return { tone: "error", label: tr(lang, "目标系统拒收", "Rejected by target") };
+  }
+  if (s === "DRY_RUN_OK") {
+    return { tone: "warn", label: tr(lang, "预检结束，未执行写入", "Preflight complete. No write performed.") };
+  }
+  if (s === "PENDING_APPROVAL") {
+    return { tone: "warn", label: tr(lang, "等待人工确认", "Pending Confirmation") };
+  }
+  if (s === "REJECTED_BLOCKED") {
+    return { tone: "warn", label: tr(lang, "提交前已驳回，未执行写入", "Rejected before submission. No write performed.") };
+  }
+  if (s === "APPROVED_NOT_EXECUTED") {
+    return { tone: "warn", label: tr(lang, "审批已通过，尚未执行", "Approved, not executed") };
+  }
+  if (s === "REVIEW_REQUIRED") {
+    return { tone: "warn", label: tr(lang, "需人工核对目标系统", "Manual review required") };
+  }
+  if (s === "INPUT_UNVERIFIED") {
+    return { tone: "warn", label: tr(lang, "字段未核实，已停止保存", "Input unverified. Save stopped.") };
+  }
+  if (s === "NO_MATCH") {
+    return { tone: "warn", label: tr(lang, "未匹配到目标控件", "No Matching Target") };
+  }
+  if (s === "ROLLED_BACK" || s === "VOIDED") {
+    return { tone: "warn", label: rollbackProof(report)
+      ? tr(lang, "已回滚", "Rolled back")
+      : tr(lang, "冲销待核实，请复查目标台账", "Rollback unverified. Check the target ledger.") };
+  }
+  if (!s || s === "UNKNOWN") return {tone:"warn", label:tr(lang, "执行结果未记录", "Outcome not recorded")};
+  if (s === "FAILED" || s === "ERROR") return {tone:"error", label:tr(lang, "执行失败", "Failed")};
+  return {tone:"warn", label:tr(lang, "执行状态", "Run status") + " · " + s};
+}
+
+function formatActionLabel(action: string, lang: Lang): string {
+  const a = (action || "").toLowerCase();
+  if (a === "fill" || a === "type" || a === "set_text") return tr(lang, "填写", "Fill");
+  if (a === "select" || a === "select_option") return tr(lang, "下拉选择", "Select");
+  if (a === "check" || a === "uncheck" || a === "checkbox") return tr(lang, "勾选", "Check");
+  if (a === "radio") return tr(lang, "单选", "Radio");
+  if (a === "click") return tr(lang, "点击", "Click");
+  if (a === "set_color" || a === "color") return tr(lang, "取色", "Color");
+  if (a === "set_range" || a === "range") return tr(lang, "滑块", "Range");
+  return action || tr(lang, "写入", "Write");
+}
+
+function isHexColor(val: string): boolean {
+  return typeof val === "string" && /^#[0-9a-fA-F]{6}$/.test(val.trim());
+}
+
+function ApprovalHistory({ report, lang }: { report: ExecutionReportData; lang: Lang }) {
+  const [events, setEvents] = useState<RunHistoryItem[]>();
+  const [error, setError] = useState(false);
+  const [open, setOpen] = useState(false);
+  const root = report.root_run_id || report.run_id;
+  useEffect(() => {
+    if (!open || !root) return;
+    let active = true;
+    setEvents(undefined);
+    setError(false);
+    api.getRuns(report.profile_id, 200, "events", report.app_type)
+      .then(({ items }) => {
+        if (active) setEvents(items.filter(e => (e.root_run_id || e.run_id) === root).reverse());
+      }).catch(() => { if (active) setError(true); });
+    return () => { active = false; };
+  }, [open, root, report.profile_id, report.app_type]);
+  return (
+    <details className="mt-2 rounded-lg bg-white/80 p-2" onToggle={e => setOpen(e.currentTarget.open)}>
+      <summary className="cursor-pointer font-medium">{tr(lang, "审批与执行记录", "Approval and execution history")}</summary>
+      <div className="my-1 break-all font-mono">{[root, report.interrupt_id, report.decision].filter(Boolean).join(" · ")}</div>
+      {!root ? tr(lang, "缺少关联运行编号", "No linked run ID") :
+        error ? tr(lang, "加载失败，请收起后重试", "Could not load. Reopen to retry.") :
+        !events ? tr(lang, "正在加载…", "Loading…") :
+        !events.length ? tr(lang, "最近 200 条内无关联事件", "No linked events in the most recent 200") :
+        events.map((row, index) => <div className="break-all py-1" key={index}>
+          {row.created_at} · {row.run_id} · {getStatusMeta(row, lang).label}
+        </div>)}
+    </details>
+  );
+}
+
+export const ExecutionReportModal: React.FC<ExecutionReportModalProps> = ({
+  lang,
+  report,
+  developerMode,
+  onClose,
+}) => {
+  const [showAuditHash, setShowAuditHash] = useState(developerMode);
+  const [copiedHash, setCopiedHash] = useState(false);
+
+  useEffect(() => {
+    setShowAuditHash(developerMode);
+  }, [developerMode, report]);
+
+  if (!report) return null;
+
+  const statusMeta = getStatusMeta(report, lang);
+  const proof = rollbackProof(report);
+  const readbacks = report.field_readbacks || [];
+  const timeline = report.step_timeline || [];
+  const matchedCount = readbacks.filter(r => r.matched === true).length;
+  const fallbackFields = [...new Set([
+    ...Object.keys(report.fields_updated || {}), ...Object.keys(report.readback_verified || {}),
+  ])];
+
+  const copyHash = async () => {
+    if (!report.audit_sha256) return;
+    try {
+      await navigator.clipboard.writeText(report.audit_sha256);
+      setCopiedHash(true);
+      setTimeout(() => setCopiedHash(false), 1400);
+    } catch { setCopiedHash(false); }
+  };
+
+  return (
+    <WorkspaceDialog title={tr(lang, "执行结果与写入回读报告", "Execution & Field Readback Report")} onClose={onClose}>
+      <div data-testid="execution-report-modal" className="ws-report">
+        {/* Header */}
+        <div className="ws-report-heading">
+          <div className="flex items-center gap-3">
+            <div className="text-blue-700">
+              <FileCheck2 className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                {tr(lang, "执行结果与写入回读报告", "Execution & Field Readback Report")}
+              </h2>
+              <p className="text-xs text-slate-500">
+                {report.app_name || report.window_title || report.profile_id || tr(lang, "任务运行实证", "Task verification summary")}
+                {report.created_at ? ` · ${report.created_at}` : ""}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={tr(lang, "关闭报告", "Close report")}
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="ws-report-body">
+          <div className="ws-outcome" data-tone={statusMeta.tone}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {statusMeta.tone === "success" ? (
+                  <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                ) : statusMeta.tone === "warn" ? (
+                  <AlertTriangle className="h-5 w-5 text-amber-600" />
+                ) : (
+                  <XCircle className="h-5 w-5 text-rose-600" />
+                )}
+                <span
+                  className={`text-sm font-bold ${
+                    statusMeta.tone === "success"
+                      ? "text-emerald-900"
+                      : statusMeta.tone === "warn"
+                      ? "text-amber-900"
+                      : "text-rose-900"
+                  }`}
+                >
+                  {statusMeta.label}
+                  {report.write_http != null && ` · HTTP ${report.write_http}`}
+                </span>
+                {report.healed && report.twin_state === "VERIFIED" && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                    <Sparkles className="h-3 w-3" />
+                    {tr(lang, "已触发视觉自愈", "Auto-Healed")}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {typeof report.latency_ms === "number" && report.latency_ms > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-white/80 px-2.5 py-1 font-mono text-[11px] font-medium text-slate-700 ring-1 ring-slate-200/80">
+                    <Clock className="h-3 w-3 text-slate-400" />
+                    {report.latency_ms >= 1000
+                      ? `${(report.latency_ms / 1000).toFixed(2)}s`
+                      : `${Math.round(report.latency_ms)}ms`}
+                  </span>
+                )}
+                {developerMode && typeof report.token_used === "number" && (
+                  <span className="rounded-lg bg-white/80 px-2.5 py-1 font-mono text-[11px] text-slate-600 ring-1 ring-slate-200/80">
+                    {report.token_used} tok
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <AuditFacts report={report} lang={lang} />
+            <RollbackDetails report={report} lang={lang} />
+
+            {(report.summary || report.goal || report.business_id || report.idempotency_key || report.interrupt_id ||
+              report.run_id || report.button_clicked || report.menu_command_executed || report.amount != null ||
+              report.root_run_id || report.decision || report.vendor) && (
+              <div className="mt-2.5 space-y-1 text-xs text-slate-700">
+                {report.summary && (!isRollback(report) || proof) && <p className="leading-relaxed">{report.summary}</p>}
+                {report.vendor && <p>{tr(lang, "供应商", "Vendor")} <strong>{report.vendor}</strong></p>}
+                {typeof report.amount === "number" && <p>{tr(lang, "金额", "Amount")} <strong>
+                  {report.amount.toLocaleString(lang === "zh" ? "zh-CN" : "en-US", {minimumFractionDigits: 2, maximumFractionDigits: 20})}
+                </strong></p>}
+                {(report.interrupt_id || report.decision || (report.root_run_id && report.root_run_id !== report.run_id)) &&
+                  <ApprovalHistory report={report} lang={lang} key={report.run_id} />}
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                  {report.business_id && (
+                    <span className="select-text break-all">
+                      {tr(lang, "业务单号", "Business ID")} <strong>{report.business_id}</strong>
+                    </span>
+                  )}
+                  {report.idempotency_key && (
+                    <span>
+                      {tr(lang, "幂等键", "Idempotency key")}{" "}
+                      <code className="font-mono font-semibold text-slate-800">
+                        {report.idempotency_key}
+                      </code>
+                    </span>
+                  )}
+                  {report.run_id && (
+                    <span className="select-text break-all">
+                      {tr(lang, "运行编号", "Run ID")} <code>{report.run_id}</code>
+                    </span>
+                  )}
+                  {report.goal && (
+                    <span>
+                      {tr(lang, "执行目标：", "Goal: ")}
+                      <strong>{report.goal}</strong>
+                    </span>
+                  )}
+                  {report.menu_command_executed && (
+                    <span>
+                      {tr(lang, "已触发菜单：", "Menu: ")}
+                      <strong>{report.menu_command_executed}</strong>
+                    </span>
+                  )}
+                  {report.button_clicked && (
+                    <span>
+                      {tr(lang, "已点击按钮", "Clicked button")}{" "}
+                      <strong>{report.button_clicked}</strong>
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {report.app_type === "desktop" && (
+              <div className="mt-2 space-y-1 break-all text-xs text-slate-700">
+                {report.window_title && <p>{tr(lang,"目标窗口","Target window")} <strong>{report.window_title}</strong></p>}
+                {report.active_page && <p>{tr(lang,"当前页","Active page")} <strong>{report.active_page}</strong></p>}
+                {report.next_window && <p>{tr(lang,"后续窗口","Next window")} <strong>{report.next_window}</strong></p>}
+                {report.status === "WINDOW_AMBIGUOUS" && !!report.suggestions?.length &&
+                  <p>{tr(lang,"候选窗口","Matching windows")} {report.suggestions.join(" · ")}</p>}
+                {!!report.workflow_steps?.length && <ol className="mt-3 divide-y divide-slate-200 rounded-lg bg-white/80 px-3">
+                  {report.workflow_steps.map((step, i) => {
+                    const meta = getStatusMeta({...step, app_type:"desktop"}, lang);
+                    return <li key={i} className="space-y-1 py-2">
+                      <strong>{i+1}. {step.goal} · {meta.label}</strong>
+                      <p>{[step.window_title, step.active_page, step.next_window && "→ " + step.next_window].filter(Boolean).join(" · ")}</p>
+                      <p>{step.message}</p>
+                      <p className="font-mono text-[11px]">{[
+                        step.business_id && tr(lang,"业务单号 ","Business ID ") + step.business_id,
+                        step.run_id && tr(lang,"运行编号 ","Run ID ") + step.run_id,
+                      ].filter(Boolean).join(" · ")}</p>
+                    </li>;
+                  })}
+                </ol>}
+              </div>
+            )}
+            {report.status === "INPUT_UNVERIFIED" && Boolean(report.suggestions?.length) && (
+              <p className="mt-2 break-all text-xs text-amber-900">
+                {tr(lang, "请核对字段", "Review fields")} {report.suggestions?.join(" · ")}
+              </p>
+            )}
+            {/* Audit Hash (collapsible in non-developer mode) */}
+            {report.audit_sha256 && (
+              <div className="mt-3 border-t border-slate-900/10 pt-2.5">
+                {!developerMode && !showAuditHash ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAuditHash(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                    {tr(lang, "查看存证摘要 (SHA-256)", "Show audit hash (SHA-256)")}
+                  </button>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-slate-600">
+                      {!developerMode && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAuditHash(false)}
+                          aria-label={tr(lang, "收起摘要", "Collapse hash")}
+                          className="text-slate-500 hover:text-slate-800"
+                        >
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                      <span className="shrink-0 font-medium">
+                        {tr(lang, "存证哈希：", "Audit Hash:")}
+                      </span>
+                      <code className="break-all font-mono text-slate-800">
+                        {report.audit_sha256}
+                      </code>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={copyHash}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50"
+                    >
+                      {copiedHash ? (
+                        <Check className="h-3 w-3 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3 w-3 text-slate-400" />
+                      )}
+                      {copiedHash ? tr(lang, "已复制", "Copied") : tr(lang, "复制", "Copy")}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Field Write Readback Verification Table */}
+          <div className="ws-report-section">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-4 py-2.5">
+              <div className="flex items-center gap-2">
+                <FileCheck2 className="h-4 w-4 text-sky-600" />
+                <h3 className="text-xs font-bold text-slate-900">
+                  {tr(lang, "表单写入回读校验表", "Form Write Readback Verification")}
+                </h3>
+              </div>
+              {readbacks.length > 0 && (
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                    matchedCount === readbacks.length
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-amber-100 text-amber-900"
+                  }`}
+                >
+                  {matchedCount} / {readbacks.length}{" "}
+                  {tr(lang, "项页面回读一致", "fields verified")}
+                </span>
+              )}
+            </div>
+
+            {readbacks.length > 0 ? (
+              <div className="ws-scroll" tabIndex={0} role="region" aria-label={tr(lang, "字段回读", "Field readbacks")}>
+                <p className="ws-caption">{tr(lang, "字段一致仅说明页面回读结果，不能单独证明保存或入账。", "A field match alone cannot verify a save or posting.")}</p>
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-100 bg-white text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2 font-medium">{tr(lang, "字段", "Field")}</th>
+                      <th className="px-4 py-2 font-medium">{tr(lang, "期望写入值", "Expected")}</th>
+                      <th className="px-4 py-2 font-medium">
+                        {tr(lang, "页面回读实际值", "Actual Readback")}
+                      </th>
+                      <th className="px-4 py-2 text-right font-medium">
+                        {tr(lang, "校验结果", "Result")}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {readbacks.map((rb, idx) => (
+                      <tr key={`${rb.key}-${idx}`} className="hover:bg-slate-50/60">
+                        <td className="px-4 py-2.5">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-slate-900">{rb.key}</span>
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
+                              {formatActionLabel(rb.action, lang)}
+                            </span>
+                          </div>
+                          {developerMode && rb.selector && (
+                            <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                              {rb.selector}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-slate-700">
+                          <span className="inline-flex items-center gap-1.5 break-all">
+                            {isHexColor(rb.expected) && (
+                              <span
+                                className="inline-block h-3 w-3 shrink-0 rounded-xs border border-slate-300"
+                                style={{ backgroundColor: rb.expected }}
+                              />
+                            )}
+                            {rb.expected === "" ? (
+                              <span className="text-slate-500">{tr(lang, "（空）", "(empty)")}</span>
+                            ) : (
+                              rb.expected ?? "—"
+                            )}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-slate-900">
+                          <span className="inline-flex items-center gap-1.5 break-all">
+                            {isHexColor(rb.actual) && (
+                              <span
+                                className="inline-block h-3 w-3 shrink-0 rounded-xs border border-slate-300"
+                                style={{ backgroundColor: rb.actual }}
+                              />
+                            )}
+                            {rb.actual === "" ? (
+                              <span className="text-slate-500">{tr(lang, "（空）", "(empty)")}</span>
+                            ) : (
+                              rb.actual ?? "—"
+                            )}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          {typeof rb.matched !== "boolean" ? tr(lang, "未核验", "Unverified") : rb.matched ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                              <Check className="h-3 w-3" />
+                              {tr(lang, "一致", "Match")}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-200">
+                              <X className="h-3 w-3" />
+                              {tr(lang, "不一致", "Mismatch")}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : fallbackFields.length > 0 ? (
+              <div className="divide-y divide-slate-100">
+                {fallbackFields.map(k => (
+                  <div
+                    key={k}
+                    className="flex items-center justify-between gap-4 px-4 py-2.5 text-xs"
+                  >
+                    <span className="font-medium text-slate-800">{k}</span>
+                    <span className="whitespace-pre-wrap break-all font-mono text-slate-700">
+                      {report.fields_updated?.[k] === "" ? tr(lang, "（空）", "(empty)") :
+                        String(report.fields_updated?.[k] ?? "—")}
+                    </span>
+                    {report.app_type === "desktop" && (
+                      report.readback_verified?.[k] === true
+                        ? <span className="text-emerald-700">{tr(lang, "一致", "Match")}</span>
+                        : <span className="text-amber-800">{report.readback_verified?.[k] === false
+                          ? tr(lang, "回读不一致或失败", "Mismatch or failed readback")
+                          : tr(lang, "未核验", "Unverified")}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="px-4 py-6 text-center text-xs text-slate-400">
+                {tr(
+                  lang,
+                  "本次任务未返回逐字段页面回读明细（例如无输入框操作或尚未执行提交）。",
+                  "No per-field DOM readbacks recorded for this run."
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Step-by-Step Execution Timeline */}
+          <div className="ws-report-section">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-4 py-2.5">
+              <div className="flex items-center gap-2">
+                <ListChecks className="h-4 w-4 text-amber-600" />
+                <h3 className="text-xs font-bold text-slate-900">
+                  {tr(lang, "逐步执行时间轴", "Step-by-Step Execution Timeline")}
+                </h3>
+              </div>
+              <span className="text-[11px] text-slate-500">
+                {!!timeline.length && <>{timeline.length} {tr(lang, "个步骤", "steps")}</>}
+              </span>
+            </div>
+
+            {timeline.length > 0 ? (
+              <div className="divide-y divide-slate-100 p-4 space-y-2.5">
+                {timeline.map((step, idx) => {
+                  const st = (step.status || "").toUpperCase();
+                  const isOk =
+                    st === "OK" ||
+                    st === "SUCCESS" ||
+                    st === "COMPLETED" ||
+                    st === "PASSED" ||
+                    st === "DONE";
+                  const isFail = st === "FAILED" || st === "ERROR";
+                  const stepLatency =
+                    typeof step.latency_ms === "number"
+                      ? step.latency_ms
+                      : typeof step.ms === "number"
+                      ? step.ms
+                      : undefined;
+                  const stepTitle =
+                    step.intent || step.step || step.action || tr(lang, "执行动作", "Step");
+                  return (
+                    <div
+                      key={`${step.step_id ?? idx}-${idx}`}
+                      className="flex items-start gap-3 pt-2.5 first:pt-0"
+                    >
+                      <div
+                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                          isOk
+                            ? "bg-emerald-100 text-emerald-700"
+                            : isFail
+                            ? "bg-rose-100 text-rose-700"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {step.step_id ?? idx + 1}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            <span className="font-semibold text-slate-900">
+                              {stepTitle}
+                            </span>
+                            {step.action && step.action !== stepTitle && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                                {step.action}
+                              </span>
+                            )}
+                            {developerMode && step.selector && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+                                {step.selector}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {typeof stepLatency === "number" && (
+                              <span className="font-mono text-[10px] text-slate-400">
+                                {Math.round(stepLatency)}ms
+                              </span>
+                            )}
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                isOk
+                                  ? "bg-emerald-50 text-emerald-700"
+                                  : isFail
+                                  ? "bg-rose-50 text-rose-700"
+                                  : "bg-amber-50 text-amber-800"
+                              }`}
+                            >
+                              {step.status || tr(lang, "未记录", "Not recorded")}
+                            </span>
+                          </div>
+                        </div>
+                        {step.detail && (
+                          <p className="mt-1 break-words text-xs text-slate-600">{step.detail}</p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="px-4 py-6 text-center text-xs text-slate-400">
+                {tr(
+                  lang,
+                  "本次任务未记录细分步骤时间轴。",
+                  "No detailed step timeline recorded for this run."
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="ws-report-footer">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+          >
+            {tr(lang, "关闭报告", "Close Report")}
+          </button>
+        </div>
+      </div>
+    </WorkspaceDialog>
+  );
+};

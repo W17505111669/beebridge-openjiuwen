@@ -7,11 +7,13 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
 from apps.ops_console.backend.api import app as console_app
 from packages.openjiuwen_legacy_mcp.audit_ledger import AuditLedger, ExternalMemoryStore
+from packages.openjiuwen_legacy_mcp.compensation import Creation, VoidPlan
 from packages.openjiuwen_legacy_mcp.credential_vault import CredentialVault
 from packages.openjiuwen_legacy_mcp.dolibarr_adapter import (
     DOLIBARR_ADMIN_PASSWORD,
@@ -20,6 +22,7 @@ from packages.openjiuwen_legacy_mcp.dolibarr_adapter import (
     ERP_DB_NAME,
     TREASURY_DB_NAME,
     build_dolibarr_baseline_skill,
+    extract_card_url_from_receipt,
     delete_dolibarr_test_records,
     ensure_legacy_stack_ready,
     query_dolibarr_records,
@@ -34,15 +37,6 @@ from packages.swarm_agents.swarmflow_entry import load_swarm_topology
 
 
 class TestStage4And5(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls._proc = ensure_legacy_stack_ready()
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        if cls._proc is not None:
-            cls._proc.terminate()
-
     def test_swarm_topology_has_six_roles(self) -> None:
         topo = load_swarm_topology()
         self.assertEqual(set(topo["roles"].keys()), {"leader", "scout", "weaver", "runner", "guardian", "auditor"})
@@ -76,6 +70,9 @@ class TestStage4And5(unittest.TestCase):
             self.assertIn("ops_lead_sha256_", resumed.approver_signature)
 
     def test_real_dolibarr_saga_compensation_f11_and_reconcile_f12(self) -> None:
+        proc = ensure_legacy_stack_ready()
+        if proc is not None:
+            self.addCleanup(proc.terminate)
         vault = CredentialVault(master_key="stage4_5_doli_key")
         secret = vault.put_secret("doli_pwd", DOLIBARR_ADMIN_PASSWORD)
         executor = Tier1CompiledExecutor(vault=vault, capture_screenshots=False)
@@ -83,7 +80,7 @@ class TestStage4And5(unittest.TestCase):
         key_f11 = f"SAGA-F11-{uuid.uuid4().hex[:6]}"
         key_f12 = f"RECON-F12-{uuid.uuid4().hex[:6]}"
 
-        async def _submit(url: str, key: str, amount: float, tax_id: str) -> None:
+        async def _submit(url: str, key: str, amount: float, tax_id: str) -> str:
             skill = build_dolibarr_baseline_skill(url)
             async with BrowserSessionManager(
                 headless=True,
@@ -97,18 +94,41 @@ class TestStage4And5(unittest.TestCase):
                     secret_handle=secret,
                 )
                 self.assertIn("POSTED:", res["receipt_text"])
+                return extract_card_url_from_receipt(res["receipt_text"])
 
         try:
             # F11：Dolibarr ERP 真实浏览器建单 -> 模拟下游 Treasury HTTP 500 -> Saga 真实冲销 MariaDB llx_societe status=0
-            asyncio.run(_submit(DOLIBARR_ERP_URL, key_f11, 55000.0, "TAX11"))
-            self.assertEqual(query_dolibarr_records(ERP_DB_NAME, idempotency_key=key_f11)[0]["status"], "POSTED")
+            self.assertEqual(query_dolibarr_records(ERP_DB_NAME, key_f11), [])
+            receipt = asyncio.run(_submit(DOLIBARR_ERP_URL, key_f11, 55000.0, "TAX11"))
+            created = query_dolibarr_records(ERP_DB_NAME, key_f11)
+            self.assertEqual(len(created), 1)
+            self.assertEqual(created[0]["status"], "POSTED")
+            rid = str(created[0]["rowid"])
+            self.assertEqual(receipt, f"{DOLIBARR_ERP_URL}/societe/card.php?socid={rid}")
+            # This simulated downstream failure is known to precede any treasury dispatch.
+            self.assertEqual(query_dolibarr_records(TREASURY_DB_NAME, key_f11), [])
+            order = dict(idempotency_key=key_f11, vendor=f"Corp_{key_f11}", amount=55000.0, tax_id="TAX11")
+            plan = VoidPlan(f"s45_{key_f11}", key_f11, order["vendor"], 5500000, "TAX11",
+                            (Creation("erp", ERP_DB_NAME, rid),), True)
+            with tempfile.TemporaryDirectory() as approvals:
+                def claim(proof):
+                    self.assertEqual(proof, plan)
+                    (Path(approvals) / "consumed").touch(exist_ok=False)
+                    return True
 
-            saga = SagaCompensator()
-            saga.record_step(
-                "dolibarr.create_thirdparty",
-                lambda: void_dolibarr_record(ERP_DB_NAME, key_f11, reason="F11 downstream Dolibarr Treasury 500"),
-            )
-            rb = saga.rollback_all("downstream_500")
+                authority = SimpleNamespace(lookup=lambda key: plan if key == key_f11 else None, consume=claim)
+                saga = SagaCompensator.prepare(authority, plan.run_id, order, {"erp": ERP_DB_NAME}, {"erp": created})
+                action = saga.authorize({"erp": created})
+
+                async def void(item):
+                    return void_dolibarr_record(item.source, key_f11, reason="F11 downstream Dolibarr Treasury 500",
+                                                rowid=item.rowid, expected=order)
+
+                asyncio.run(saga.attempt(action, void))
+                rb = saga.steps
+                self.assertEqual(saga.verdict({"erp": query_dolibarr_records(ERP_DB_NAME, key_f11)}), "ROLLED_BACK")
+                self.assertEqual(rb[0]["result"]["affected"], 1)
+                self.assertEqual(rb[0]["result"]["rowid"], rid)
             self.assertEqual(rb[0]["result"]["status"], "VOIDED")
             self.assertEqual(query_dolibarr_records(ERP_DB_NAME, idempotency_key=key_f11)[0]["status"], "VOIDED")
 
@@ -116,12 +136,15 @@ class TestStage4And5(unittest.TestCase):
             asyncio.run(_submit(DOLIBARR_ERP_URL, key_f12, 900.0, "TAX12"))
             asyncio.run(_submit(DOLIBARR_TREASURY_URL, key_f12, 1000.0, "TAX12"))
             reconciler = BusinessReconciler()
-            with self.assertRaises(ReconciliationFailedError):
+            self.assertEqual(query_dolibarr_records(ERP_DB_NAME, key_f12)[0]["amount"], 900.0)
+            self.assertEqual(query_dolibarr_records(TREASURY_DB_NAME, key_f12)[0]["amount"], 1000.0)
+            with self.assertRaises(ReconciliationFailedError) as failure:
                 reconciler.reconcile(
-                    expected={"idempotency_key": key_f12, "amount": 1000.0, "tax_id": "TAX12"},
+                    expected={"idempotency_key": key_f12, "vendor": f"Corp_{key_f12}", "amount": 1000.0, "tax_id": "TAX12"},
                     erp_rows=query_dolibarr_records(ERP_DB_NAME, idempotency_key=key_f12),
                     finance_rows=query_dolibarr_records(TREASURY_DB_NAME, idempotency_key=key_f12),
                 )
+            self.assertEqual(failure.exception.details["status"], "REVIEW_REQUIRED")
         finally:
             delete_dolibarr_test_records([key_f11, key_f12], ERP_DB_NAME)
             delete_dolibarr_test_records([key_f11, key_f12], TREASURY_DB_NAME)

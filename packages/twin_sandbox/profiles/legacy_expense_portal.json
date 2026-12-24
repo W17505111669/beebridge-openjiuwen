@@ -8,7 +8,7 @@
   "login_password_selector": "#password",
   "login_submit_selector": "#btn-login",
   "entry_path": "/expense/submit.html",
-  "write_endpoint_paths": ["/expense/submit", "/expense/void"],
+  "write_endpoint_paths": ["/expense/submit"],
   "list_path": "/expense/ledger.html",
   "detail_url_pattern": "/expense/detail.html",
   "form_selector": "form#expense-form, form[data-beebridge-form='expense']",
