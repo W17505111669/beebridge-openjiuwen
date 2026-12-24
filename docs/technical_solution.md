@@ -66,6 +66,12 @@ beebridge profile-init --url "http://127.0.0.1:8104/expense/submit.html" --profi
 }
 ```
 
+### 2.5 Windows 原生桌面老软件与 SystemView 5.0 实机泛化
+除 Web 靶机外，蜂桥将「0 盲点 + 快照影子自愈 + HITL 护栏」范式扩展至 2000 年代 Windows 经典桌面工程软件（`packages/openjiuwen_legacy_mcp/desktop_adapter.py`、`packages/openjiuwen_legacy_mcp/systemview_controller.py` 与 `beebridge desktop-init` / `systemview-run` / `systemview-build` CLI、`desktop.*` FastMCP 工具）：
+- **自研 Win32 靶机 `LegacySim Studio 2004`（`apps/legacy_desktop_tool/app.py`）**：模拟经典工程按钮漂移为无控件句柄的 `GDI/Canvas` 自绘按钮；`DesktopSnapshotTwin` 通过 `PrintWindow` 冻结帧与 SoM 标注完成 **3/3 边界自愈（`outbound_twin_actions = 0`）**，复发重归 Tier-1 `0 Token`，实测凭证见 `docs/screenshots/08_desktop_sim_drift_som.png`（由 `scripts/demo_desktop_bridge.py` 生成）。
+- **零人工配置全自动桌面接入（`packages/openjiuwen_legacy_mcp/desktop_auto_agent.py` + `apps/ops_console/backend/routers/desktop.py`）**：升级 `Win32DesktopBackend` 新增 `GetMenu` 递归全菜单树发现（~6ms 扫出真实 `SystemView 5.0` 全部 `135` 项菜单命令）与邻近标签空间配对（自动将 `Edit` / `ThunderRT6TextBox` 绑定左侧/上方 `Static` / `CheckBox` / `Frame` 标签名），配合 `DesktopAutoAgent` 中英双语语义对齐、高危数值与破坏性操作 HITL 阻断，提供 `beebridge desktop-auto` CLI、FastMCP `desktop.auto_discover` / `desktop.auto_run` 以及 `GET /api/desktop/profiles`、`POST /api/desktop/discover`、`POST /api/desktop/auto-run` REST 接口，实测无需手写配置即可全自动跑通 `LegacySim Studio 2004` 与 `SystemView 5.0`。
+- **真实 2000 年代软件 `Elanix SystemView 5.0`（`SysVu_32.exe`）6 阶段闭环（`scripts/demo_systemview_e2e.py`）**：针对真实 VB6 `ThunderRT6FormDC` / `ThunderRT6TextBox` / `TabStrip20WndClass` / `msvb_lib_toolbar` 控件架构，基于隔离副本 `Qam_sandbox.svu` 实测完成：① 25 控件 SoM 冻帧（`outbound=0`）→ ② 基准 16-QAM 仿真出图 → ③ 25 MHz 高危采样率触发 `PENDING_APPROVAL` HITL 阻断 → ④ 打开 `System Time Specification` 将采样率 `50 → 100 Hz` 写入并 `WM_GETTEXT` 回读确认 → ⑤ 双击画布元器件 `Sinusoid (Token 0)` 改写振幅 `1 → 1.5 V`、频率 `10 → 12 Hz` → ⑥ 触发 `Run System and Auto Plot` 输出改参前后 `w0~w3` 实机波形与星座图对比（证据见 `docs/screenshots/09_systemview_live_e2e.png` 与 `docs/systemview_e2e_report.json`）。对空白画布自由拖拽连线亦封装 `beebridge systemview-build` 前台交互构建器（无交互前景会话时优雅返回 `REQUIRES_INTERACTIVE_DESKTOP` 提示，绝不瞎点）。
+
 ---
 
 ## 三、真实对照实验与长稳压测实证结果

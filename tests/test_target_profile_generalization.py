@@ -127,21 +127,27 @@ async def test_dolibarr_ui_only_reconcile_and_ui_saga_void_verified_by_oracle(tm
 
         # 2. UI 作废原语：经 Dolibarr Web 编辑页关闭条目（0 SQL） -> Oracle 验证已变为 VOIDED
         void_res = await void_dolibarr_record_via_ui(
-            engine.erp_url, k_ok, vault=engine.vault, secret_handle=engine.secret_handle, reason="ui void test"
+            engine.erp_url, k_ok, vault=engine.vault, secret_handle=engine.secret_handle, reason="ui void test",
+            rowid=str(ui_rows[0]["rowid"]), expected=ui_rows[0],
         )
-        assert void_res["status"] == "VOIDED" and void_res["mode"] == "ui_playwright" and void_res["affected"] == 1
+        assert void_res["status"] == "VOIDED" and void_res["mode"] == "ui_playwright"
+        assert void_res["affected"] is None and void_res["action_sent"] is True
         assert query_dolibarr_records(ERP_DB_NAME, idempotency_key=k_ok)[0]["status"] == "VOIDED"
 
-        # 3. F12 跨库篡改触发 UI-Only 对账拦截 + UI-Only Saga 逆序冲销 -> 双库无 POSTED 脏账
+        # 3. F12 跨库篡改触发 字段不一致时保留两账原记录，转人工核实
         res_f12 = await engine.execute_order(
             {"idempotency_key": k_f12, "vendor": "UISagaCorp", "amount": 21000.0, "tax_id": "TAX-UI-2"},
             chaos_faults=[FaultId.F12],
             sync_treasury=True,
         )
-        assert res_f12["status"] == "ROLLED_BACK"
-        assert all(step["result"]["mode"] == "ui_playwright" for step in res_f12["rollback_steps"])
-        assert [r for r in query_dolibarr_records(ERP_DB_NAME, idempotency_key=k_f12) if r["status"] == "POSTED"] == []
-        assert [r for r in query_dolibarr_records(TREASURY_DB_NAME, idempotency_key=k_f12) if r["status"] == "POSTED"] == []
+        # Previously this demanded ROLLED_BACK on mismatched fields without independent permission.
+        assert res_f12["status"] == "REVIEW_REQUIRED"
+        assert res_f12["rollback_steps"] == []
+        for name, db, amount in [("erp", ERP_DB_NAME, 21000.0), ("treasury", TREASURY_DB_NAME, 18900.0)]:
+            rows = query_dolibarr_records(db, k_f12)
+            assert len(rows) == len(res_f12[name + "_rows"]) == 1
+            assert rows[0]["rowid"] == res_f12[name + "_rows"][0]["rowid"]
+            assert rows[0]["status"] == "POSTED" and rows[0]["amount"] == amount
     finally:
         delete_dolibarr_test_records(created, ERP_DB_NAME)
         delete_dolibarr_test_records(created, TREASURY_DB_NAME)

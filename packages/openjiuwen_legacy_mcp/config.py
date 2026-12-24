@@ -36,6 +36,11 @@ def _env_first(*names: str, default: str = "") -> str:
     return default
 
 
+def is_local_only() -> bool:
+    """The desktop launcher opts in by default. Other entry points keep their existing behavior."""
+    return os.getenv("BEEBRIDGE_LOCAL_ONLY", "false").strip().lower() not in {"0", "false", "no", "off"}
+
+
 class BeeBridgeSettings(BaseModel):
     """全仓库唯一受控配置契约，消除多模块环境变量各自为政问题。"""
 
@@ -130,7 +135,7 @@ def _cached_settings() -> BeeBridgeSettings:
         mariadb_password=mariadb_password,
         dolibarr_erp_db=_env_first("DOLIBARR_ERP_DB", default="doli_erp"),
         dolibarr_treasury_db=_env_first("DOLIBARR_TREASURY_DB", default="doli_treasury"),
-        redis_url=_env_first("REDIS_URL", default="redis://127.0.0.1:6379/0"),
+        redis_url=os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0").strip(),
         chaos_proxy_url=_env_first("CHAOS_PROXY_URL", default="http://127.0.0.1:8103").rstrip("/"),
         ops_console_port=int(_env_first("OPS_CONSOLE_PORT", default="8100")),
         ops_console_api_key=console_api_key,
