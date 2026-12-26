@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { ApiError, api } from "../lib/api";
+import { ControlBindingLauncher } from "./ControlBindingView";
 import { tr } from "../lib/i18n";
 import { nativePostNotice } from "../lib/draft";
 import type {
@@ -1401,7 +1402,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                       <div className="text-sm font-semibold text-emerald-900">
                         {developerMode
                           ? tr(lang, "Windows 桌面应用已接入并持久化", "Windows Desktop App Saved")
-                          : tr(lang, "电脑软件添加成功，现在就可以操控！", "Desktop App Added — Ready to Control!")}
+                          : tr(lang, "电脑软件已添加。请先核对窗口和字段。", "Desktop app added. Check the window and fields first.")}
                       </div>
                       <div className="text-xs text-emerald-700">
                         {developerMode ? (
@@ -1444,7 +1445,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                       )}
                     </div>
                   )}
-                  <div className="flex justify-end">
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <ControlBindingLauncher lang={lang} profile={deskDraft}/>
                     <button
                       type="button"
                       onClick={() => onCompleted("desktop", deskDraft.profile_id)}

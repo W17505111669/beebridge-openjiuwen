@@ -15,6 +15,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { tr } from "../lib/i18n";
+import { fieldObservations } from "../lib/binding";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 import { api } from "../lib/api";
 import type { AppKind, AuditEvidence, FieldReadbackItem, Lang, StepTimelineItem, RunHistoryItem } from "../types";
@@ -23,6 +24,7 @@ export interface ExecutionReportData extends AuditEvidence {
   active_page?: string;
   next_window?: string;
   workflow_steps?: RunHistoryItem["workflow_steps"];
+  field_observations?: RunHistoryItem["field_observations"];
   business_id?: string | null;
   save_verified?: boolean;
   readback_verified?: Record<string, boolean>;
@@ -182,6 +184,9 @@ export function getStatusMeta(report: ExecutionReportData, lang: Lang): {
   }
   if (report.app_type === "desktop") {
     switch (s) {
+      case "UNVERIFIED":
+        return {tone:"warn", label:tr(lang,"UNVERIFIED · 保存待核实。请按原单号独立核账，勿重试。",
+          "UNVERIFIED · Check the original record independently. Do not retry.")};
       case "WINDOW_AMBIGUOUS":
         return {tone:"warn", label:tr(lang,"匹配到多个窗口，请选择唯一目标","Multiple matches. Choose one unique window.")};
       case "WINDOW_BLOCKED":
@@ -238,7 +243,7 @@ export function getStatusMeta(report: ExecutionReportData, lang: Lang): {
     return { tone: "warn", label: tr(lang, "需人工核对目标系统", "Manual review required") };
   }
   if (s === "INPUT_UNVERIFIED") {
-    return { tone: "warn", label: tr(lang, "字段未核实，已停止保存", "Input unverified. Save stopped.") };
+    return { tone: "warn", label: tr(lang, "字段未核实，已停止保存。窗口可能已有变化，请勿重投。", "Input unverified. Save stopped. The window may have changed. Do not retry.") };
   }
   if (s === "NO_MATCH") {
     return { tone: "warn", label: tr(lang, "未匹配到目标控件", "No Matching Target") };
@@ -319,6 +324,12 @@ export const ExecutionReportModal: React.FC<ExecutionReportModalProps> = ({
   const proof = rollbackProof(report);
   const readbacks = report.field_readbacks || [];
   const timeline = report.step_timeline || [];
+  const observations = fieldObservations(report.field_observations);
+  const steps = report.workflow_steps ?? [];
+  const finalObservations = fieldObservations(steps[steps.length-1]?.field_observations);
+  const showRoot = observations.length > 0 && JSON.stringify(observations) !== JSON.stringify(finalObservations);
+  const observedInput = report.app_type === "desktop" &&
+    (observations.length > 0 || steps.some(step => fieldObservations(step.field_observations).length > 0));
   const matchedCount = readbacks.filter(r => r.matched === true).length;
   const fallbackFields = [...new Set([
     ...Object.keys(report.fields_updated || {}), ...Object.keys(report.readback_verified || {}),
@@ -478,6 +489,7 @@ export const ExecutionReportModal: React.FC<ExecutionReportModalProps> = ({
                     const meta = getStatusMeta({...step, app_type:"desktop"}, lang);
                     return <li key={i} className="space-y-1 py-2">
                       <strong>{i+1}. {step.goal} · {meta.label}</strong>
+                      <ObservationList data={step.field_observations} lang={lang}/>
                       <p>{[step.window_title, step.active_page, step.next_window && "→ " + step.next_window].filter(Boolean).join(" · ")}</p>
                       <p>{step.message}</p>
                       <p className="font-mono text-[11px]">{[
@@ -487,6 +499,7 @@ export const ExecutionReportModal: React.FC<ExecutionReportModalProps> = ({
                     </li>;
                   })}
                 </ol>}
+                {showRoot && <ObservationList data={observations} lang={lang}/>}
               </div>
             )}
             {report.status === "INPUT_UNVERIFIED" && Boolean(report.suggestions?.length) && (
@@ -673,10 +686,11 @@ export const ExecutionReportModal: React.FC<ExecutionReportModalProps> = ({
               </div>
             ) : (
               <div className="px-4 py-6 text-center text-xs text-slate-400">
-                {tr(
+                {observedInput ? tr(lang, "逐项变化见上方输入记录。请在原窗口核对实际值。",
+                  "See the input observations above. Check actual values in the original window.") : tr(
                   lang,
-                  "本次任务未返回逐字段页面回读明细（例如无输入框操作或尚未执行提交）。",
-                  "No per-field DOM readbacks recorded for this run."
+                  "本次任务没有逐字段回读值。无法据此判断窗口是否有变化。",
+                  "No per-field readback values were returned. The window may have changed."
                 )}
               </div>
             )}
@@ -801,3 +815,22 @@ export const ExecutionReportModal: React.FC<ExecutionReportModalProps> = ({
     </WorkspaceDialog>
   );
 };
+
+function ObservationList({data, lang}: {data: unknown; lang: Lang}) {
+  const observations = fieldObservations(data);
+  if (!observations.length) return null;
+  return <div className="mt-2 rounded bg-white p-3">
+    <strong>{tr(lang, "输入经过与回读", "Input attempts and readbacks")}</strong>
+    <ul className="divide-y divide-slate-100">
+      {observations.map(({field, attempted, changed, verified}, i) => <li key={i} className="py-1">
+        <strong>{field}</strong> · {attempted === null ? tr(lang, "尝试情况未知", "Attempt unknown")
+          : attempted ? tr(lang, "已尝试", "Attempted") : tr(lang, "未尝试", "Not attempted")}
+        {" · "}{changed === null ? tr(lang, "变化未知", "Change unknown")
+          : changed ? tr(lang, "已观察到变化", "Change observed") : tr(lang, "未观察到变化", "No change observed")}
+        {" · "}{verified === null ? tr(lang, "回读未知", "Readback unknown")
+          : verified ? tr(lang, "回读一致", "Readback matched") : tr(lang, "回读未通过", "Readback failed")}
+      </li>)}
+    </ul>
+    <p>{tr(lang, "回读只反映窗口里的内容，保存结果需另行核对。", "Readbacks describe the window only. Verify any save separately.")}</p>
+  </div>;
+}

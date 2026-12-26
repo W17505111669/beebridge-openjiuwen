@@ -87,7 +87,7 @@ def demo(directory, *, full=False):
         erp.close()
 
 
-def guard(app, port):
+def guard(app, port, *, plans=False):
     """Limit this temporary demonstration server to local reads and order actions."""
     from starlette.datastructures import Headers
     from starlette.responses import JSONResponse, Response
@@ -110,6 +110,10 @@ def guard(app, port):
             orders = path == "/api/order-batches" or path.startswith("/api/order-batches/")
             read = orders or path in reads or path.startswith(("/assets/", "/static/"))
             write = orders or (path.startswith("/api/approvals/") and path.endswith("/resume"))
+            if plans:
+                read = read or path in ("/api/plans", "/api/plans/catalog")
+                write = write or path in {"/api/plans/"+name for name in
+                                         ("save","validate","publish","draft","order-preview","run")}
             allowed = (scope.get("method", "GET") == "GET" and read) or (scope.get("method") == "POST" and write)
             if not local or not allowed:
                 if scope["type"] == "websocket":
@@ -126,7 +130,10 @@ def main():
     parser.add_argument("--trial-100", action="store_true", help="Use the 100-row synthetic approval and failure trial")
     parser.add_argument("--portable", action="store_true", help="Reopen this package's isolated .order-demo session")
     parser.add_argument("--check", action="store_true", help="In-process smoke test only")
+    parser.add_argument("--plans",action="store_true",help="Enable the isolated Excel workflow editor")
     args = parser.parse_args()
+    if args.plans and args.portable:
+        parser.error("Workflow practice requires a new development copy")
     if (ROOT / ".git").exists():
         if args.portable:
             parser.error("--portable requires an unpacked package")
@@ -185,7 +192,11 @@ def _serve(args, listener):
 
     if api.RUNTIME_DIR.resolve() != source / "apps/ops_console/backend/.runtime":
         raise SystemExit("Refusing to use an external runtime")
-    server = guard(api.app, args.port)
+    if args.plans:
+        from packages.openjiuwen_legacy_mcp.user_settings import save_user_settings
+        settings = api.load_user_settings(api.RUNTIME_DIR)
+        save_user_settings(api.RUNTIME_DIR,settings.model_copy(update={"developer_mode":True}))
+    server = guard(api.app, args.port, plans=args.plans)
     url = f"http://127.0.0.1:{args.port}"
     with demo(source.parent / "qa", full=full) as (erp, workbook):
         if fresh:

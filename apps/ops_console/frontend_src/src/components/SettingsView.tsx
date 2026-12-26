@@ -35,6 +35,7 @@ import type {
 } from "../types";
 
 interface SettingsViewProps {
+  openDeveloper?: boolean;
   compact:boolean;setCompact:(next:boolean)=>void;setLang:(next:Lang)=>void;
   lang: Lang;
   settingsPayload: SettingsPayload | null;
@@ -120,12 +121,13 @@ function formatErr(err: unknown): string {
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
+  openDeveloper,
   lang,
   settingsPayload, compact, setCompact, setLang,
   onSettingsUpdated,
   onReloadSettings,
 }) => {
-  const [pane,setPane]=useState(0);
+  const [pane,setPane]=useState(openDeveloper ? 4 : 0);
   const original=React.useRef(DEFAULT_SETTINGS);
   const [form, setForm] = useState<UserRuntimeSettings>(DEFAULT_SETTINGS);
   const [thresholdInput, setThresholdInput] = useState("50000");

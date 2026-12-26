@@ -12,6 +12,7 @@ from PIL import Image
 from . import desktop_fields as fields, desktop_money as money, desktop_outcome, desktop_tabs as tabs, intent
 from .desktop_adapter import _DESKTOP_INPUT_CLASSES, _pair_neighbor_label, control_kind
 from .desktop_target import WindowRefused
+from .control_snapshot import CONTRACT_IDLE, CONTRACT_EDITING
 
 
 active = ContextVar("desktop_document", default=None)
@@ -62,19 +63,33 @@ def _read(backend, hwnd, controls, grid, read_uia):
         cid = node.control_id
         if not cid or cid in shape:
             _refuse("控件标识缺失或重复。")
+        if node.evidence_role == "unverified":
+            _refuse("控件身份、标签或选项与可核验证据不一致。")
         attributes = shape[cid] = asdict(node)
         if indicator is not None and cid == str(indicator) and node.class_name.lower() == "static":
             # The inventory editor separately checks its row, item, status and value.
             attributes.pop("text")
         if control_kind(node.class_name) in _DESKTOP_INPUT_CLASSES:
-            label = node.text if cid in uia else _pair_neighbor_label(node, controls)
+            if not node.visible:
+                _refuse("存在无法核验的隐藏输入框。")
+            label = _pair_neighbor_label(node, controls)
             if not label or not label.strip():
                 _refuse("无法确认全部输入框的字段用途。")
             labels[cid] = label
             value = live[cid] if cid in uia else attributes.pop("text")
             values[cid] = value.replace("\r\n", "\n")
         elif fields.switch_kind(node):
-            flag = fields.checked(backend, node)
+            if node.evidence_role=="grep.link" and not node.enabled:
+                # Observe only. The activation API still rejects inactive controls.
+                from ctypes import wintypes
+                handle=wintypes.HWND(int(node.control_id))
+                if (not backend._user32.IsChild(wintypes.HWND(hwnd),handle)
+                        or backend._user32.IsWindowEnabled(handle)):
+                    _refuse()
+                flag=backend._send_message(handle,0x00F0,0,0)
+                flag=bool(flag) if flag in (0,1) else None
+            else:
+                flag = fields.checked(backend, node)
             if flag is None:
                 _refuse("无法核验全部选项。")
             values[cid] = str(flag).lower()
@@ -96,11 +111,18 @@ class Form:
 
     def __init__(self, agent, hwnd, controls, menus, grid, read_uia):
         self.backend, self.hwnd = agent.backend, hwnd
+        plan = getattr(agent, "plan_context", None) or {}
+        self.planned_pickup = plan.get("action") == "contract_base" and plan.get("pickup") is True
         self.menus = dict(menus)
         self.grid, self.read_uia = grid, read_uia
         self.shape, self.expected, self.labels = _read(self.backend, hwnd, controls, grid, read_uia)
         self.original = self.expected.copy()
         self.approved = {}
+        self.keys = {}
+        self.attempted = set()
+        self.action_started = False
+        self.page = ""
+        self.editing_indicator = None
         names = {fields.normalized(s) for s in self.labels.values()}
         # A shared native column header is paired with "1行单价", "2行单价", etc.
         names |= {re.sub(r"^\d+行", "", name) for name in names}
@@ -114,7 +136,9 @@ class Form:
 
     def project(self, bindings, edits, tab):
         """Use the actual field's name and its final value. Preserve repeated charges."""
+        self.page = tab.page if tab else ""
         for key, binding in bindings.items():
+            self.keys[binding.node.control_id] = key
             value = edits[key]
             if binding.kind:
                 value = fields.checkbox(value) if binding.kind == "check" else True
@@ -186,6 +210,17 @@ class Form:
         if (inspect(self.hwnd) if inspect else {}) != self.menus:
             return False
         fresh = _read(self.backend, self.hwnd, controls, self.grid, self.read_uia)
+        from .legacy_observation import query_transition
+        if query_transition(self,fresh):
+            self.shape=fresh[0]
+            return True
+        if self.editing_indicator:
+            cid = self.editing_indicator
+            changed = self.shape | {cid: self.shape[cid] | {"text": CONTRACT_EDITING}}
+            if fresh == (changed, self.expected, self.labels):
+                self.shape = changed
+                self.editing_indicator = None
+                return True
         return fresh == (self.shape, self.expected, self.labels)
 
     def edit(self, node, value, *, restore=False):
@@ -193,4 +228,34 @@ class Form:
         value = str(value).replace("\r\n", "\n")
         if cid not in self.approved or (self.original if restore else self.approved).get(cid) != value:
             _refuse()
+        self.editing_indicator = None
+        if (not restore and self.page == "基本信息" and self.shape[cid]["evidence_role"] == "delivery_mode"
+                and self.expected[cid] == "" and
+                (value == "送货上门" or (self.planned_pickup and value == "客户自提"))):
+            self.editing_indicator = next((key for key, item in self.shape.items()
+                                           if item["evidence_role"] == "contract_status"
+                                           and item["text"] == CONTRACT_IDLE), None)
         self.expected[cid] = value
+        self.attempted.add(cid)
+
+    def partial(self):
+        return not self.action_started and bool(self.attempted or (self.grid and self.grid.attempts))
+
+    def observations(self, scan):
+        """Read the bound inputs without actions. Unreadable and replaced controls stay unknown."""
+        rows = list(self.grid.observations()) if self.grid else []
+        try:
+            shape, values, labels = _read(self.backend, self.hwnd, scan(), self.grid, self.read_uia)
+        except Exception:
+            shape, values, labels = {}, {}, {}
+        for cid, before in self.original.items():
+            known = (shape.get(cid) == self.shape[cid] and cid in values
+                     and labels.get(cid) == self.labels.get(cid))
+            changed = values[cid] != before if known else None
+            if cid not in self.keys and (not changed or cid not in self.labels):
+                continue
+            attempted = cid in self.attempted
+            rows.append(dict(field=self.keys.get(cid) or self.labels[cid], attempted=attempted,
+                             changed=changed, verified=values[cid] == self.approved[cid]
+                             if known and attempted else None))
+        return rows

@@ -76,6 +76,23 @@ test("unresolved records expose proof and read-only actions, partial results rem
   }
 });
 
+test("workflows pin their own name and revision without changing unresolved batch status", async () => {
+  const {parseBatch} = await server.ssrLoadModule("/src/lib/orders.ts");
+  const {BatchResults} = await server.ssrLoadModule("/src/components/OrderBatchView.tsx");
+  const workflow_plan = {name:"Frozen workflow",revision:3,plan_version:"b".repeat(64)};
+  const pinned = parseBatch({...snapshot,workflow_plan});
+  assert.deepEqual(pinned.workflow_plan,workflow_plan);
+  assert.equal(parseBatch(snapshot).workflow_plan,undefined);
+  assert.throws(()=>parseBatch({...snapshot,workflow_plan:{...workflow_plan,revision:0}}));
+  for (const lang of ["zh", "en"]) {
+    const html=markup(BatchResults,{lang,batch:pinned});
+    assert.match(html,/Frozen workflow · v3/);
+    assert.match(html,/FROZEN/);
+    assert.match(html,/r5/);
+    assert.match(html,lang==="zh"?/只读查账/:/Reconcile/);
+  }
+});
+
 test("console auth is isolated from the temporary administrator token and file downloads", async t => {
   const {api} = await server.ssrLoadModule("/src/lib/api.ts");
   const {parseBatch} = await server.ssrLoadModule("/src/lib/orders.ts");

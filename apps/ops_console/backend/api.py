@@ -12,7 +12,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -154,6 +154,8 @@ _RATE_LIMITED_POST_PREFIXES = (
     "/api/approvals/",
     "/api/chaos/",
     "/api/desktop/",
+    "/api/plans/",
+    "/api/transfers/",
     "/api/profiles/discover",
 )
 
@@ -329,7 +331,11 @@ class ChaosSetRequest(BaseModel):
 from apps.ops_console.backend.routers import (  # noqa: E402
     approvals,
     desktop,
+    desktop_bindings,
     order_batches,
+    plans,
+    demonstrations,
+    transfers,
     profiles,
     scenarios,
     settings,
@@ -337,6 +343,12 @@ from apps.ops_console.backend.routers import (  # noqa: E402
 )
 
 _RUNTIME_MCP_SERVER: LegacyMCPServer = profiles.build_profile_server(list_target_profiles(RUNTIME_DIR / "profiles"))
-_ROUTER_MODULES: tuple[Any, ...] = (telemetry, approvals, desktop, order_batches, profiles, scenarios, settings)
+_ROUTER_MODULES: tuple[Any, ...] = (telemetry, approvals, desktop, desktop_bindings, order_batches, plans,
+                                    demonstrations, transfers, profiles, scenarios, settings)
 for _router_mod in _ROUTER_MODULES:
     app.include_router(_router_mod.router)
+
+# Only a read-only availability hint is served on the general console.
+@app.get("/api/nocode", dependencies=[Depends(require_console_auth)])
+async def nocode_availability():
+    return {"enabled": False, "apps": [], "state": None}

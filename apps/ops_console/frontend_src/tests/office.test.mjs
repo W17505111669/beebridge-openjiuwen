@@ -73,3 +73,13 @@ test("never display a stale zero or old count while batch approvals differ", asy
  assert.equal(approvalBadgeCurrent({...record,rows:[]},[pending]),false);
  assert.equal(approvalBadgeCurrent(null,[pending]),true);
 });
+test("approval reads cannot overrule missing, pending or stale batch details", async()=>{
+ const {queueState}=await import("../src/lib/inbox.ts");
+ for(const local of ["loading","failed","ready"]){
+  for(const global of ["failed","degraded","loading"])assert.equal(queueState(global,local,false),global);
+ }
+ assert.equal(queueState("ready","loading",true),"mismatch");
+ assert.equal(queueState("ready","failed",true),"mismatch");
+ assert.equal(queueState("ready","ready",false),"mismatch");
+ assert.equal(queueState("ready","ready",true),"ready");
+});

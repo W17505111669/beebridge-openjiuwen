@@ -60,6 +60,7 @@ class _NativeGrid:
                               and n.rel_bbox[1] > surface.rel_bbox[1] + surface.rel_bbox[3])
         self.status = self._status()
         self.items = {}
+        self.originals = {}
 
     def _pid(self, hwnd):
         pid = w.DWORD()
@@ -157,6 +158,7 @@ class _NativeGrid:
         guard(self.be, self.root, h, rescan=True)
         if self.check_write:
             self.check_write()
+        self.originals[row] = self.be._get_text(h)
         _require(self.be._send_message(self._check(h), 0xC, 0, ctypes.addressof(text))
                  and self.be._get_text(h) == value and self.current() == row
                  and self._editor() == h, f"第 {row} 行实盘数写入未确认")
@@ -173,6 +175,7 @@ class Grid:
         self.blocked = []
         self.cells = {}
         self.snapshot = {}
+        self.attempts = {}
         self.native = None
         self.verified = False
 
@@ -223,8 +226,10 @@ class Grid:
                 key, value = self.cells[row]
                 if self.check_write:
                     self.check_write()
+                self.attempts[row] = None
                 native.write(row, value)
-                _require(native.read(row) == value, f"第 {row} 行实盘数提交后读回不一致")
+                self.attempts[row] = native.read(row)
+                _require(self.attempts[row] == value, f"第 {row} 行实盘数提交后读回不一致")
                 self.snapshot[row] = value
                 result[key] = True
             for row in range(1, native.count + 1):
@@ -244,13 +249,26 @@ class Grid:
             _require(native.headers() == self.target and len(self.snapshot) == native.count,
                      "盘点表头或明细未确认")
             for row, value in self.snapshot.items():
-                _require(_NUMBER.fullmatch(value) and native.read(row) == value,
-                         f"第 {row} 行实盘数缺失、无效或发生变化")
+                if row in self.attempts:
+                    self.attempts[row] = None
+                actual = native.read(row) if _NUMBER.fullmatch(value) else None
+                if row in self.attempts:
+                    self.attempts[row] = actual
+                _require(actual == value, f"第 {row} 行实盘数缺失、无效或发生变化")
             _require(native.headers() == self.target and not native.current(), "盘点表头或编辑状态变化")
             self.verified = True
         except (_Unsafe, OSError) as exc:
             self.blocked.append(str(exc))
         return self.verified
+
+    def observations(self):
+        """Never reopen an editor or send keys to reconstruct evidence after a stop."""
+        before = getattr(self.native, "originals", {})
+        for row, actual in self.attempts.items():
+            key, expected = self.cells[row]
+            yield dict(field=key, attempted=True,
+                       changed=actual != before[row] if row in before and actual is not None else None,
+                       verified=actual == expected if actual is not None else None)
 
     def committed(self):
         if self.verified:

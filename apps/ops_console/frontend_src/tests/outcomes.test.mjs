@@ -178,6 +178,20 @@ function reportText(report, lang = "en") {
   return renderToStaticMarkup(createElement(ExecutionReportModal, { report, lang })).replace(/<[^>]*>/g, "");
 }
 
+test("partial observations appear once and are not contradicted by an empty receipt", () => {
+  const row = {field:"付款单号",attempted:true,changed:true,verified:true};
+  const report = {app_type:"desktop", status:"INPUT_UNVERIFIED", field_observations:[row],fields_updated:{}};
+  for (const detail of [report, {...report, workflow_steps:[report]}]) {
+    const zh = reportText(detail, "zh");
+    assert.equal(zh.split("输入经过与回读").length, 2);
+    assert.ok(zh.includes("已观察到变化"));
+    assert.doesNotMatch(zh, /无法据此判断窗口/);
+    const en = reportText(detail);
+    assert.equal(en.split("Input attempts and readbacks").length, 2);
+    assert.doesNotMatch(en, /No per-field readback/);
+  }
+});
+
 test("step outcomes and window guards are distinct from save receipts in both languages", () => {
   for (const [status, zh, en] of [
     ["WINDOW_AMBIGUOUS", /唯一/, /unique/i], ["WINDOW_BLOCKED", /禁用|弹窗/, /dialog/i],

@@ -185,6 +185,9 @@ export function BatchResults({lang, batch, onAction, onDownload, onNewBatch, onO
     <div className="ord-head">
       <FileSpreadsheet/><h1>{filename || batch.worksheet}</h1>
       <span>{batch.target}</span>
+      {batch.workflow_plan && <span data-testid="batch-plan" title={batch.workflow_plan.plan_version}>
+        {t("固定流程", "Pinned workflow")} · {batch.workflow_plan.name} · v{batch.workflow_plan.revision}
+      </span>}
       {navigation}
       {allowed.includes("export") && <button type="button" className="ord-btn" onClick={() => onAction({action:"export"})}>
         <FileText/>{t("导出结果", "Export results")}</button>}

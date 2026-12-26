@@ -21,6 +21,7 @@ from packages.openjiuwen_legacy_mcp.order_sheet import TEMPLATE_VERSION
 from packages.openjiuwen_legacy_mcp.saga_checkpointer import PolicyEngine
 from packages.openjiuwen_legacy_mcp.schemas import AuditBundle
 from .runtime import Run, WriteGate
+from .plan_library import PlanError, fence
 
 TOOL = "erp.create_order"
 PLAN = "excel-order-v1"
@@ -250,9 +251,9 @@ class OrderBatchService:
                 con.execute("ALTER TABLE batches ADD COLUMN snapshot_at TEXT")
                 con.execute("UPDATE batches SET export_state='SNAPSHOT' WHERE export_state='EXPORTED'")
 
-    def remember(self, preview):
-        self._initialize()
-        target = self.resolve(preview["target"])
+    def inspect_preview(self, preview, *, bound_target=None):
+        """Read the target without issuing a startable ID in order_previews."""
+        target = bound_target if bound_target is not None else self.resolve(preview["target"])
         if target is not None:
             version = intent.digest([_account(target), target.skill_version, PLAN])
             preview = dict(preview, target_version=version,
@@ -264,10 +265,16 @@ class OrderBatchService:
                 # A held preview must never enable dispatch, even if an earlier upload succeeded.
                 preview = dict(preview, target_unavailable=True,
                                preview_id=intent.digest([preview["preview_id"], "HOLD"]))
+        return dict(preview, target_preview=advice) if advice else preview
+
+    def remember(self, preview):
+        self._initialize()
+        inspected = self.inspect_preview(preview)
+        data = {key:value for key,value in inspected.items() if key != "target_preview"}
         with store.transaction(self.db) as con:
             con.execute("INSERT OR IGNORE INTO order_previews VALUES(?,?)",
-                        (preview["preview_id"], _json(preview)))
-        return dict(preview, target_preview=advice) if advice else preview
+                        (data["preview_id"], _json(data)))
+        return inspected
 
     def list_batches(self):
         self._initialize()
@@ -302,12 +309,20 @@ class OrderBatchService:
                 return "NOT_READY", {}
             return claim()
 
-    def start(self, preview_id):
+    def start(self, preview_id, *, confirmed_plan=None):
         self._initialize()
         with store.transaction(self.db) as con:
             existing = con.execute("SELECT batch_id FROM batches WHERE preview_id=?", (preview_id,)).fetchone()
             if existing:
                 return _snapshot(con, existing[0]), False
+            if confirmed_plan is not None:
+                # The workflow endpoint supplies a frozen, rechecked preview.
+                # Its persistence and batch creation must commit together.
+                if (not confirmed_plan.get("workflow_plan")
+                        or confirmed_plan.get("preview_id") != preview_id):
+                    raise Conflict("NEW_PREVIEW_REQUIRED")
+                data = {k:v for k,v in confirmed_plan.items() if k != "target_preview"}
+                con.execute("INSERT INTO order_previews VALUES(?,?)",(preview_id,_json(data)))
             saved = con.execute("SELECT data FROM order_previews WHERE preview_id=?", (preview_id,)).fetchone()
             if not saved:
                 raise KeyError(preview_id)
@@ -554,6 +569,13 @@ class _Order:
         binding = self.target.identify()
         if not isinstance(binding, str) or not binding.strip():
             raise Conflict("TARGET_AMBIGUOUS")
+        plan = self.batch.get("workflow_plan")
+        if plan is not None:
+            # A live adapter can outlast its registry entry. Neither its old
+            # session nor the replacement may stand in for the other one.
+            if (plan["instance"] != intent.digest([target.tenant, target.target, target.skill_version, binding])
+                    or (target is not self.target and target.identify() != binding)):
+                raise Conflict("TARGET_CHANGED")
         return binding
 
     def lookup(self, binding):
@@ -564,6 +586,9 @@ class _Order:
 
     def policy(self, binding):
         threshold = self.service.threshold()
+        plan = self.batch.get("workflow_plan")
+        if plan is not None and plan["policy"] != intent.digest(threshold):
+            raise Conflict("BINDING_CHANGED")
         decision = PolicyEngine(threshold).evaluate(TOOL, amount=self.order["amount_minor"] / 100)
         if decision not in ("allow", "ask"):
             raise Conflict("DENIED_BY_POLICY")
@@ -650,16 +675,27 @@ class _Order:
         scope, decision = self.policy(binding)
         if op is None:
             self.update("READY")
-        with self.service._control:
-            if self.control() != "RUNNING":
-                raise _Stopped
-            run = self.reserve(op, scope, decision)
-            if not run:
-                return
-            self.update("RESERVED", action_id=run.action_id, interrupt_id=self.iid,
-                        send_binding=intent.digest(binding), require_action_id=self.target.require_action_id)
-            run.current.authorize(scope, run.deadline)
-        self.dispatch(run, binding, scope, decision)
+        try:
+            with self.service._control, fence(self.db.parent, self.batch.get("workflow_plan")):
+                run = self.authorize(op, scope, decision, binding)
+        except PlanError:
+            # An approval already recorded for this row may not authorize a
+            # changed plan. Do not keep projecting it as awaiting a decision.
+            return self.update("REVIEW_REQUIRED", "APPROVAL_SCOPE_CHANGED", blocked=True)
+        if run:
+            self.dispatch(run, binding, scope, decision)
+
+    def authorize(self, op, scope, decision, binding):
+        """Caller holds the queue control lock and the version fence."""
+        if self.control() != "RUNNING":
+            raise _Stopped
+        run = self.reserve(op, scope, decision)
+        if not run:
+            return
+        self.update("RESERVED", action_id=run.action_id, interrupt_id=self.iid,
+                    send_binding=intent.digest(binding), require_action_id=self.target.require_action_id)
+        run.current.authorize(scope, run.deadline)
+        return run
 
     def reserve(self, op, scope, decision):
         run = Run(self.db, self.root, approval=self.iid)
@@ -687,6 +723,7 @@ class _Order:
                 self.root, self.key[-1], TOOL, "高额订单，请核对客户、日期和金额", "HIGH", 1,
                 dict(app_type="order_batch", profile_id=self.batch["target"], intent=scope,
                      batch_id=self.bid, source_row=self.source, sync_treasury=False,
+                     **({"workflow_plan":self.batch["workflow_plan"]} if "workflow_plan" in self.batch else {}),
                      write_phase="PRE_SUBMIT", amount=self.order["amount_minor"] / 100,
                      vendor=self.order["customer_id"], **self.order))
             run.finish({"status": "PENDING_APPROVAL", "run_id": self.root, "interrupt_id": rec.interrupt_id})
@@ -707,7 +744,7 @@ class _Order:
         active = True
 
         def before_effect():
-            with self.service._control:
+            with self.service._control, fence(self.db.parent, self.batch.get("workflow_plan")):
                 if not active or gate.started:
                     raise PermissionError("CREATE already closed")
                 gate()
@@ -754,6 +791,8 @@ class _Order:
                    if (b.evidence_v2 or {}).get("action_id") == action]
         refs = dict(batch_id=self.bid, source_row=self.source, erp_id=erp_id, disposition=disposition,
                     order_digest=self.digest, target=self.batch["account"], verified_at=_now())
+        if "workflow_plan" in self.batch:
+            refs["workflow_plan"] = self.batch["workflow_plan"]
         if disposition == "CREATED":
             refs["send_binding"] = self.row.get("send_binding")
         facts = evidence(self.root, self.batch["target"], "POSTED", level="LEDGER",

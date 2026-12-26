@@ -76,6 +76,8 @@ export function desktopFields(profile: DesktopAppProfile) {
   const counts = new Map<string, number>();
   const groups = new Map<string, Field>();
   for (const control of profile.controls) {
+    // Monitored scene switches and unresolved labels are inspection evidence only.
+    if (control.action === "read_text") continue;
     if (!["Edit", "ComboBox", "CheckBox", "RadioButton"].includes(control.control_type)) continue;
     const label = canonicalLabel(control.control_name || "") || control.field_key;
     const radio = control.control_type === "RadioButton";

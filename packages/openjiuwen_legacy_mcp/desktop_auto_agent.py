@@ -26,6 +26,8 @@ import httpx
 
 from packages.openjiuwen_legacy_mcp.audit_facts import evidence, projection
 from packages.openjiuwen_legacy_mcp import desktop_choices, desktop_identity, desktop_fields, desktop_outcome, desktop_uia
+from packages.openjiuwen_legacy_mcp import desktop_dependencies
+from packages.openjiuwen_legacy_mcp import desktop_transition
 from packages.openjiuwen_legacy_mcp.user_settings import load_user_settings
 from packages.openjiuwen_legacy_mcp.audit_ledger import AuditLedger
 from packages.openjiuwen_legacy_mcp.desktop_adapter import (
@@ -288,6 +290,7 @@ class AutoDesktopRunResult:
     discovered_profile: Dict[str, Any] = field(default_factory=dict)
     step_timeline: List[Dict[str, Any]] = field(default_factory=list)
     suggestions: List[str] = field(default_factory=list)
+    field_observations: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
@@ -345,6 +348,8 @@ class DesktopAutoAgent:
         self.execution = None
         self.checkpointer = None
         self.continuation_document = ""
+        self.standalone_steps = False
+        self.plan_context = None
         self.approval: tuple[PersistentInterruptCheckpointer, InterruptRecord] | None = None
         self.skills_root = Path(skills_root) if skills_root else Path("packages/swarm_agents/skills")
         runtime = get_settings().repo_root / "apps" / "ops_console" / "backend" / ".runtime"
@@ -419,14 +424,18 @@ class DesktopAutoAgent:
         gate = _write_gate.get()
         if gate is None:
             raise PermissionError("Desktop action has no permit")
-        gate()
-        # Permit consumption or an audit check can itself take time. Re-read after it.
-        if desktop_form.active.get():
-            gate.check()
+        ref = getattr(self,"plan_context",None)
+        with desktop_flow.plan_fence(gate.action.db.parent if ref else None, ref):
+            gate()
+            # Permit consumption or an audit check can itself take time. Re-read after it.
+            if desktop_form.active.get():
+                gate.check()
 
     def _set_node_text(self, hwnd: int, node: DesktopControlNode, value: str) -> Optional[bool]:
         from ctypes import wintypes
 
+        if "\x00" in str(value):
+            raise desktop_target.WindowRefused("INPUT_UNVERIFIED","输入包含空字符，已停止写入。")
         self.check_write()
         if desktop_fields.protected(node):
             return False
@@ -471,6 +480,8 @@ class DesktopAutoAgent:
 
         desktop_target.guard(self.backend, hwnd, int(node.control_id) if node.control_id.isdigit() else None, rescan=True)
         self.check_write()
+        if form := desktop_form.active.get():
+            form.action_started = True
         cls_low = control_kind(node.class_name)
         clean_label = node.text.replace("&", "").strip()
         if cls_low.startswith("uia:"):
@@ -525,10 +536,9 @@ class DesktopAutoAgent:
                 or _is_lazarus_container_node(n, controls)
             ):
                 continue
-            is_uia = cls_low.startswith("uia:")
             if not is_input_candidate(n):
                 continue
-            lbl = (n.text.strip() or _pair_neighbor_label(n, eff_labels)) if is_uia else _pair_neighbor_label(n, eff_labels)
+            lbl = _pair_neighbor_label(n, eff_labels)
             enabled = True
             if user32 is not None and n.control_id.isdigit():
                 enabled = bool(user32.IsWindowEnabled(wintypes.HWND(int(n.control_id))))
@@ -862,6 +872,12 @@ class DesktopAutoAgent:
             raise PermissionError("Desktop ledger and operation store directories differ")
         lease = None
         try:
+            # A NUL-terminated native message would silently send only the prefix.
+            # Check the entire request before opening a lease or consuming a permit.
+            inputs=params or {}
+            if any(isinstance(text,str) and "\x00" in text
+                   for text in (title_regex,profile_id,goal,*inputs.keys(),*inputs.values())):
+                raise desktop_target.WindowRefused("INPUT_UNVERIFIED","目标、字段或输入包含空字符，已停止写入。")
             with desktop_session.exclusive(db.parent, step=desktop_flow.bound_step.get() is not None):
                 lease = desktop_target.WindowLease.capture(self.backend, title_regex)
                 expected = desktop_flow.bound_step.get()
@@ -877,7 +893,7 @@ class DesktopAutoAgent:
                 gate_token = _write_gate.set(None)
                 try:
                     async with execution.guard():
-                        result = await self._execute(
+                        result = await self._observe_execution(
                             execution=execution,
                             title_regex=title_regex, profile_id=profile_id, goal=goal, params=params,
                             approved=approved, dry_run_dialog_cancel=dry_run_dialog_cancel, save_profile=save_profile,
@@ -899,7 +915,9 @@ class DesktopAutoAgent:
                                 tool_name=f"desktop.auto.{result.profile_id.casefold()}", reason=result.message,
                                 risk_level="high", step_index=2, payload={
                                     "write_phase": "PRE_SUBMIT", "intent": result.approval_context,
-                                    "continuation": self.continuation if self.continuation_document == result.business_id else "",
+                                    "continuation": execution.current.key[2].partition("EXECUTE_AFTER_")[2],
+                                    "standalone_steps": self.standalone_steps,
+                                    **({"workflow_plan":self.plan_context} if self.plan_context else {}),
                                     "needs_input": masked != (params or {}), "business_id": result.business_id,
                                     "app_type": "desktop", "profile_id": result.profile_id, "title_regex": title_regex,
                                     "goal": goal, "params": masked, "dry_run_dialog_cancel": dry_run_dialog_cancel,
@@ -923,6 +941,53 @@ class DesktopAutoAgent:
                 business_id=desktop_outcome.business_id(params or {}), message=str(exc),
                 suggestions=list(exc.titles), step_timeline=[{"step":"window_check","status":"blocked","detail":str(exc)}],
             )
+
+    async def _observe_execution(self, *, execution, title_regex, profile_id, **kwargs):
+        """Preserve partial inputs while the original interaction lease and form are still active."""
+        start = time.perf_counter()
+        try:
+            result = await self._execute(execution=execution, title_regex=title_regex,
+                                         profile_id=profile_id, **kwargs)
+        except Exception as exc:
+            form = desktop_form.active.get()
+            if not form or not form.partial():
+                raise
+            refused = isinstance(exc, desktop_target.WindowRefused)
+            message = str(exc) if refused else "录入中断，尚未核实全部字段。"
+            lease = desktop_target.active.get()
+            result = AutoDesktopRunResult(
+                run_id=execution.run_id, status=exc.status if refused else "INPUT_UNVERIFIED",
+                profile_id=profile_id, window_title=lease.title if lease else "",
+                total_ms=round((time.perf_counter() - start) * 1000, 2), discovery_ms=0,
+                controls_discovered=len(form.shape), menus_discovered=len(form.menus),
+                business_id=execution.current.key[3], active_page=form.page, message=message,
+                suggestions=list(exc.titles) if refused else [],
+                step_timeline=[{"step": "fill_fields", "status": "blocked", "detail": message}],
+            )
+        form = desktop_form.active.get()
+        if form and form.partial():
+            def scan():
+                desktop_target.guard(self.backend, form.hwnd, rescan=True)
+                live = self._inspect_controls_for_hwnd(form.hwnd)[0]
+                if any(n.get("evidence_role") == "passive_toolbar_button" for n in form.shape.values()):
+                    requested = dict(kwargs.get("params") or {})
+                    requested.pop("business_ref", None)
+                    if (kwargs.get("goal") != "" or desktop_tabs.plan(form.hwnd, self.backend, live, requested, "")
+                            or not form.matches(live)):
+                        raise desktop_target.WindowRefused("INPUT_UNVERIFIED", "工具栏或标签页信息已变化。")
+                return live
+
+            result.field_observations = form.observations(scan)
+            rows = result.field_observations
+            if (result.status=="UNVERIFIED" and kwargs.get("goal")=="" and not form.action_started
+                    and rows and all(r.get("attempted") is True and r.get("verified") is True for r in rows)
+                    and {r["field"] for r in rows}==set(result.fields_updated)==set(result.readback_verified)
+                    and all(v is True for v in result.readback_verified.values())):
+                result.message = (f"{len(rows)} 项字段已读回，内容一致。未点击按钮或菜单。"
+                                  "保存与业务结果未核实，请在原窗口核对，勿重复执行。")
+            else:
+                result.message += " 部分字段可能已改变，请保留原窗口并只读核对，勿重复操作。"
+        return result
 
     async def _execute(
         self,
@@ -958,6 +1023,8 @@ class DesktopAutoAgent:
         desktop_target.guard(self.backend, hwnd, rescan=True)
         pid = self._window_pid(hwnd)
         controls, uia_added = self._inspect_controls_for_hwnd(hwnd, win_rect)
+        from .legacy_observation import reject_startup
+        reject_startup(win_title,controls)
         suggestions = _collect_action_suggestions(profile, controls, limit=6)
         step_timeline.append(
             {
@@ -976,7 +1043,9 @@ class DesktopAutoAgent:
         best_btn = self._find_best_button_node(goal, controls)
         chosen_label = best_menu[1] if best_menu[0] >= best_btn[0] else (best_btn[1].text if best_btn[1] else "")
         # A request for "Next" cannot exempt "Save & Next", a canvas or an unresolved model plan.
-        tab_action = chosen_label if desktop_tabs.navigation(goal) and max(best_menu[0], best_btn[0]) >= .35 else ""
+        tab_action = None if goal else ""  # Only an explicitly empty goal is fill-only.
+        if desktop_tabs.navigation(goal) and max(best_menu[0], best_btn[0]) >= .35:
+            tab_action = chosen_label or None
         tab = desktop_tabs.plan(hwnd, self.backend, controls, requested, tab_action)
         grid = desktop_grid.plan(hwnd, self.backend, controls, requested, goal, check_write=self.check_write)
         scope_issues = []
@@ -1003,21 +1072,43 @@ class DesktopAutoAgent:
                 business_id=business_id, active_page=tab.page if tab else "", message=message,
                 suggestions=reasons, step_timeline=step_timeline+[{"step":"scope_check","status":"blocked","detail":message}])
 
+        from .legacy_observation import permits
+        if not permits(controls,goal,requested):
+            return scope_hold(["当前窗口只允许已核对的文本字段试填，不支持执行按钮或菜单。"])
+        if self.plan_context:
+            ref = self.plan_context
+            lease = desktop_target.active.get()
+            if (not lease or not previous_profile
+                    or not desktop_flow.plan_button(ref,controls,goal,best_btn,best_menu[0])
+                    or intent.digest(self.high_amount_threshold)!=ref.get("policy")
+                    or intent.digest(["d1.4",ref["template"],previous_profile.model_dump(mode="json")])
+                        !=ref.get("skill_version")
+                    or desktop_flow.window_stamp(lease,ref["template"])!=ref.get("stamp")):
+                return scope_hold(["已确认的窗口、策略或唯一按钮已变化。"])
         if dry_run_dialog_cancel:
             # All routes, including pre-approved calls, stop before any target mutation.
             planned, unresolved = desktop_fields.resolve(self, controls, eff_params)
             notes = scope_issues + list(unresolved) + desktop_fields.invalid_choices(self.backend, planned, eff_params)
+            notes.extend(desktop_fields.changed_duplicates(previous_profile, profile, eff_params))
             notes.extend(desktop_fields.carried_fields(self, hwnd, controls, eff_params, planned))
             profile_risk = None
             try:
                 if not scope_issues:
                     preview = desktop_form.Form(self, hwnd, controls, profile.menu_commands, grid, _read_uia_values)
+                    projected = desktop_dependencies.plan(controls, preview, eff_params, unresolved, best_btn[1])
+                    if projected:
+                        notes = [key for key in notes if key not in projected.deferred]
+                        step_timeline.append({"step":"dependent_fields", "status":"planned",
+                                              "fields":sorted(projected.deferred)})
                     policy_values.update(preview.project(planned, eff_params, tab))
                     profile_risk = preview.profile_risk(previous_profile, tab)
             except desktop_target.WindowRefused as exc:
                 notes.append(str(exc))
             risk = profile_risk or self._check_numeric_high_risk(policy_values)
             detail = "安全演练仅检查字段与审批规则。未写入、点击或提交。"
+            deferred = next((s["fields"] for s in step_timeline if s["step"] == "dependent_fields"), [])
+            if deferred:
+                detail += "以下字段将在联动后重新确认：" + "、".join(deferred) + "。"
             if notes:
                 detail += "请核对字段：" + "、".join(notes)
             if risk:
@@ -1131,6 +1222,12 @@ class DesktopAutoAgent:
         if not profile_id.strip():
             return scope_hold(["请提供持久应用标识 profile_id，窗口标题仅用于识别。"])
         application_id = desktop_session.application(self.backend, pid, win_title, previous_profile)
+        def enforce_fill_only():
+            program = getattr(self.backend, "_get_process_path", None)
+            desktop_session.require_generic_access(execution.db.parent, application_id,
+                                                   program(pid) if program else None)
+
+        enforce_fill_only()
         canvas_signature = desktop_form.canvas_signature(png_bytes, verified_canvas_bbox)
         canvas_child = None
         if verified_canvas_bbox and application_id.startswith("program:"):
@@ -1148,9 +1245,17 @@ class DesktopAutoAgent:
                 return scope_hold([blocked])
             chosen_label = best_menu[1] if best_menu[0] else best_btn[1].text
         planned_inputs = dict(eff_params)
-        all_bindings, _ = desktop_fields.resolve(self, controls, planned_inputs)
+        all_bindings, missing_inputs = desktop_fields.resolve(self, controls, planned_inputs)
         try:
             form = desktop_form.Form(self, hwnd, controls, profile.menu_commands, grid, _read_uia_values)
+            linked = desktop_dependencies.plan(controls, form, planned_inputs, missing_inputs, best_btn[1])
+            if linked:
+                if (grid or tab or llm_plan or verified_canvas_bbox or best_menu[0] >= best_btn[0]
+                        or goal != linked.button.text or chosen_label != linked.button.text):
+                    return scope_hold(["联动模板的目标动作不匹配，已停止。"])
+                missing_inputs = [k for k in missing_inputs if k not in linked.deferred]
+                step_timeline.append({"step":"dependent_fields", "status":"planned",
+                                      "fields":sorted(linked.deferred)})
             final_values = form.project(all_bindings, planned_inputs, tab)
             visible_number = form.document_number()
             profile_risk = form.profile_risk(previous_profile, tab)
@@ -1183,16 +1288,37 @@ class DesktopAutoAgent:
             return scope_hold(["当前策略拒绝此操作。"])
         signature = "auto_policy_allow"
         continuation = self.approval[1].payload.get("continuation", "") if self.approval else self.continuation
-        # Only an observed transition in the ordered workflow can start a second effect.
+        # Explicit workflows carry their predecessor inside the desktop lease.
         if not self.approval and self.continuation_document != business_id:
             continuation = ""
+        transfer = None
+        if (self.standalone_steps and desktop_flow.bound_step.get() is None
+                and not (llm_plan or verified_canvas_bbox or grid or linked or missing_inputs)
+                and best_btn[0] >= .35 and best_btn[0] > best_menu[0]):
+            base = intent.identity("local", "desktop:" + profile.profile_id, "EXECUTE", business_id)
+            transfer = desktop_transition.prepare(self.backend, hwnd, self.audit_ledger, execution, base,
+                                                  profile, previous_profile, goal, best_btn[1],
+                                                  tab, planned_inputs, self.high_amount_threshold)
+            if transfer and transfer.predecessor:
+                prior = transfer.predecessor
+                if self.approval and (continuation != prior["action_id"]
+                                      or execution.root_run_id != prior["root_run_id"]):
+                    return scope_hold(["原转场与当前审批任务不符。"])
+                continuation = prior["action_id"]
+                execution.root_run_id = prior["root_run_id"]
+                step_timeline.append({"step":"verified_transition","status":"ok","previous":continuation})
+        if self.standalone_steps and continuation and not (transfer and transfer.predecessor):
+            return scope_hold(["前序动作未核实，已停止执行。"])
         operation = "EXECUTE" if not continuation else "EXECUTE_AFTER_" + continuation
         scope = intent.scope(
             "desktop:" + profile.profile_id, "EXECUTE", business_id,
             plan=[operation, tool, title_regex, goal, params, pid, hwnd, win_title, document,
                   (tab.page, tab.fields_digest) if tab else None, policy_values, chosen_label, llm_plan,
                   verified_canvas_bbox, canvas_signature, form.binding(), application_id,
-                  previous_profile.model_dump(mode="json") if previous_profile else None],
+                  previous_profile.model_dump(mode="json") if previous_profile else None]
+                  + ([linked.binding()] if linked else [])
+                  + ([transfer.predecessor] if transfer and transfer.predecessor else [])
+                  + ([self.plan_context] if self.plan_context else []),
             skill={**profile.model_dump(mode="json"), "profile_id": profile_key}, threshold=self.high_amount_threshold,
         )
         key = intent.identity("local", "desktop:" + profile.profile_id, operation, business_id)
@@ -1206,9 +1332,11 @@ class DesktopAutoAgent:
             return (checkpoint.store_path.parent.resolve() == execution.db.parent.resolve()
                     and checkpoint.current_pending(row, scope))
 
+        content = linked.content_digest() if linked else form.content_digest(tab)
+        claim_digest = intent.digest([goal, params, chosen_label, llm_plan, content])
+
         def claim():
-            digest = intent.digest([goal, params, chosen_label, llm_plan, form.content_digest(tab)])
-            saved = execution.claim(key, "EXPORT" if "export" in chosen_label.casefold() else "CREATE", digest,
+            saved = execution.claim(key, "EXPORT" if "export" in chosen_label.casefold() else "CREATE", claim_digest,
                                     pending_check=pending_check)
             if not saved:
                 return None
@@ -1254,15 +1382,9 @@ class DesktopAutoAgent:
         switch_bindings = {}
         use_menu = best_menu[0] >= 0.35 and best_menu[0] >= best_btn[0]
 
-        draft = None
-
         def hold(keys: List[str], *, menu: bool = False) -> AutoDesktopRunResult:
             # Report field names only. The window may contain partially edited or sensitive values.
             message = "未核验字段：" + "、".join(keys) + "。已停止保存。"
-            if draft is not None and draft.journal:
-                restored = draft.restore()
-                message += "已恢复本次切换的选项。" if restored else "未能确认选项已恢复，请手动核对。"
-                step_timeline.append({"step":"restore_choices","status":"ok" if restored else "unverified"})
             if menu:
                 message += "请先手动打开包含这些字段的子窗口。"
             return AutoDesktopRunResult(
@@ -1274,7 +1396,7 @@ class DesktopAutoAgent:
                 step_timeline=step_timeline + [{"step": "before_commit", "status": "blocked", "keys": keys}],
             )
 
-        # Plan all target edits first. Only an explicit toggle may reveal a missing field.
+        # A missing field must have been explicitly covered by a reviewed dependency.
         def carryover(keys):
             result = hold(keys)
             result.message = "原窗口含未提供的旧值，请新建单据，或明确填写、清空这些字段：" + "、".join(keys)
@@ -1289,6 +1411,9 @@ class DesktopAutoAgent:
             result.message = "同名控件的顺序或实例已变化，请重新识别并核对字段用途：" + "、".join(drift)
             return result
 
+        if missing_inputs:
+            return hold(missing_inputs, menu=use_menu or any(s["action"] == "menu" for s in llm_plan))
+
         invalid = desktop_fields.invalid_choices(self.backend, all_bindings, planned_inputs)
         if invalid:
             return hold(invalid)
@@ -1297,6 +1422,7 @@ class DesktopAutoAgent:
             return carryover(stale)
 
         def scope_current() -> bool:
+            enforce_fill_only()
             desktop_target.guard(self.backend, hwnd, rescan=True)
             if self.backend.find_window(title_regex) != (hwnd, win_title, win_rect):
                 return False
@@ -1307,9 +1433,14 @@ class DesktopAutoAgent:
                     or desktop_session.application(self.backend, pid, win_title, declaration) != application_id):
                 return False
             live = scan_inputs()
+            reject_startup(win_title,live)
             fresh = desktop_tabs.plan(hwnd, self.backend, live, requested, tab_action)
             if fresh != tab or not form.matches(live):
                 return False
+            if linked:
+                linked.check_options(self.backend, live)
+            if transfer:
+                transfer.check(self.backend, hwnd, {name:form.expected[cid] for cid, name in form.labels.items()})
             if verified_canvas_bbox:
                 png, _ = self.backend.capture_window_png(hwnd)
                 if desktop_form.canvas_signature(png, verified_canvas_bbox) != canvas_signature:
@@ -1336,7 +1467,8 @@ class DesktopAutoAgent:
         if saved := claim():
             return saved
         execution.snapshot_version = scope["skill_version"]
-        execution.current.authorize(scope, execution.deadline)
+        with desktop_flow.plan_fence(execution.db.parent, self.plan_context):
+            execution.current.authorize(scope, execution.deadline)
 
         def recheck():
             if not scope_current():
@@ -1347,7 +1479,27 @@ class DesktopAutoAgent:
 
         # Resolve option-driven changes before binding text edits. Native applications
         # can replace every child HWND when changing the payment method or a switch.
-        draft = desktop_choices.ChoiceDraft(self, scan_inputs, eff_params)
+        def rebind(binding, value, live):
+            nonlocal form, best_btn
+            # No further mutation is allowed between the first change and
+            # the new complete observation passing the original scope checks.
+            renewed = desktop_form.Form(self, hwnd, live, profile.menu_commands, None, _read_uia_values)
+            mapped, unresolved = desktop_fields.resolve(self, live, planned_inputs)
+            projected = renewed.project(mapped, planned_inputs, None)
+            if (projected != final_values or renewed.document_number() != visible_number
+                    or renewed.profile_risk(previous_profile, None) != profile_risk
+                    or desktop_fields.invalid_choices(self.backend, mapped, planned_inputs)
+                    or desktop_fields.carried_fields(self, hwnd, live, planned_inputs, mapped)):
+                raise desktop_target.WindowRefused("INPUT_UNVERIFIED", "联动后单据、风险或字段范围已改变。")
+            linked.advance(form, renewed, live, binding, value, unresolved)
+            form = renewed
+            desktop_form.active.set(form)
+            best_btn = (best_btn[0], linked.button)
+            recheck()
+            step_timeline.append({"step":"recheck_dependencies", "status":"ok",
+                                  "field":binding.label, "remaining":sorted(unresolved)})
+
+        draft = desktop_choices.ChoiceDraft(self, scan_inputs, eff_params, on_transition=rebind if linked else None)
         desktop_target.guard(self.backend, hwnd, rescan=True)
         grid_values = {}
         if grid:
@@ -1355,16 +1507,12 @@ class DesktopAutoAgent:
             if grid.blocked or not all(grid_values.values()):
                 return scope_hold(grid.blocked or ["未核实全部网格单元格。"])
             step_timeline.append({"step":"grid_readback","status":"ok","fields":list(grid_values)})
-        try:
-            rejected = draft.prepare(controls)
-        except Exception:
-            draft.restore()
-            raise
+        rejected = draft.prepare(controls)
         if rejected:
             result = hold(rejected, menu=use_menu or any(s["action"] == "menu" for s in llm_plan))
             if draft.revealed_missing:
                 result.status = "FAILED"
-                result.message = "缺少联动字段，请补充后重试。" + result.message
+                result.message = "缺少联动字段，请人工核对。" + result.message
             return result
         if draft.journal:
             controls = scan_inputs()
@@ -1456,6 +1604,7 @@ class DesktopAutoAgent:
 
         if use_menu:
             self.check_write()
+            form.action_started = True
             self.backend.post_menu_command(hwnd, best_menu[2])
             menu_executed = f"{best_menu[1]} (id={best_menu[2]})"
             step_timeline.append(
@@ -1485,6 +1634,7 @@ class DesktopAutoAgent:
             cx = bbox[0] + bbox[2] / 2.0
             cy = bbox[1] + bbox[3] / 2.0
             self.check_write()
+            form.action_started = True
             if canvas_child:
                 self.backend.invoke_canvas(hwnd, canvas_child)
             else:
@@ -1508,7 +1658,12 @@ class DesktopAutoAgent:
                 grid.committed()
                 fields_updated.update({key:str(requested[key]) for key in grid_values})
         else:
-            status, reason = "UNVERIFIED", "未触发目标动作，未确认写入。"
+            status = "UNVERIFIED"
+            reason = ("已尝试填写字段，未点击按钮或菜单，保存结果未核实。"
+                      if fields_updated else "未触发目标动作，未确认写入。")
+        receipt_only = bool(self.plan_context and status=="COMPLETED")
+        if receipt_only:
+            status, reason = desktop_flow.plan_outcome(status, reason)
         if original and status=="COMPLETED":
             try:
                 final = desktop_fields.document(self, hwnd, scan_inputs(), profile.profile_id)
@@ -1522,6 +1677,14 @@ class DesktopAutoAgent:
         except Exception as exc:
             logger.debug("Post-action desktop screenshot skipped: %s", exc)
         final_png = after_png or twin_frame.png_bytes
+        refs = {"business_id":business_id} if business_id else {}
+        if self.plan_context:
+            refs["workflow_plan"] = self.plan_context
+        if transfer:
+            handoff = transfer.issue(self.backend, status, details, planned_inputs, execution)
+            if handoff:
+                refs["desktop_transition"] = handoff
+                refs["desktop_claim"] = {"digest":claim_digest, "permit":execution.current.scope}
         bundle = self.audit_ledger.seal(
             AuditBundle(
                 run_id=rid,
@@ -1530,9 +1693,10 @@ class DesktopAutoAgent:
                 tier_used=tier_used,
                 twin_verified=False,
                 evidence_v2={**evidence(rid, profile.profile_id, status, reason=reason, app_type="desktop",
-                                     level="DESKTOP_READBACK" if status == "COMPLETED" else "NONE",
+                                     level=("RECEIPT_ONLY" if receipt_only else
+                                            "DESKTOP_READBACK" if status == "COMPLETED" else "NONE"),
                                      coordinate_verified=verified_canvas_bbox is not None,
-                                     refs={"business_id": business_id} if business_id else {}),
+                                     refs=refs),
                              "action_id": execution.action_id},
                 reconciliation_rate=None,
                 outcome=status,

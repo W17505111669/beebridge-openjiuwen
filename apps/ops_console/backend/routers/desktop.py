@@ -48,6 +48,8 @@ def _api() -> Any:
 
 
 def _classify_desktop_exception(exc: Exception, *, default_code: str) -> Tuple[int, str]:
+    if isinstance(exc,desktop_target.WindowRefused) and exc.status=="APP_STARTUP_BLOCKED":
+        return 409,exc.status
     if isinstance(exc, LookupError):
         return 404, "WINDOW_NOT_FOUND"
     if isinstance(exc, (re.error, ValueError)):
@@ -100,6 +102,11 @@ class WorkflowRequest(BaseModel):
 @router.post("/api/desktop/workflow", dependencies=[Depends(require_console_auth)])
 async def desktop_workflow(req: WorkflowRequest) -> Dict[str, Any]:
     """Only progress after observed navigation. Never auto-resume an approval or retry a save."""
+    return await execute_workflow(req)
+
+
+async def execute_workflow(req: WorkflowRequest, *, monitor=None) -> Dict[str, Any]:
+    """The legacy endpoint and published plans share the lease, route and Runner."""
     try:
         steps = desktop_flow.parse_steps(req.steps)
     except ValueError as exc:
@@ -113,11 +120,16 @@ async def desktop_workflow(req: WorkflowRequest) -> Dict[str, Any]:
             target = desktop_target.WindowLease.capture(Win32DesktopBackend(), req.title_regex)
             route = desktop_flow.Route(target)
             for index, step in enumerate(steps):
+                if monitor:
+                    await monitor.before(index, route, step, result)
                 if index:
                     route.advance(step, result)
                 target = route.target(step)
+                if monitor:
+                    monitor.check(index, target, step)
                 params = {step.page+"::"+k if step.page else k:v for k,v in step.params.items()}
                 token = desktop_flow.bound_step.set((target,step.page))
+                plan = desktop_flow.bound_plan.set(monitor.reference(index) if monitor else None)
                 try:
                     result = await _run_desktop(DesktopAutoRunRequest(
                         title_regex="^"+re.escape(target.title)+"$",profile_id=req.profile_id,
@@ -125,13 +137,19 @@ async def desktop_workflow(req: WorkflowRequest) -> Dict[str, Any]:
                         continuation=result.get("action_id", ""), previous=reference,
                         workflow_root=result.get("root_run_id", ""))
                 finally:
+                    desktop_flow.bound_plan.reset(plan)
                     desktop_flow.bound_step.reset(token)
                 reference = result.get("business_id") or reference
+                advance = not monitor or req.dry_run_dialog_cancel or monitor.may_advance(index,result)
                 report = {k: result.get(k) for k in ("status","message","run_id","window_title","business_id",
-                          "action_id","root_run_id","evidence_level","active_page","next_window","save_verified","interrupt_id","audit_sha256")}
+                          "action_id","root_run_id","evidence_level","active_page","next_window","save_verified","interrupt_id","audit_sha256","field_observations")}
                 reports.append(dict(report,step=index+1,goal=step.goal))
+                if monitor:
+                    reports[-1]["plan_node"] = monitor.steps[index]["node"]
                 if req.dry_run_dialog_cancel:
                     result["message"] = "已检查步骤结构和首窗。演练不会翻页或打开子窗，后续窗口将在实际执行时核验。"
+                    break
+                if not advance:
                     break
                 if result["status"] not in {"WINDOW_OPENED","BACKFILLED","NAVIGATED","AWAITING_CONFIRMATION"}:
                     break
@@ -378,6 +396,8 @@ async def _run_desktop(req: DesktopAutoRunRequest, *, continuation: str = "", pr
         agent.workflow_root = workflow_root
         agent.continuation = continuation
         agent.continuation_document = previous
+        agent.standalone_steps = desktop_flow.bound_step.get() is None
+        agent.plan_context = desktop_flow.bound_plan.get()
         await configure_desktop_threshold(agent)
         res = await agent.auto_run(
             title_regex=req.title_regex,
@@ -410,6 +430,10 @@ async def _run_desktop(req: DesktopAutoRunRequest, *, continuation: str = "", pr
         ) from exc
 
     out = res.to_dict()
+    if desktop_flow.bound_plan.get():
+        out["workflow_plan"] = desktop_flow.bound_plan.get()
+    metadata.update(root_run_id=out.get("root_run_id") or execution.root_run_id,
+                    action_id=out.get("action_id") or execution.action_id)
     reference = out.get("business_id") or reference
     pending_context = out.pop("approval_context", {})
     out.update(business_id=reference, idempotency_key=f"DSK-{res.run_id}", save_verified=res.status == "COMPLETED")
@@ -474,6 +498,7 @@ async def _run_desktop(req: DesktopAutoRunRequest, *, continuation: str = "", pr
             {
                 "run_id": res.run_id,
                 "root_run_id": rec.run_id,
+                **({"workflow_plan":out["workflow_plan"]} if "workflow_plan" in out else {}),
                 "profile_id": res.profile_id,
                 "app_type": "desktop",
                 "idempotency_key": rec.idempotency_key,
@@ -520,6 +545,7 @@ async def _run_desktop(req: DesktopAutoRunRequest, *, continuation: str = "", pr
         {
             "run_id": res.run_id,
             "root_run_id": out.get("root_run_id") or res.run_id,
+            **({"workflow_plan":out["workflow_plan"]} if "workflow_plan" in out else {}),
             "profile_id": res.profile_id,
             "app_type": "desktop",
             "idempotency_key": f"DSK-{res.run_id}",
@@ -530,6 +556,7 @@ async def _run_desktop(req: DesktopAutoRunRequest, *, continuation: str = "", pr
             "goal": req.goal,
             "window_title": res.window_title,
             "fields_updated": res.fields_updated,
+            "field_observations": out.get("field_observations", []),
             "readback_verified": res.readback_verified,
             "menu_command_executed": res.menu_command_executed,
             "button_clicked": res.button_clicked,
@@ -558,6 +585,7 @@ async def publish_desktop_result(out: Dict[str, Any], key: str, *, resumed: bool
         "business_id": out.get("business_id", ""),
         "save_verified": out.get("save_verified", False),
         "button_clicked": out.get("button_clicked", ""),
+        "field_observations": out.get("field_observations", []),
         "next_window": out.get("next_window",""),
         "active_page": out.get("active_page",""),
         "menu_command_executed": out.get("menu_command_executed", ""),

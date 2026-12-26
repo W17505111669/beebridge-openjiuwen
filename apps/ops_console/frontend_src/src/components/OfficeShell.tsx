@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from "react";
 import {PanelLeft, Plus, ChevronDown, Search, X, Inbox, Stamp, Table2, History, Blocks, Settings, Globe,
-  Monitor, BookOpen, CircleHelp, LockKeyhole, Laptop, PlayCircle, FileSpreadsheet, WifiOff, Code2} from "lucide-react";
+  Monitor, BookOpen, CircleHelp, LockKeyhole, Laptop, PlayCircle, FileSpreadsheet, WifiOff, Code2, Workflow} from "lucide-react";
 import type {AppKind, Lang, NavSection, OrderBatch, OrderSummary, PendingInterrupt} from "../types";
 import type {ReadState} from "../lib/inbox";
 import {orderText} from "../lib/orderText";
@@ -78,6 +78,7 @@ export function OfficeShell(p:Props){
     {navBtn("approvals",t("审批中心","Approval center"),Stamp,p.approvals.length,!unknown)}
     {navBtn("orders",t("批量订单","Batch orders"),Table2)}
     {navBtn("workspace",t("操作台","Workspace"),PlayCircle)}
+    {navBtn("plans",t("流程","Workflows"),Workflow)}
     {navBtn("insights",t("历史与审计","History & audit"),History)}
     <div className="of-rule"/>
     {p.recent.length>0&&<><div className="of-navlabel">{t("最近批次","Recent batches")}</div>

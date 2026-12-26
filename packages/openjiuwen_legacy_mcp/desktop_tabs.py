@@ -11,8 +11,9 @@ from . import desktop_money as money
 from .intent import digest
 from .desktop_adapter import (
     DesktopControlNode, _DESKTOP_EDIT_CLASSES, _DESKTOP_INPUT_CLASSES, _native_field_label,
+    _bbox_iou, control_kind, is_input_candidate,
 )
-from .desktop_fields import normalized
+from .desktop_fields import normalized, protected
 
 _LABELS = {"static", "label", "tlabel"}
 _CONTROL_TYPES = _LABELS | _DESKTOP_INPUT_CLASSES
@@ -37,7 +38,7 @@ def _risk_field(key):
 
 
 def navigation(label):
-    return normalized(label) in {"下一页", "上一页", "next", "previous", "nextpage", "previouspage"}
+    return label is not None and normalized(label) in {"下一页", "上一页", "next", "previous", "nextpage", "previouspage"}
 
 
 def _plan(pages, page, count, params, goal):
@@ -112,7 +113,80 @@ def _is_tab(cls):
     return "systabcontrol32" in cls.lower().split(".")
 
 
-def _tree(user, hwnd):
+@dataclass(kw_only=True)
+class _ToolbarButton(DesktopControlNode):
+    toolbar_hwnd: str
+    edit_hwnds: tuple[str, ...]
+
+
+def reconcile_toolbar(native, uia, peers):
+    """Deduplicate mirrored Win32 edits before a surrounding Static can win by overlap."""
+    unbound = [n for n in uia if n.evidence_role == "unverified"]
+    if (len(unbound) != 3 or {n.control_id for n in unbound} != peers.keys()
+            or len({bar for bar, _ in peers.values()}) != 1):
+        return uia
+    buttons = [n for n in unbound if n.class_name == "UIA:Button"]
+    edits = [n for n in native if is_input_candidate(n)]
+    handles = sorted(child for _, child in peers.values() if child)
+    if (len(buttons) != 1 or len(handles) != 2 or handles != sorted(n.control_id for n in edits)
+            or len({n.control_id for n in native}) != len(native)):
+        return uia
+    button, = buttons
+    bar_id, _ = peers[button.control_id]
+    bar = next(n for n in native if n.control_id == bar_id)
+    x, y, w, h = bar.screen_bbox
+    bx, by, bw, bh = button.screen_bbox
+    if (not bar.enabled or not bar.visible or not x <= bx <= x+w-bw or not y <= by <= y+h-bh
+            or any(n.parent_id == button.parent_id and n.control_id not in peers for n in uia)
+            or any(n is not button and _bbox_iou(button.rel_bbox, n.rel_bbox) > .75 for n in (*native, *uia))
+            or any(bx < ex+ew and ex < bx+bw and by < ey+eh and ey < by+bh
+                   for ex, ey, ew, eh in (n.screen_bbox for n in edits))):
+        return uia
+    # Keep the unbound button read-only and unverified outside the specific fill-only plan.
+    snapshot = _ToolbarButton(**vars(button), toolbar_hwnd=bar_id, edit_hwnds=tuple(handles))
+    return [n for n in uia if n.control_id not in peers] + [snapshot]
+
+
+def _toolbar_search(user, hwnd, groups, controls, params):
+    """Prove all editors belong to a top-level toolbar and only its search box is targeted."""
+    if len(params) != 1 or any(n.class_name.lower() == "uia:tabitem" for n in controls):
+        return False
+    key, value = next(iter(params.items()))
+    key = key.casefold()
+    if (key not in {"查找", "搜索", "find", "search"} or not isinstance(value, str)
+            or not value or len(value) > 128 or not value.isprintable()):
+        return False
+    bars = [h for h, cls in groups.get(hwnd, ()) if cls == "rebarwindow32"]
+    toolbars = {str(h) for bar in bars for h, cls in groups.get(bar, ()) if cls == "toolbarwindow32"}
+    live = {str(h): (str(parent), cls) for parent, children in groups.items()
+            for h, cls in children if control_kind(cls) in _DESKTOP_INPUT_CLASSES}
+    editors = [n for n in controls if is_input_candidate(n)]
+    if (len(editors) != len(live) or {n.control_id for n in editors} != live.keys()
+            or len({n.parent_id for n in editors}) != 1):
+        return False
+    labels = []
+    for n in editors:
+        if (n.parent_id not in toolbars or n.class_name.lower() != "edit"
+                or live[n.control_id] != (n.parent_id, "edit") or protected(n)
+                or n.win_style & 0x20 or n.evidence_role
+                or not user.IsWindowVisible(wt.HWND(int(n.control_id)))):
+            return False
+        labels.append((_native_field_label(n, controls) or "").casefold())
+    if labels.count(key) != 1 or not set(labels) <= {key, "页码", "page", "page number"}:
+        return False
+    unknown = [n for n in controls if n.evidence_role == "unverified"]
+    if len(unknown) != 1 or not isinstance(unknown[0], _ToolbarButton):
+        return False
+    button, = unknown
+    if (not button.read_only or button.text.casefold() not in {"打开", "open"}
+            or button.toolbar_hwnd != editors[0].parent_id or button.edit_hwnds != tuple(sorted(live))
+            or any(n.text != "0" for n, label in zip(editors, labels) if label != key)):
+        return False
+    button.evidence_role = "passive_toolbar_button"
+    return True
+
+
+def _tree(user, hwnd, *, toolbar_request=None):
     children = []
     callback = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
 
@@ -137,13 +211,19 @@ def _tree(user, hwnd):
             raise OSError("无法核验控件类型")
         groups.setdefault(user.GetParent(wt.HWND(h)), []).append((h, cls.value.lower()))
         if _is_tab(cls.value):
-            roots.append(h)
+            roots.append((h, cls.value.lower()))
     if not roots:
         return None
     if len(roots) != 1:
         raise ValueError("存在多个标签控件，无法确定表单范围")
-    root = roots[0]
+    root, root_class = roots[0]
     panels = groups.get(root, [])
+    # A hidden, childless strip can be a placeholder before the first document opens.
+    # A failed count read, a lazy page, or even a hidden panel must still block.
+    if (not panels and toolbar_request is not None and root_class == "systabcontrol32"
+            and not user.IsWindowVisible(wt.HWND(root)) and _send(user, root, 0x1304) == 0
+            and _toolbar_search(user, hwnd, groups, *toolbar_request)):
+        return None
     visible = [h for h, _ in panels if user.IsWindowVisible(wt.HWND(h))]
     if len(visible) != 1:
         raise ValueError("无法确定当前标签页")
@@ -196,29 +276,40 @@ def _read_page(backend, panel, groups):
     return values
 
 
+def read_pages(backend, hwnd, *, toolbar_request=None):
+    """One read-only source of truth for a plan and its subsequent handoff."""
+    user = getattr(backend, "_user32", None)
+    tree = (_tree(user, hwnd, toolbar_request=toolbar_request)
+            if user is not None and sys.platform == "win32" else None)
+    if not tree:
+        return None
+    root, selected, groups = tree
+    count = _send(user, root, 0x1304)  # TCM_GETITEMCOUNT
+    if not len(groups[root]) <= count <= 256:
+        raise ValueError("标签页数量异常")
+    pages = {}
+    for panel, _ in groups[root]:
+        name = _text(user, panel)
+        if not name or name in pages:
+            raise ValueError("标签页名称为空或重复")
+        pages[name] = _read_page(backend, panel, groups)
+    page = _text(user, selected)
+    if page not in pages or not user.IsWindowVisible(wt.HWND(selected)):
+        raise ValueError("读取期间发生翻页")
+    return page, pages, count
+
+
 def plan(hwnd, backend, controls, params, goal) -> TabPlan | None:
     """Read real control state. Never select a tab to materialize missing content."""
     advertised = any(_is_tab(c.class_name) for c in controls)
     try:
-        user = getattr(backend, "_user32", None)
-        tree = _tree(user, hwnd) if user is not None and sys.platform == "win32" else None
-        if not tree:
+        search = (controls, params) if goal == "" and params and not advertised else None
+        observed = read_pages(backend, hwnd, toolbar_request=search)
+        if observed is None:
             if advertised:
                 raise ValueError("标签页控件不可用")
             return None
-        root, selected, groups = tree
-        count = _send(user, root, 0x1304)  # TCM_GETITEMCOUNT
-        if not len(groups[root]) <= count <= 256:
-            raise ValueError("标签页数量异常")
-        pages = {}
-        for panel, _ in groups[root]:
-            name = _text(user, panel)
-            if not name or name in pages:
-                raise ValueError("标签页名称为空或重复")
-            pages[name] = _read_page(backend, panel, groups)
-        page = _text(user, selected)
-        if page not in pages or not user.IsWindowVisible(wt.HWND(selected)):
-            raise ValueError("读取期间发生翻页")
+        page, pages, count = observed
         return _plan(pages, page, count, params, goal)
     except (ValueError, OSError) as exc:
         return TabPlan(blocked=[f"无法核验标签页，请分步核对后重试（{exc}）。"])

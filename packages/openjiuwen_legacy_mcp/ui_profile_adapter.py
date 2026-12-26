@@ -5,6 +5,7 @@ from packages.swarm_agents.runtime import guarded_adapter, SnapshotReader, Write
 
 import asyncio
 import base64
+from contextlib import AsyncExitStack
 import logging
 
 import uuid
@@ -583,7 +584,9 @@ async def execute_profile_order_with_twin(
     if check_table and (blocked := await precheck()):
         return blocked
 
-    async with BrowserSessionManager(
+    # Popup navigations use the context route. Retire the action page before
+    # releasing that route, including during cancellation and session teardown.
+    async with AsyncExitStack() as guards, BrowserSessionManager(
         headless=headless,
         interceptor=interceptor,
         dolibarr_login=None,
@@ -593,7 +596,8 @@ async def execute_profile_order_with_twin(
         user_data_dir=user_data_dir,
         target_url_hint=f"{origin}{profile.entry_path}",
         action_page=True,
-    ) as page, action_tab(page, protected_paths=write_paths_for(profile)):
+    ) as page:
+        await guards.enter_async_context(action_tab(page, protected_paths=write_paths_for(profile)))
         if hasattr(page, "route"):
             executor.submission = FormSubmission.create(profile, origin, payload, executor.uploads)
             if not executor.submission.bound(check_write.action):
@@ -818,6 +822,10 @@ async def execute_profile_order_with_twin(
             if final_shot_b64:
                 trace_shots.append(final_shot_b64)
 
+    # A late rejection can invalidate an already visible receipt. Read the
+    # action page's final guard state only after the browser session has exited.
+    write_blocked = exec_res.get("write_blocked") or executor.write_blocked(page)
+    uncertain = uncertain or write_blocked
     ui_rows: List[Dict[str, Any]] = []
     table_ok = None
     checks: Dict[str, Any] = {}
@@ -840,7 +848,7 @@ async def execute_profile_order_with_twin(
             logger.warning("Could not read reconciliation table for %s: %s", profile.profile_id, exc)
             uncertain = True
     status, recon_rate = classify(profile.reconcile_mode, http, rejected, bool(receipt_text), table_ok)
-    if exec_res.get("write_blocked"):
+    if write_blocked:
         verdict = "REVIEW_REQUIRED"
     if verdict:
         status, recon_rate = verdict, None
@@ -848,11 +856,11 @@ async def execute_profile_order_with_twin(
                   response_status=http, receipt_visible=bool(receipt_text), rejected=rejected,
                   submitted=bool(exec_res.get("did_submit")), observation_failed=uncertain)
     reason = ""
-    if rejected:
-        reason = "目标系统拒收，提交失败"
-    elif exec_res.get("write_blocked"):
+    if write_blocked:
         reason = ("已发送请求，后续请求被拦截，请只读核对，勿重复提交" if executor._sent_request else
                   "未发送获准的提交请求。请核对表单地址、请求方法、字段和已登记的默认值。")
+    elif rejected:
+        reason = "目标系统拒收，提交失败"
     elif checks.get("receipt_conflict"):
         reason = "报销详情回执与独立台账记录不一致，需人工复核"
     elif status == "REVIEW_REQUIRED":

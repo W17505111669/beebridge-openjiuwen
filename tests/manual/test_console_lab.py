@@ -40,3 +40,19 @@ def test_full_trial_setup_keeps_the_same_synthetic_account_on_resume(tmp_path):
     assert second.ledger() == ledger and second.target().tenant == require_account
     assert not second.requests()
     second.close()
+
+
+def test_order_workflow_practice_exposes_only_order_plan_operations():
+    from starlette.responses import Response
+    async def local(scope,receive,send):
+        return await Response(status_code=204)(scope,receive,send)
+    with closing(TestClient(guard(local,8777,plans=True),base_url="http://127.0.0.1:8777")) as client:
+        assert client.get("/api/plans/catalog").status_code==204
+        assert client.get("/api/plans").status_code==204
+        for endpoint in ("order-preview","save","validate","publish","run","draft"):
+            assert client.post("/api/plans/"+endpoint).status_code==204
+        for path in ("/api/plans/preview","/api/desktop/workflow","/api/plans/other","/api/settings"):
+            assert client.post(path).status_code==403
+        assert client.post("/api/plans/run",headers={"Origin":"https://outside.invalid"}).status_code==403
+    with closing(TestClient(guard(local,8777),base_url="http://127.0.0.1:8777")) as client:
+        assert client.post("/api/plans/run").status_code==403

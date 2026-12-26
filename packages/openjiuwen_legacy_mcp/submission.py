@@ -5,7 +5,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from urllib.parse import SplitResult, urljoin, urlsplit
 
-from playwright.async_api import Page, Request, Response
+from playwright.async_api import Error as PlaywrightError, Page, Request, Response
 
 
 @asynccontextmanager
@@ -18,6 +18,35 @@ async def action_tab(page: Page, *, protected_paths: frozenset[str] = frozenset(
     if context.service_workers:
         raise PermissionError("Cannot observe Web writes handled by a service worker")
     existing = set(context.pages) - {page}
+    popups: set[Page] = set()
+    page._beebridge_owned_popups = popups
+    pending: set[Request] = set()
+
+    def owner_of(req):
+        try:
+            return req.frame.page
+        except Exception:
+            # Chromium may expose the popup's frame only after route.abort().
+            return None
+
+    def opened(popup):
+        popups.add(popup)
+        popup.on("popup", opened)
+        if any(owner_of(req) is popup for req in pending):
+            page._beebridge_write_blocked = True
+
+    async def from_existing_tab(req):
+        owner = owner_of(req)
+        try:
+            while owner and owner is not page and owner not in popups:
+                if owner in existing:
+                    return True
+                owner = await owner.opener()
+        except PlaywrightError:
+            # Closed before ownership was proven. Keep the denial in this
+            # action's conflict evidence rather than exempting another tab.
+            return False
+        return False
 
     async def limit_to_action(route):
         req = route.request
@@ -25,21 +54,36 @@ async def action_tab(page: Page, *, protected_paths: frozenset[str] = frozenset(
         if read and urlsplit(req.url).path not in protected_paths:
             await route.fallback()
             return
-        try:
-            owner = req.frame.page
-        except Exception:
-            owner = None
+        owner = owner_of(req)
         if (owner in existing or (read and owner is page)
                 or getattr(owner, "_beebridge_allowed_request", None) is req):
             await route.fallback()
         else:
+            if owner is page or owner in popups:
+                page._beebridge_write_blocked = True
+            else:
+                pending.add(req)
             await route.abort()
 
     await context.route("**/*", limit_to_action)
+    page.on("popup", opened)
     try:
         yield
     finally:
-        await context.unroute("**/*", limit_to_action)
+        page.remove_listener("popup", opened)
+        # Owned sessions may already be closed. Shared contexts still need
+        # this action's handler removed without disturbing any other routes.
+        if not getattr(context, "is_closed", lambda: False)() and (
+                context.browser is None or context.browser.is_connected()):
+            await context.unroute("**/*", limit_to_action)
+        for popup in popups:
+            popup.remove_listener("popup", opened)
+        # An opener can close before its popup event arrives. Never treat an
+        # unattributed denial as evidence that this action completed cleanly.
+        for req in pending:
+            if not await from_existing_tab(req):
+                page._beebridge_write_blocked = True
+                break
 
 
 def classify(mode: str, http: int | None, rejected: bool, receipt: bool,

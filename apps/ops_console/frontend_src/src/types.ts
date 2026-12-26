@@ -1,6 +1,6 @@
 export type Lang = "zh" | "en";
 
-export type NavSection = "orders" | "inbox" | "apps" | "workspace" | "approvals" | "insights" | "settings";
+export type NavSection = "orders" | "plans" | "inbox" | "apps" | "workspace" | "approvals" | "insights" | "settings";
 
 export type AppKind = "web" | "desktop";
 
@@ -207,6 +207,7 @@ export interface StepTimelineItem {
 }
 
 export interface DesktopStepResult {
+  field_observations?: ReturnType<typeof import("./lib/binding").fieldObservations>;
   status: string;
   run_id?: string;
   message?: string;
@@ -238,6 +239,7 @@ export interface AuditEvidence {
 }
 
 export interface RunHistoryItem extends AuditEvidence {
+  field_observations?: DesktopStepResult["field_observations"];
   active_page?: string;
   next_window?: string;
   workflow_steps?: DesktopStepResult[];

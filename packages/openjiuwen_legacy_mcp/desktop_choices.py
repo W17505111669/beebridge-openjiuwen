@@ -19,7 +19,9 @@ def is_choice(binding: f.Binding) -> bool:
 class ChoiceDraft:
     """Journal only reversible option changes and re-discover after each transition."""
 
-    def __init__(self, agent, scan: Callable[[], list[DesktopControlNode]], params: dict[str, Any]):
+    def __init__(self, agent, scan: Callable[[], list[DesktopControlNode]], params: dict[str, Any],
+                 *, on_transition: Callable | None = None):
+        self.on_transition = on_transition
         self.agent = agent
         self.scan = scan
         self.params = params
@@ -70,6 +72,8 @@ class ChoiceDraft:
             if node and node.kind == binding.kind and self.read(node, controls) == value:
                 signature = tuple((n.control_id, n.class_name, n.rel_bbox, n.text) for n in controls)
                 if stable is not None and signature == stable:
+                    if self.on_transition is not None and not restore:
+                        self.on_transition(binding, value, controls)
                     return controls
                 stable = signature
             else:

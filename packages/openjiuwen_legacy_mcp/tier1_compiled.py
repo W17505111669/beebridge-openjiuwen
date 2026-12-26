@@ -638,7 +638,26 @@ def reset_browser_metrics() -> None:
 
 
 async def _retire_action_page(page, *, failed=False):
-    """Close the operation's page with the request fence still installed, before disconnect."""
+    """Retire only this action and its proven descendants before disconnect."""
+    if page is None:
+        return
+    try:
+        await _close_owned_tab(page, failed=failed)
+    finally:
+        popups = getattr(page, "_beebridge_owned_popups", set())
+        retired = set()
+        while remaining := popups - retired:
+            popup = remaining.pop()
+            retired.add(popup)
+            try:
+                await _close_owned_tab(popup, failed=failed)
+            except Exception:
+                page._beebridge_write_blocked = True
+                logger.warning("Could not retire action popup", exc_info=True)
+
+
+async def _close_owned_tab(page, *, failed=False):
+    """Keep the request fence installed while closing or neutralizing the tab."""
     if page is None or page.is_closed():
         return
     try:
@@ -1844,6 +1863,12 @@ class Tier1CompiledExecutor:
             await frame.locator(step.selector).first.wait_for(state="visible", timeout=self.action_timeout_ms)
         return used_selector, used_frame_sel, did_submit, skipped, readback
 
+    @staticmethod
+    def write_blocked(page: Page) -> bool:
+        # Both guards can still fire during readback or session shutdown.
+        return (getattr(page, "_beebridge_write_blocked", False) is True
+                or getattr(page, "_beebridge_post_redirect_blocked", False) is True)
+
     @guarded_adapter
     async def execute(
         self,
@@ -1872,7 +1897,6 @@ class Tier1CompiledExecutor:
         if isinstance(gate, WriteGate) and gate.action.key[2] == "SUBMIT":
             if not monitor or not form or not form.bound(gate.action):
                 raise PermissionError("The Web action has no matching form submission contract")
-        denied = False
         opening = False
         if monitor:
             observer = WriteObservation(page, skill.target_url, write_paths)
@@ -1880,8 +1904,7 @@ class Tier1CompiledExecutor:
             previous = getattr(page, "_beebridge_write_fence", None)
 
             async def reject(route):
-                nonlocal denied
-                denied = True
+                page._beebridge_write_blocked = True
                 if erp:
                     gate.blocked = True
                 await route.abort()
@@ -1947,8 +1970,7 @@ class Tier1CompiledExecutor:
                 run_id, skill, page, payload, secret_handle, navigate=navigate,
                 write_paths=write_paths, receipt_selector=receipt_selector, open_target=open_target,
             )
-            if monitor and getattr(page, "_beebridge_post_redirect_blocked", False) is True:
-                denied = True
+            denied = monitor and self.write_blocked(page)
             if denied or (form and not self._sent_request):
                 result.update(status="UNVERIFIED", did_submit=self._sent_request, write_blocked=denied)
             return result

@@ -1,6 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { mergeDraft, compatibleDraft, canRefreshNativePost, nativePostNotice } from "../lib/draft";
 import { runLabel } from "../lib/runLabel";
+import { fieldObservations } from "../lib/binding";
+import { ControlBindingLauncher } from "./ControlBindingView";
 import {
   changedDuplicateKeys, desktopFields, desktopRequest, draftScopeChanged, exactTitle,
   workflowRequest, type DesktopDraft,
@@ -175,6 +177,7 @@ export function buildReportFromResult(
         : undefined,
     interrupt_id: typeof res.interrupt_id === "string" ? res.interrupt_id : undefined,
     fields_updated: rawFieldsUpdated,
+    field_observations: fieldObservations(res.field_observations ?? nested.field_observations),
     save_verified: res.save_verified == null && nested.save_verified == null ? undefined
       : (res.save_verified ?? nested.save_verified) === true,
     readback_verified: res.readback_verified as ExecutionReportData["readback_verified"],
@@ -861,8 +864,8 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
       if (status === "INPUT_UNVERIFIED") {
         const fields = Array.isArray(res.suggestions) ? res.suggestions.join(", ") : "";
         setFeedback([status, reference, msg, fields, tr(lang,
-          "请核对目标窗口中的旧值，补填或明确清空对应字段，再检查回读结果。",
-          "Check existing values in the target. Fill or explicitly clear the affected fields and review the readback."
+          "请保留目标窗口，查看报告中的字段变化。先按原单号查账，暂勿补填、清空或重投。",
+          "Keep the window open. Review field changes in the report and check the original record before taking any further action."
         )].filter(Boolean).join(" · "));
       } else if (status === "NO_MATCH") {
         setFeedbackTone("warn");
@@ -1636,6 +1639,8 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                   {tr(lang, "桌面任务", "Desktop task")}
                 </h2>
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {scopedDesktop && <ControlBindingLauncher lang={lang} profile={scopedDesktop}
+                    disabled={busy} onOpen={() => setDeskApproved(false)}/>}
                   <button
                     type="button"
                     disabled={busy}

@@ -93,6 +93,7 @@ export const parseRecent = (data: unknown) => list(record(data).items).map(parse
 
 export function parseBatch(data: unknown) {
   const b = record(data);
+  const plan = b.workflow_plan == null ? null : record(b.workflow_plan);
   const rows = list(b.rows).map(record).map(r => ({
     ...inputRow(r), business_state: choice(r.business_state, "VERIFIED", "UNVERIFIED", "WAIT_FIRST",
       "NOT_STARTED", "READY", "RESERVED", "PENDING_APPROVAL", "SENDING", "INVALID", "EXCLUDED",
@@ -107,6 +108,8 @@ export function parseBatch(data: unknown) {
     choice<OrderCommand["action"]>(v, "pause", "resume", "cancel", "reconcile", "export"));
   return {
     ...parseSummary(b), worksheet: text(b.worksheet), rows, allowed_actions,
+    workflow_plan: plan ? {name: plan.name == null ? "" : text(plan.name),
+      revision: positive(plan.revision), plan_version: text(plan.plan_version)} : undefined,
     counts: totals(rows.map(r => r.business_state)),
     file_ref: b.file_ref === "" ? null : isFileRef(b.file_ref) ? b.file_ref : invalid(),
     snapshot_at: b.snapshot_at == null ? null : text(b.snapshot_at),

@@ -12,10 +12,12 @@ import {
   Trash2,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { ControlBindingLauncher } from "./ControlBindingView";
 import { tr } from "../lib/i18n";
 import type { AppKind, DesktopAppProfile, Lang, TargetSystemProfile } from "../types";
 
 interface AppsCatalogViewProps {
+  allowNoCode?: boolean;
   catalogState: "loading" | "ready" | "error";
   onRetry: () => void;
   lang: Lang;
@@ -34,6 +36,7 @@ interface AppsCatalogViewProps {
 }
 
 export const AppsCatalogView: React.FC<AppsCatalogViewProps> = ({
+  allowNoCode = false,
   lang,
   developerMode = false,
   catalogState, onRetry,
@@ -322,6 +325,7 @@ export const AppsCatalogView: React.FC<AppsCatalogViewProps> = ({
         </div>
 
         <div className="mt-5 flex items-center justify-between gap-2 border-t border-slate-100 pt-3.5">
+          <ControlBindingLauncher lang={lang} profile={p}/>
           <button
             type="button"
             onClick={() => onSelectApp("desktop", p.profile_id)}
@@ -359,6 +363,9 @@ export const AppsCatalogView: React.FC<AppsCatalogViewProps> = ({
     <div className="of-catalog of-sub">
       <div className="of-listhead"><h1>{tr(lang,"应用目录","Applications")}</h1>
         <div className="of-actions"><button onClick={onOpenTutorial}>{tr(lang,"使用教程","Tutorials")}</button>
+        {allowNoCode && <a className="of-link border border-slate-300 text-blue-700" data-testid="nc-entry" href="#nocode">
+          {tr(lang,"免代码接入","No-code setup")}</a>}
+        <ControlBindingLauncher lang={lang}/>
         <button onClick={()=>onOpenOnboarding("desktop")}><Monitor size={16}/>{tr(lang,"扫描桌面窗口","Scan Desktop Window")}</button>
         <button className="of-primary" onClick={()=>onOpenOnboarding("web")}><Plus size={16}/>{tr(lang,"添加网页应用","Add Web App")}</button></div>
       </div>

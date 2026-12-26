@@ -34,6 +34,13 @@ export function validateSnapshot(expected:OrderSummary,next:OrderBatch){
 }
 // The global queue and the current workbook arrive independently. Never infer an
 // authoritative count by adding, subtracting or replacing records from one feed.
+export function queueState(global:ReadState, workbook:ReadState, synced:boolean):ReadState{
+  if(global!=="ready") return global;
+  // A valid global view cannot authorize the UI to rely on an obsolete local workbook.
+  // Mismatch guards batch decisions only. Web and desktop rely on their own approvals.
+  return workbook==="ready" && synced ? "ready" : "mismatch";
+}
+
 export function approvalBadgeCurrent(batch:OrderBatch|null, pending:PendingInterrupt[]){
   if(!batch)return true;
   const here=pending.filter(p=>p.tool_name==="erp.create_order"&&p.payload.batch_id===batch.batch_id);

@@ -83,7 +83,7 @@ export function TutorialDrawer(props: TutorialDrawerProps) {
           {developer ? tools : <>
             <p>{lesson.intro}</p>
             {lesson.command && <>
-              <h4>{t("在测试台目录运行，示例目录须为全新路径", "Run from the test app folder using a new data path")}</h4>
+              <h4>{lesson.commandHint ?? t("在测试台目录运行，示例目录须为全新路径", "Run from the test app folder using a new data path")}</h4>
               <code dir="ltr">{lesson.command}</code>
             </>}
             <ol>

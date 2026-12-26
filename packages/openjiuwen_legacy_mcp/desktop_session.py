@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from contextlib import contextmanager
 from contextvars import ContextVar
 import json
@@ -90,8 +91,36 @@ def _frozen(rows, key, root):
     return None
 
 
-def bind(db, key, application_id, root):
+def require_generic_access(directory, application_id, executable=None):
+    """A locally reviewed fill-only program cannot be run via a profile alias."""
+    rules = directory / "desktop_fill_trust"
+    if not rules.exists():
+        return
+    try:
+        if not rules.is_dir() or rules.is_symlink():
+            raise ValueError()
+        image = None
+        if executable is not None:
+            with Path(executable).open("rb") as handle:
+                image = hashlib.file_digest(handle,"sha256").hexdigest()
+        for item in rules.iterdir():
+            if item.suffix.lower() != ".json":
+                continue
+            if item.is_symlink():
+                raise ValueError()
+            approved = json.loads(item.read_text("utf8"))["executable"]
+            if not isinstance(approved, str) or not Path(approved).name:
+                raise ValueError()
+            if application_id == "program:" + Path(approved).name.casefold() or item.stem.casefold() == image:
+                raise WindowRefused("REVIEW_REQUIRED","目标程序仅允许单笔填报和人工核对，不能执行通用写入。")
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        raise WindowRefused("REVIEW_REQUIRED","无法核实桌面仅填范围，已停止写入。") from exc
+
+
+def bind(db, key, application_id, root, *, fill_only=False):
     """Pin one canonical profile per program and account. Keep UI work outside this transaction."""
+    if not fill_only:
+        require_generic_access(db.parent, application_id)
     account, target = key[:2]
     owner = intent.digest([account, application_id])
     with operation_store.transaction(db, initialize=True) as con:

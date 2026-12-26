@@ -97,7 +97,7 @@ class _OrderParser(WorkSheetParser):
         return cell
 
 
-def _columns(cells: dict, mapping: dict) -> dict:
+def _columns(cells: dict, mapping: dict, fields=FIELDS) -> dict:
     labels = {}
     for index, cell in cells.items():
         value = cell["value"]
@@ -112,7 +112,9 @@ def _columns(cells: dict, mapping: dict) -> dict:
             labels[label] = index
     if not set(mapping.values()).issubset(labels):
         raise SheetError("表头缺少必填列")
-    return {key: labels[mapping[key]] for key in FIELDS}
+    if fields != FIELDS and set(mapping.values()) != set(labels):
+        raise SheetError("隔离发运仅接受已映射的五个文本列，请移除额外列")
+    return {key: labels[mapping[key]] for key in fields}
 
 
 def _raw_value(cell: dict):
@@ -178,7 +180,8 @@ def _check_visible_columns(dimensions: dict, columns: dict) -> None:
             raise SheetError("必填字段位于隐藏列，需明确纳入")
 
 
-def _rows(page, mapping: dict, header_row: int, include_hidden: bool) -> tuple[list[dict], list[int]]:
+def _rows(page, mapping: dict, header_row: int, include_hidden: bool, *,
+          fields=FIELDS, row_factory=_order_row) -> tuple[list[dict], list[int]]:
     rows = []
     hidden_rows = []
     previous = 0
@@ -210,7 +213,7 @@ def _rows(page, mapping: dict, header_row: int, include_hidden: bool) -> tuple[l
             if n == header_row:
                 if hidden and not include_hidden:
                     raise SheetError("表头位于隐藏行，需明确纳入")
-                columns = _columns(cells, mapping)
+                columns = _columns(cells, mapping, fields)
                 if not include_hidden:
                     _check_visible_columns(parser.column_dimensions, columns)
                 continue
@@ -219,22 +222,24 @@ def _rows(page, mapping: dict, header_row: int, include_hidden: bool) -> tuple[l
             if all(c["value"] is None and c["data_type"] in {"n", "s", "inlineStr"} for c in physical_cells):
                 continue
             excluded = not include_hidden and (hidden or page.sheet_state != "visible")
-            rows.append(_order_row(n, cells, columns, excluded))
+            rows.append(row_factory(n, cells, columns, excluded))
     if not columns:
         raise SheetError("未找到指定表头")
-    _group(rows)
+    if row_factory is _order_row:
+        _group(rows)
     return rows, hidden_rows
 
 
-def _read(content: bytes, sheet: str, mapping: dict, header_row: int, include_hidden: bool) -> dict:
+def _read(content: bytes, sheet: str, mapping: dict, header_row: int, include_hidden: bool, *,
+          fields=FIELDS, row_factory=_order_row) -> dict:
     if len(content) > MAX_FILE:
         raise SheetLimit("文件超过 10 MiB")
     if type(header_row) is not int or not 1 <= header_row <= MAX_ROWS or type(include_hidden) is not bool:
         raise SheetError("标题行或隐藏行选项无效")
-    if (not isinstance(mapping, dict) or mapping.keys() != set(FIELDS)
+    if (not isinstance(mapping, dict) or mapping.keys() != set(fields)
             or not all(isinstance(v, str) and v.strip() for v in mapping.values())
-            or len(set(mapping.values())) != len(FIELDS)):
-        raise SheetError("映射必须指定四个不同列名")
+            or len(set(mapping.values())) != len(fields)):
+        raise SheetError("映射必须指定四个不同列名" if fields==FIELDS else "请为所有字段指定不同列名")
     try:
         with ZipFile(BytesIO(content)) as archive:
             if sum(entry.file_size for entry in archive.infolist()) > 64 * 1024 * 1024:
@@ -247,7 +252,8 @@ def _read(content: bytes, sheet: str, mapping: dict, header_row: int, include_hi
         with closing(load_workbook(BytesIO(content), read_only=True, data_only=False, keep_links=False)) as book:
             if sheet not in {page.title for page in book.worksheets}:
                 raise SheetError("未找到指定工作表")
-            rows, hidden_rows = _rows(book[sheet], mapping, header_row, include_hidden)
+            rows, hidden_rows = _rows(book[sheet], mapping, header_row, include_hidden,
+                                      fields=fields, row_factory=row_factory)
             excluded = [p.title for p in book.worksheets if p.sheet_state != "visible"
                         and not (include_hidden and p.title == sheet)]
             return dict(rows=rows, hidden_rows=hidden_rows, excluded_sheets=excluded)

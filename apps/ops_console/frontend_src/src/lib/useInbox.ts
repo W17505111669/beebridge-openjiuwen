@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {api} from "./api";
-import {approvalBadgeCurrent,buildQueue,batchSelection,validateSnapshot,latestOnly,readApprovals,type ReadState,type Review} from "./inbox";
+import {queueState,approvalBadgeCurrent,buildQueue,batchSelection,validateSnapshot,latestOnly,readApprovals,type ReadState,type Review} from "./inbox";
 import type {NavSection,OrderBatch,OrderSummary,PendingInterrupt} from "../types";
 
 export function useInbox(auth:boolean,nav:NavSection,allowOrders:boolean){
@@ -30,9 +30,10 @@ export function useInbox(auth:boolean,nav:NavSection,allowOrders:boolean){
    setRecent(old=>[next,...old.filter(x=>x.batch_id!==next.batch_id)]);
    setBatchState("ready");
  },[refresh]);
- const reload=useCallback((selected?:string)=>{
+ const reload=useCallback((selected?:string,enter=false)=>{
    if(!allowOrders){setBatch(null);setRecent([]);setBatchState("ready");return Promise.resolve()}
-   if(selected){chosen.current=selected;setBatchState("loading");setBatch(null)}
+   if(enter||selected)setBatchState("loading");
+   if(selected){chosen.current=selected;setBatch(null)}
    const wanted=chosen.current;
    return lookup(async()=>{
      const items=await api.orderBatches();
@@ -52,7 +53,7 @@ export function useInbox(auth:boolean,nav:NavSection,allowOrders:boolean){
   const check=(entry=false)=>{
    if(document.hidden&&!entry)return;
    void refresh(entry);
-   if(nav==="inbox"||nav==="approvals"||entry&&nav!=="orders")void reload();
+   if(nav==="inbox"||nav==="approvals"||entry&&nav!=="orders")void reload(undefined,entry);
   };
   check(true);
   const visible=()=>{if(!document.hidden)check(true)};
@@ -63,6 +64,6 @@ export function useInbox(auth:boolean,nav:NavSection,allowOrders:boolean){
  const items=useMemo(()=>buildQueue(batch,pending),[batch,pending]);
  const synced=useMemo(()=>approvalBadgeCurrent(batch,pending),[batch,pending]);
  // Only reconcile a successful global read. A failed read must keep its own warning.
- const effective:ReadState=state==="ready"&&!synced?"mismatch":state;
+ const effective=queueState(state,batchState,synced);
  return {pending,state:effective,batchState,reviews,batch,recent,refresh,reload,received,items};
 }

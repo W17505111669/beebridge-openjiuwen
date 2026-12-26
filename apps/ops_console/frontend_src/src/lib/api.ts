@@ -22,18 +22,41 @@ import type {
   TestLlmResponse,
   TutorialStatusResponse,
 } from "../types";
-import {parseBatch, parsePreview, parseRecent, parseTargets} from "./orders";
+import {parseBatch, parsePreview, parseRecent, parseTargets} from "./orders.ts";
+import {
+  emptyCell, mappedLedger, maySubmit, proposalFor, reconcile, sameAdapter,
+  type Catalog, type Command, type Preview, type Reply, type Session,
+} from "./noCode.ts";
+import {
+  canApprovePilot, parsePilotPreview, parsePilotReport, parsePilotTarget,
+  type PilotTarget, type PilotPreview, type PilotValues,
+} from "./businessPilot.ts";
+import type {Flow, PlanCatalog, PlanPreview, PlanRecord, PlanRun, Validation} from "./planSteps";
+import type {Demo,DemoMode,DemoOp} from "./demonstration";
+import {mayAct,parseTransferBatch,parseTransferList,parseTransferPreview,transferId,transferPayload,
+  type TransferBatch,type TransferCommand,type TransferInput,type TransferPreview} from "./transfer.ts";
+import {
+  parseHandoff, parseHistory, parsePreview as parseBindingPreview, parseSnapshot,
+  type BindingTarget, type BindingValues,
+} from "./binding.ts";
+
+type BindingVersion = BindingTarget & {fingerprint: string; version: string};
 
 const orders = "/api/order-batches";
+const transfers = "/api/transfers";
+const pilot = "/api/business-pilot";
+const attemptKey=(target:PilotTarget,p:PilotPreview)=>"beebridge_pilot:"+JSON.stringify([target.tag,p.reference]);
 
 export class ApiError extends Error {
+  en: string;
   status: number;
   errorCode: string;
-  constructor(status: number, message: string, errorCode = "") {
+  constructor(status: number, message: string, errorCode = "", en = "") {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.errorCode = errorCode;
+    this.en = en;
   }
 }
 
@@ -74,11 +97,13 @@ class BeeBridgeApiClient {
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       let code = "";
+      let en = "";
       try {
         const err = await res.json();
         if (err?.detail && typeof err.detail === "object") {
           msg = err.detail.message || JSON.stringify(err.detail);
           code = err.detail.error_code || "";
+          en = err.detail.en || "";
         } else if (typeof err?.detail === "string") {
           msg = err.detail;
         } else if (err?.message) {
@@ -88,7 +113,7 @@ class BeeBridgeApiClient {
       } catch {
         // fallback to status text
       }
-      throw new ApiError(res.status, msg, code);
+      throw new ApiError(res.status, msg, code, en);
     }
     return res;
   }
@@ -96,6 +121,203 @@ class BeeBridgeApiClient {
   private async request<T>(url: string, opts: RequestInit = {}, overrideApiKey?: string): Promise<T> {
     const res = await this.authorized(url, opts, overrideApiKey);
     return res.json();
+  }
+
+  private noCodeApproval?:{snapshot:string;expiresAt:number};
+
+  private noCodeRequest<T>(path:string,body?:FormData|object,timeout=90000) {
+    this.noCodeApproval=undefined;
+    return this.request<T>("/api/nocode"+path,{
+      cache:"no-store",redirect:"error",signal:AbortSignal.timeout(timeout),
+      ...(body?{method:"POST",body:body instanceof FormData ? body : JSON.stringify(body)}:{}),
+    });
+  }
+
+  noCode() {
+    return this.noCodeRequest<Catalog>("");
+  }
+
+  async noCodeCommand(state:Session|null,cmd:Command):Promise<Reply> {
+    if (cmd.action==="open" && cmd.confirmed===true) {
+      return this.noCodeRequest("/command",cmd);
+    }
+    if (cmd.action==="assist" && state?.rev && state.stage==="teach" &&
+        cmd.confirmed===true && (cmd.mode==="ocr" || cmd.mode==="model" || cmd.mode==="locate")) {
+      const result=await this.noCodeRequest<Reply>("/command",{
+        action:"assist",rev:state.rev,mode:cmd.mode,confirmed:true,
+      });
+      if (result.state.app!==state.app || result.state.stage!=="teach" || !result.assist)
+        throw Error("Unable to inspect the current screen");
+      return result;
+    }
+    if (!state?.rev || !["scan","recheck","reset","record","edit","publish","preview","sheet"].includes(cmd.action))
+      throw Error("Missing or invalid session");
+    if (cmd.action==="record") {
+      const matches=state.controls.filter(c=>c.id===cmd.id);
+      const [control]=matches;
+      if (state.stage!=="teach" || cmd.confirmed!==true || matches.length!==1 || control.enabled!==true)
+        throw Error("Unavailable control");
+      if (control.cell!==undefined && (!emptyCell(control) || cmd.blank!==true || cmd.role!=="field"))
+        throw Error("Empty grid confirmation required");
+      const {id,role,name,value}=cmd;
+      return this.noCodeRequest("/command",{action:"record",rev:state.rev,id,role,name,value,confirmed:true,
+        ...(control.cell?{blank:true}:{})});
+    }
+    if (cmd.action==="publish") {
+      if (cmd.confirmed!==true || !mappedLedger(state,cmd))throw Error("Incomplete mapping");
+      const proof=proposalFor(state,cmd)?.proof;
+      if (cmd.proposal!==undefined && cmd.proposal!==proof)throw Error("Mapping changed");
+      const {table,columns,reference}=cmd;
+      return this.noCodeRequest("/command",{action:"publish",rev:state.rev,table,columns,reference,
+        confirmed:true,...(proof?{proposal:proof}:{})});
+    }
+    if (cmd.action==="sheet") {
+      const form=new FormData();
+      form.append("rev",state.rev);
+      form.append("file",cmd.file);
+      return this.noCodeRequest("/sheet",form);
+    }
+    const result=await this.noCodeRequest<Reply>("/command",{...cmd,rev:state.rev});
+    if (cmd.action==="preview" && result.preview) {
+      const {preview,state:current}=result;
+      if (current.app!==state.app || current.version!==state.version || !sameAdapter(state,current) ||
+          JSON.stringify(current.fields)!==JSON.stringify(state.fields)) throw Error("Target changed");
+      result.expiresAt=Date.now()+preview.expires*1000;
+      if (maySubmit(current,preview,cmd.rows)) {
+        this.noCodeApproval={snapshot:JSON.stringify([current,preview]),expiresAt:result.expiresAt};
+      }
+    }
+    return result;
+  }
+
+  async noCodeExecute(state:Session,preview:Preview,confirmed:boolean):Promise<Reply> {
+    const approval=this.noCodeApproval;
+    if (confirmed!==true || !approval || approval.expiresAt<=Date.now() ||
+        approval.snapshot!==JSON.stringify([state,preview])) throw Error("Preview not approved");
+    // Consume the reviewed snapshot before sending, even if the response never arrives.
+    const reply=await this.noCodeRequest<Reply>("/command",{
+      action:"execute",rev:state.rev,token:preview.token,confirmed:true,
+    },600000);
+    if (reply.state.app!==state.app || reply.state.version!==state.version || !sameAdapter(state,reply.state) ||
+        !Array.isArray(reply.results) ||
+        reply.results.length!==preview.rows.length)
+      throw Error("Cannot confirm execution");
+    return reconcile(reply.state,reply.results,preview);
+  }
+
+  private pilotRequest(path:""|"/preview"|"/execute",timeout:number,body?:object) {
+    return this.request<unknown>(pilot+path,{
+      cache:"no-store",redirect:"error",signal:AbortSignal.timeout(timeout),
+      ...(body?{method:"POST",body:JSON.stringify(body)}:{}),
+    });
+  }
+
+  businessPilot() {
+    return this.pilotRequest("",15000).then(parsePilotTarget);
+  }
+
+  // Reserve before sending. Even a lost response may represent a committed save.
+  private readonly pilotAttempts=new Set<string>();
+
+  pilotAttempted(target:PilotTarget,preview:PilotPreview) {
+    const key=attemptKey(target,preview);
+    return this.pilotAttempts.has(key) || (typeof window!=="undefined" && window.sessionStorage.getItem(key)!==null);
+  }
+
+  async previewPilot(target:PilotTarget,values:PilotValues) {
+    if (target.fields.length!==Object.keys(values).length || target.fields.some(f=>typeof values[f.key]!=="string")) {
+      throw Error("Invalid pilot input");
+    }
+    return parsePilotPreview(await this.pilotRequest("/preview",30000,{values}));
+  }
+
+  async executePilot(target:PilotTarget,preview:PilotPreview,values:PilotValues,confirmed:boolean) {
+    if (confirmed!==true || !canApprovePilot(target,preview,values) || this.pilotAttempted(target,preview)) {
+      throw Error("Pilot not approved");
+    }
+    const key=attemptKey(target,preview);
+    this.pilotAttempts.add(key);
+    if (typeof window!=="undefined")window.sessionStorage.setItem(key,"1");
+    const data=await this.pilotRequest("/execute",180000,{values,token:preview.token,confirmed:true});
+    return parsePilotReport(data,preview,target);
+  }
+
+  private planRequest<T>(route:string, data?:object, options:Pick<RequestInit,"keepalive"|"signal">={}) {
+    return this.request<T>("/api/plans"+route, data ? {
+      method:"POST", body:data instanceof FormData ? data : JSON.stringify(data), cache:"no-store", ...options
+    } : {cache:"no-store", ...options});
+  }
+  demoInfo() {
+    return this.planRequest<{available:boolean;target:string}>("/demo",undefined,{signal:AbortSignal.timeout(10000)});
+  }
+  demoStart(mode:DemoMode) {
+    return this.planRequest<Demo>("/demo/start",{mode,consent:true},{signal:AbortSignal.timeout(15000)});
+  }
+  demoStatus(token:string) {
+    return this.planRequest<Demo>("/demo/status",{token},{signal:AbortSignal.timeout(10000)});
+  }
+  demoCommand({token,revision,expected}:Demo,op:DemoOp,index?:number) {
+    const extra=op==="arm"?{action:expected}:op==="split"||op==="merge"?{index}:{};
+    return this.planRequest<Demo>("/demo/command",{token,op,revision,...extra},{signal:AbortSignal.timeout(15000)});
+  }
+  demoDiscard(token:string) {
+    return this.planRequest<unknown>("/demo/command",{token,op:"discard"},{keepalive:true});
+  }
+  demoDraft({token,revision}:Demo) {
+    return this.planRequest<Validation & {flow:Flow}>("/demo/draft",{
+      token,revision,reviewed:true,declare_save:true,wait_s:5
+    },{signal:AbortSignal.timeout(15000)});
+  }
+  planCatalog() { return this.planRequest<PlanCatalog>("/catalog"); }
+  plans() { return this.planRequest<{items:PlanRecord[]}>(""); }
+  validatePlan(flow:Flow) { return this.planRequest<Validation>("/validate",{flow}); }
+  draftPlan(text:string) { return this.planRequest<Validation & {flow:Flow}>("/draft",{text}); }
+  savePlan(id:string,base:number,flow:Flow) { return this.planRequest<PlanRecord>("/save",{id,base,flow}); }
+  publishPlan(id:string,base:number) { return this.planRequest<PlanRecord>("/publish",{id,base}); }
+  previewPlan(id:string,revision:number,values:Record<string,string>) {
+    return this.planRequest<PlanPreview>("/preview",{id,revision,values});
+  }
+  async previewOrderPlan(form:FormData) {
+    const preview=await this.planRequest<PlanPreview>("/order-preview",form);
+    return preview.order ? {...preview,order:parsePreview(preview.order)} : preview;
+  }
+  async runPlan(id:string,revision:number,token:string):Promise<PlanRun> {
+    const result=await this.planRequest<PlanRun>("/run",{id,revision,token,confirmed:true});
+    return result.kind==="orders" ? {...result,batch:parseBatch(result.batch)} : result;
+  }
+
+  private transferRequest(path:string, data?:object) {
+    return this.request<unknown>(transfers+path,{
+      cache:"no-store",signal:AbortSignal.timeout(30000),
+      ...(data?{method:"POST",body:data instanceof FormData?data:JSON.stringify(data)}:{}),
+    });
+  }
+  previewTransfer(id:string,revision:number,input:TransferInput) {
+    return this.transferRequest(input.source==="excel"?"/excel":"/preview",transferPayload(id,revision,input))
+      .then(parseTransferPreview);
+  }
+  async runTransfer(preview:TransferPreview) {
+    const {id,revision,token}=preview;
+    const data=await this.transferRequest("/run",{id,revision,token,confirmed:true});
+    return parseTransferBatch(data,undefined,preview);
+  }
+  transfers() {
+    return this.transferRequest("").then(parseTransferList);
+  }
+  async transferBatch(bid:string,previous?:TransferBatch) {
+    return parseTransferBatch(await this.transferRequest("/"+transferId(bid)),bid,previous);
+  }
+  async transferAction(batch:TransferBatch,action:TransferCommand) {
+    if(!mayAct(batch,action))throw new Error("Unavailable shipment action");
+    const data=await this.transferRequest("/"+transferId(batch.batch_id)+"/"+action,{});
+    return parseTransferBatch(data,batch.batch_id,batch);
+  }
+  async transferFile(batch:TransferBatch) {
+    if(!batch.allowed_actions.includes("export"))throw new Error("Unavailable shipment export");
+    const res=await this.authorized(transfers+"/"+transferId(batch.batch_id)+"/export",{
+      cache:"no-store",signal:AbortSignal.timeout(30000)
+    });
+    return res.blob();
   }
 
   orderTargets() {
@@ -224,6 +446,36 @@ class BeeBridgeApiClient {
       method: "POST",
       body: JSON.stringify({ username, password }),
     });
+  }
+
+  private bindingRequest(action: "inspect" | "save" | "preview" | "fill" | "history" | "check", data: object) {
+    return this.request<unknown>("/api/desktop/bindings/" + action, {
+      method: "POST", body: JSON.stringify(data), cache: "no-store",
+    });
+  }
+
+  inspectBinding(target: BindingTarget) {
+    return this.bindingRequest("inspect", target).then(parseSnapshot);
+  }
+
+  saveBinding(body: BindingVersion & {mapping: BindingValues}) {
+    return this.bindingRequest("save", body).then(parseSnapshot);
+  }
+
+  previewBinding(body: BindingVersion & {values: BindingValues}) {
+    return this.bindingRequest("preview", body).then(parseBindingPreview);
+  }
+
+  fillBinding(body: BindingVersion & {values: BindingValues; token: string}) {
+    return this.bindingRequest("fill", body).then(parseHandoff);
+  }
+
+  bindingHistory() {
+    return this.bindingRequest("history", {}).then(parseHistory);
+  }
+
+  checkHandoff(action_id: string) {
+    return this.bindingRequest("check", {action_id}).then(parseHandoff);
   }
 
   getDesktopProfiles() {

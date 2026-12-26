@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
+from dataclasses import asdict
+import hashlib
+from pathlib import Path
 from contextvars import ContextVar
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
@@ -41,6 +45,76 @@ def parse_steps(items):
 
 
 bound_step: ContextVar[tuple[WindowLease,str] | None] = ContextVar("bound_step", default=None)
+bound_plan: ContextVar[dict | None] = ContextVar("desktop_plan",default=None)
+
+
+@contextmanager
+def plan_fence(root, ref):
+    if ref is None:
+        yield
+        return
+    from packages.swarm_agents.plan_library import fence, PlanError
+    from filelock import Timeout
+    try:
+        with fence(root, ref):
+            yield
+    except (Timeout, OSError, PlanError, ValueError, KeyError) as exc:
+        raise WindowRefused("REVIEW_REQUIRED","执行版本无法确认，已阻止后续动作。") from exc
+
+
+def plan_button(ref, controls, goal, button, menu_score):
+    """No fuzzy, menu, model or coordinate fallback in a published workflow."""
+    expected = {"ship_open":("901","登记承运商"), "ship_apply":("900","应用承运商"),
+                "ship_save":("900","保存发运单"), "contract_base":("902","下一页"),
+                "contract_delivery":("902","下一页"), "contract_save":("900","保存"),
+                "stock_save":("900","保存盘点")}.get(ref.get("action"))
+    matches = [n for n in controls if n.visible and n.enabled and n.class_name.casefold()=="button"
+               and n.text == goal]
+    return (len(matches)==1 and (matches[0].native_id, goal)==expected
+            and matches[0].control_id.isdigit() and int(matches[0].control_id)>0
+            and button[1] is matches[0] and button[0]>=.35 and menu_score<button[0])
+
+
+def plan_outcome(status, message):
+    if status=="COMPLETED":
+        return "UNVERIFIED", "已收到目标窗口回执，尚未独立核账。请按原单号只读核对，勿重复执行。"
+    return status, message
+
+
+def _block(message):
+    raise WindowRefused("REVIEW_REQUIRED",message)
+
+
+def _program(target):
+    import psutil
+    from .control_snapshot import _REVIEWED_BUILD
+    target.check()
+    process=psutil.Process(target.pid)
+    path=Path(process.exe()).resolve(strict=True)
+    if path.name.casefold()!="formlabpro.exe":
+        _block("该流程仅支持已核验的隔离测试程序。")
+    with path.open("rb") as f:
+        if hashlib.file_digest(f,"sha256").hexdigest()!=_REVIEWED_BUILD:
+            _block("程序版本与已审核的能力不符。")
+    return [target.pid,process.create_time(),str(path),target.title,target.hwnd]
+
+
+def window_stamp(target,template):
+    """Read-only initial identity, including current content and all materialized tabs."""
+    from . import desktop_form, intent
+    identity=_program(target)
+    be,h=target.backend,target.hwnd
+    nodes=be.inspect_controls(h)
+    grid=None
+    if template=="inventory":
+        surfaces=[n for n in nodes if n.visible and n.text=="盘点明细"]
+        if len(surfaces)!=1:
+            _block("不能确认盘点明细表。")
+        png,_=be.capture_window_png(h)
+        grid=desktop_form.canvas_signature(png,surfaces[0].rel_bbox)
+    pages=desktop_tabs.read_pages(be,h)
+    target.check()
+    return intent.digest([identity,pages,grid,[asdict(n) for n in nodes],be.inspect_menu_tree(h)])
 
 
 class Route:

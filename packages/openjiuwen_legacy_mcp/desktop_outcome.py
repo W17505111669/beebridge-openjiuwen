@@ -358,14 +358,17 @@ def _step(before, after, baseline, goal, details, expected_number=""):
     if returned:
         changes = after.labels - before.labels
         if any(re.search("已带回|已回填", t) for t in changes) and _returned_fields(baseline, before, after):
+            details["_destination"] = after.window
             return "BACKFILLED", "已核实信息回填至原窗口，尚未核实保存。"
         if re.match(r"取消|返回|cancel|back", goal.strip(), re.I) and before.fields == after.fields:
             if not changes or any(re.search("已取消|已返回", t) for t in changes):
                 return "CANCELLED", "已核实子窗口关闭并返回原窗口，未检测到提交回执。"
     elif len(fresh) == 1:
+        details["_destination"] = fresh[0]
         return "WINDOW_OPENED", "已核实目标打开了新的非模态窗口。"
     elif (before.page and after.page and after.page != before.page and
           re.search(r"[上下]一?页|[上下]一步|next|previous|back", goal, re.I)):
+        details["_destination"] = after.window
         return "NAVIGATED", "已核实当前页面切换。"
 
 

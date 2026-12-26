@@ -273,6 +273,40 @@ def _readback_matches(expected: str, actual: Optional[str]) -> bool:
     return act_norm == exp_norm
 
 
+def _toolbar_peer(ctrl, node, native):
+    """Corroborate a native toolbar child. An unbound UIA ordinal is never a write target."""
+    try:
+        parent = ctrl.GetParentControl()
+        bar_id = str(parent.NativeWindowHandle)
+        bar = native.get(bar_id)
+        if (bar is None or bar.class_name != "ToolbarWindow32" or not bar.native_id
+                or parent.ControlTypeName != "ToolBarControl" or parent.ClassName != bar.class_name
+                or parent.AutomationId != bar.native_id or node.parent_id != "uia:" + bar.native_id
+                or not parent.IsEnabled or parent.IsOffscreen or not ctrl.IsEnabled or ctrl.IsOffscreen
+                or ctrl.AutomationId != "" or ctrl.IsPassword):
+            return None
+        handle = ctrl.NativeWindowHandle
+        if node.class_name == "UIA:Button" and handle == 0 and node.text:
+            return bar_id, ""
+        edit = native.get(str(handle))
+        if (node.class_name != "UIA:Edit" or not handle or not edit or edit.parent_id != bar_id
+                or edit.class_name != "Edit" or edit.native_id != "0" or ctrl.ClassName != "Edit"
+                or ctrl.Name != "" or node.text or edit.screen_bbox != node.screen_bbox
+                or edit.read_only or not edit.enabled or not edit.visible or edit.win_style & 0x820):
+            return None
+        pattern = ctrl.GetPattern(auto.PatternId.ValuePattern)
+        def still_bound():
+            return ctrl.NativeWindowHandle == handle and str(ctrl.GetParentControl().NativeWindowHandle) == bar_id
+
+        if (pattern is None or pattern.IsReadOnly is not False or not still_bound()
+                or pattern.Value != edit.text or not still_bound()):
+            return None
+        return bar_id, str(handle)
+    except Exception as exc:
+        logger.debug("Could not confirm native toolbar identity: %s", exc)
+        return None
+
+
 def inspect_uia_controls(
     hwnd: int,
     window_rect: Tuple[int, int, int, int],
@@ -280,6 +314,7 @@ def inspect_uia_controls(
     max_depth: int = 6,
     max_nodes: int = 120,
     time_budget_s: float = 1.8,
+    toolbar_evidence: tuple[dict[str, DesktopControlNode], dict[str, tuple[str, str]]] | None = None,
 ) -> List[DesktopControlNode]:
     """通过 Windows UIA BFS 探测窗口内的交互控件（带深度/节点数/1.8s 严格时间预算）。"""
     if not is_uia_available() or hwnd <= 0:
@@ -301,10 +336,10 @@ def inspect_uia_controls(
                 logger.debug("UIA ControlFromHandle(%s) returned None", hwnd)
                 return []
 
-            queue: Deque[Tuple[Any, int]] = deque([(root, 0)])
+            queue: Deque[Tuple[Any, int, str]] = deque([(root, 0, "")])
             idx = 0
             while queue and len(nodes) < max_nodes and time.perf_counter() < deadline:
-                ctrl, depth = queue.popleft()
+                ctrl, depth, parent_id = queue.popleft()
                 ctrl_type = _safe_control_type(ctrl)
                 if depth > 0 and ctrl_type in _SKIP_CONTAINER_TYPES:
                     continue
@@ -347,24 +382,39 @@ def inspect_uia_controls(
                                     text = _safe_control_name(ctrl)[:80]
                                     nodes.append(
                                         DesktopControlNode(
-                                            control_id=f"uia:{aid or idx}",
+                                            control_id=f"uia:{aid}" if aid else f"uia:unbound:{idx}",
                                             class_name=f"UIA:{short_type}",
                                             text=text,
                                             rel_bbox=(rx, ry, rw, rh),
                                             screen_bbox=(left, top, cw, ch),
                                             visible=True,
-                                            read_only=ctrl_type in _UIA_TEXT_CONTROL_TYPES and _is_read_only(ctrl),
+                                            parent_id=parent_id,
+                                            native_id=aid,
+                                            evidence_role="unverified" if not aid else "",
+                                            read_only=not aid or (
+                                                ctrl_type in _UIA_TEXT_CONTROL_TYPES and _is_read_only(ctrl)),
                                         )
                                     )
+                                    if toolbar_evidence is not None and not aid:
+                                        native, peers = toolbar_evidence
+                                        peer = _toolbar_peer(ctrl, nodes[-1], native)
+                                        if peer is not None:
+                                            peers[nodes[-1].control_id] = peer
                                     if len(nodes) >= max_nodes:
                                         break
 
                 if depth < max_depth and not is_offscreen:
+                    owner = _safe_automation_id(ctrl)
+                    child_parent = str(hwnd) if not depth else (f"uia:{owner}" if owner else "")
                     for child in _safe_children(ctrl):
                         if time.perf_counter() >= deadline:
                             break
-                        queue.append((child, depth + 1))
+                        queue.append((child, depth + 1, child_parent))
+            if toolbar_evidence is not None and (queue or len(nodes) >= max_nodes or time.perf_counter() >= deadline):
+                toolbar_evidence[1].clear()
     except Exception as exc:
+        if toolbar_evidence is not None:
+            toolbar_evidence[1].clear()
         logger.warning("UIA inspect_uia_controls failed for hwnd=%s: %s", hwnd, exc)
 
     return nodes

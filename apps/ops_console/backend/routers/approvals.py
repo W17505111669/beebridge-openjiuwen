@@ -44,7 +44,7 @@ def actionable_approvals(items: list) -> dict:
     except StoreUnavailable:
         bindings = None
     for rec in items:
-        if rec.tool_name == "erp.create_order" and _api()._is_public_demo_mode():
+        if (rec.tool_name == "erp.create_order" or rec.payload.get("workflow_plan")) and _api()._is_public_demo_mode():
             continue
         row = (bindings or {}).get(rec.interrupt_id)
         if bindings is None:
@@ -108,6 +108,8 @@ async def _resume_desktop(rec: Any, payload: dict) -> dict:
     agent = DesktopAutoAgent(skills_root=_api().SKILLS_ROOT, audit_ledger=_api().LEDGER)
     await configure_desktop_threshold(agent)
     agent.approval = (_api().CHECKPOINTER, rec)
+    agent.standalone_steps = rec.payload.get("standalone_steps") is True
+    agent.plan_context = rec.payload.get("workflow_plan")
     from packages.swarm_agents.runtime import Run
     from uuid import uuid4
 
@@ -138,6 +140,7 @@ async def _resume_desktop(rec: Any, payload: dict) -> dict:
         {
             "run_id": d_res.run_id,
             "root_run_id": rec.run_id,
+            **({"workflow_plan":agent.plan_context} if agent.plan_context else {}),
             "decision": "APPROVED",
             "resumed_from": rec.interrupt_id,
             "interrupt_id": rec.interrupt_id,
@@ -149,6 +152,7 @@ async def _resume_desktop(rec: Any, payload: dict) -> dict:
             "button_clicked": exec_result.get("button_clicked", ""),
             "menu_command_executed": exec_result.get("menu_command_executed", ""),
             "fields_updated": exec_result.get("fields_updated", {}),
+            "field_observations": exec_result.get("field_observations", []),
             "status": d_res.status,
             "summary": f"[HITL Approved] {d_res.message}",
             "goal": str(payload.get("goal") or ""),
@@ -196,8 +200,8 @@ async def resume_approval(
     db = _api().RUNTIME_DIR / "web_requests.db"
     try:
         pending = await _api().CHECKPOINTER.aget(interrupt_id)
-        if pending.tool_name == "erp.create_order" and approver_role == "public_demo_approver":
-            raise HTTPException(403, "演示用户不能审批订单批次")
+        if (pending.tool_name == "erp.create_order" or pending.payload.get("workflow_plan")) and approver_role == "public_demo_approver":
+            raise HTTPException(403, "演示用户不能审批订单批次或已发布流程")
         if pending.status == "EXPIRED":
             raise TimeoutError(f"Interrupt {interrupt_id} has expired at {pending.expires_at}")
         if pending.status != "PENDING":

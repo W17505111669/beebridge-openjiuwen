@@ -13,6 +13,15 @@ after(() => server.close());
 const { WorkspaceView, buildReportFromResult } = await server.ssrLoadModule("/src/components/WorkspaceView.tsx");
 const { ExecutionReportModal, getStatusMeta } = await server.ssrLoadModule("/src/components/ExecutionReportModal.tsx");
 const details = await server.ssrLoadModule("/src/components/WorkspaceDetails.tsx");
+const {desktopFields} = await server.ssrLoadModule("/src/lib/desktop.ts");
+test("monitored controls cannot enter the desktop input form", () => {
+  const controls = [
+    {control_type:"ComboBox",control_name:"测试场景",action:"read_text"},
+    {control_type:"Edit",control_name:"未知用途",action:"read_text"},
+    {control_type:"Edit",control_name:"发运单号",action:"set_text"},
+  ];
+  assert.deepEqual(desktopFields({controls}).map(f=>f.key), ["发运单号"]);
+});
 const markup = (component, props) => renderToStaticMarkup(createElement(component, props));
 const content = html => html.replace(/<[^>]*>/g, "");
 const profile_id = "dolibarr-erp-sync";

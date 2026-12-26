@@ -247,6 +247,9 @@ class DesktopControlNode:
     enabled: bool = True
     win_style: int = 0
     read_only: bool = False
+    parent_id: str = ""
+    native_id: str = ""
+    evidence_role: str = ""
 
     def __post_init__(self) -> None:
         self.read_only = self.read_only or _win32_read_only(self.class_name, self.win_style)
@@ -472,6 +475,10 @@ if sys.platform == "win32":  # pragma: no cover - Win32 structs verified via nat
 class Win32DesktopBackend:
     """Windows 原生 Win32/UIA 桌面执行后端（通过 ctypes user32/gdi32 + PrintWindow + SendInput）。"""
 
+    # Optional restriction for a dedicated, single-practice worker only.
+    # No client-controlled configuration can select this process.
+    practice_process: tuple[int,float] | None = None
+
     _INPUT_KEYBOARD = 1
     _KEYEVENTF_KEYUP = 0x0002
     _KEYEVENTF_UNICODE = 0x0004
@@ -552,6 +559,10 @@ class Win32DesktopBackend:
         self._user32.IsWindowEnabled.restype = wintypes.BOOL
         self._user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
         self._user32.GetWindowLongW.restype = ctypes.c_long
+        self._user32.GetParent.argtypes = [wintypes.HWND]
+        self._user32.GetParent.restype = wintypes.HWND
+        self._user32.GetDlgCtrlID.argtypes = [wintypes.HWND]
+        self._user32.GetDlgCtrlID.restype = ctypes.c_int
         self.last_disabled_skipped: int = 0
         self._gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
         self._gdi32.CreateCompatibleDC.restype = wintypes.HDC
@@ -620,6 +631,9 @@ class Win32DesktopBackend:
         return buf.value.strip()
 
     def _get_process_name(self, pid: int) -> str:
+        return Path(self._get_process_path(pid)).name
+
+    def _get_process_path(self, pid: int) -> str:
         from ctypes import wintypes
 
         if pid <= 0:
@@ -634,7 +648,7 @@ class Win32DesktopBackend:
             buf = ctypes.create_unicode_buffer(512)
             ok = kernel32.QueryFullProcessImageNameW(hproc, 0, buf, ctypes.byref(buf_len))
             if ok and buf.value:
-                return Path(buf.value).name
+                return buf.value
             return ""
         except Exception as exc:
             logger.debug("QueryFullProcessImageNameW failed for pid=%s: %s", pid, exc)
@@ -701,6 +715,14 @@ class Win32DesktopBackend:
         def _cb(hwnd: int, _lparam: int) -> bool:
             if not self._user32.IsWindowVisible(wintypes.HWND(hwnd)):
                 return True
+            if self.practice_process is not None:
+                import psutil
+                pid, created = self.practice_process
+                try:
+                    if self.window_process_id(hwnd)!=pid or psutil.Process(pid).create_time()!=created:
+                        return True
+                except (OSError, psutil.Error):
+                    return True
             title = self._get_text(hwnd).strip()
             if title and pattern.search(title):
                 matched.append((int(hwnd), title, self._window_rect(hwnd)))
@@ -766,24 +788,42 @@ class Win32DesktopBackend:
 
     def inspect_controls(self, hwnd: int) -> List[DesktopControlNode]:
         from ctypes import wintypes
+        from .control_snapshot import annotate_reviewed, reviewed_options
 
         self.last_disabled_skipped = 0
         wx, wy, ww, wh = self._window_rect(hwnd)
         nodes: List[DesktopControlNode] = []
+        from .legacy_observation import GREPWIN, LINKED, image_version
+        reviewed_buttons = None
         enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
+        def covered_by_tabs(child):
+            # desktop_tabs.plan separately reads every materialized descendant page.
+            parent = self._user32.GetParent(child)
+            while parent and parent != hwnd:
+                if "systabcontrol32" in self._get_class_name(parent).casefold().split("."):
+                    return True
+                parent = self._user32.GetParent(parent)
+            return False
+
         def _child_cb(chwnd: int, _lparam: int) -> bool:
-            if not self._user32.IsWindowVisible(wintypes.HWND(chwnd)):
-                return True
+            nonlocal reviewed_buttons
+            cls_name = self._get_class_name(chwnd)
+            cls_low = control_kind(cls_name)
             cx, cy, cw, ch = self._window_rect(chwnd)
-            if cw <= 4 or ch <= 4:
+            visible = bool(self._user32.IsWindowVisible(wintypes.HWND(chwnd))) and cw > 4 and ch > 4
+            if not visible and (cls_low not in _DESKTOP_INPUT_CLASSES or covered_by_tabs(chwnd)):
                 return True
             enabled = bool(self._user32.IsWindowEnabled(wintypes.HWND(chwnd)))
             if not enabled:
                 self.last_disabled_skipped += 1
-                return True
-            cls_name = self._get_class_name(chwnd)
-            cls_low = control_kind(cls_name)
+                if cls_low not in _DESKTOP_INPUT_CLASSES:
+                    if cls_low!="button" or str(self._user32.GetDlgCtrlID(chwnd)) not in LINKED:
+                        return True
+                    if reviewed_buttons is None:
+                        reviewed_buttons=image_version(self,hwnd)==GREPWIN
+                    if not reviewed_buttons:
+                        return True
             style = int(self._user32.GetWindowLongW(wintypes.HWND(chwnd), -16))  # GWL_STYLE
             if cls_low == "button" and (style & 0x0F) == 0x07:  # BS_GROUPBOX frame border
                 return True
@@ -793,8 +833,8 @@ class Win32DesktopBackend:
             ry = round((cy - wy) / max(1, wh), 4)
             rw = round(min(1.0, cw / max(1, ww)), 4)
             rh = round(min(1.0, ch / max(1, wh)), 4)
-            text = self._get_text(chwnd)
-            if cls_low not in _DESKTOP_EDIT_CLASSES:
+            text = self._get_text(chwnd) if visible else ""
+            if cls_low not in _DESKTOP_EDIT_CLASSES and not (cls_name.casefold() == "combobox" and style & 3 == 2):
                 text = text.strip()
             if cls_low == "window":
                 if (rw * rh > 0.06) or (not text and rw > 0.35 and rh < 0.06) or self._has_display_container_child(chwnd):
@@ -806,14 +846,26 @@ class Win32DesktopBackend:
                     text=text,
                     rel_bbox=(rx, ry, rw, rh),
                     screen_bbox=(cx, cy, cw, ch),
-                    visible=True,
-                    enabled=True,
+                    visible=visible,
+                    enabled=enabled,
                     win_style=style,
+                    parent_id=str(self._user32.GetParent(chwnd) or ""),
+                    native_id=str(self._user32.GetDlgCtrlID(chwnd)),
                 )
             )
             return True
 
         self._user32.EnumChildWindows(wintypes.HWND(hwnd), enum_proc(_child_cb), 0)
+        if any(n.class_name.lower().startswith("windowsforms10.combobox.") or n.native_id == "950"
+               for n in nodes):
+            image = Path(self._get_process_path(self.window_process_id(hwnd)))
+            if image.name.casefold() == "formlabpro.exe":
+                try:
+                    with image.open("rb") as binary:
+                        version = hashlib.file_digest(binary, "sha256").hexdigest()
+                    annotate_reviewed(nodes, hwnd, version, lambda n: reviewed_options(self, n))
+                except OSError:
+                    logger.debug("Unable to verify reviewed desktop controls")
         return nodes
 
     def _window_and_monitor_dpi(self, hwnd: int) -> Tuple[int, int]:
@@ -1223,15 +1275,35 @@ def inspect_controls_hybrid(
     hwnd: int,
     window_rect: Tuple[int, int, int, int],
 ) -> Tuple[List[DesktopControlNode], int]:
+    """Merge Win32 and UIA evidence once, then review exceptional field labels."""
+    from .legacy_observation import review
+    nodes,added=_merge_desktop_controls(be,hwnd,window_rect)
+    if isinstance(be,Win32DesktopBackend):
+        review(be,hwnd,nodes)
+    return nodes,added
+
+
+def _merge_desktop_controls(be,hwnd,window_rect):
     """混合控件探测：先走纯 Win32，若交互控件不足 (<6) 且 UIA 可用则合并非重复 UIA 节点（IoU <= 0.75）。"""
+    from .desktop_combo import NativeComboEdit, collapse_native_edits
+
     win32_nodes = be.inspect_controls(hwnd)
     interactive_classes = _DESKTOP_INPUT_CLASSES | _DESKTOP_BUTTON_CLASSES
     interactive_count = sum(1 for n in win32_nodes if control_kind(n.class_name) in interactive_classes)
+    # Keep the native scan threshold, but validate UIA names against the same logical field.
+    win32_nodes = collapse_native_edits(be, hwnd, win32_nodes)
     if not (isinstance(be, Win32DesktopBackend) and is_uia_available() and interactive_count < 6):
         return win32_nodes, 0
 
     try:
-        uia_nodes = inspect_uia_controls(hwnd, window_rect)
+        if any(n.class_name == "ToolbarWindow32" for n in win32_nodes):
+            from .desktop_tabs import reconcile_toolbar
+            native = {n.control_id: n for n in win32_nodes}
+            peers = {}
+            uia_nodes = inspect_uia_controls(hwnd, window_rect, toolbar_evidence=(native, peers))
+            uia_nodes = reconcile_toolbar(win32_nodes, uia_nodes, peers)
+        else:
+            uia_nodes = inspect_uia_controls(hwnd, window_rect)
     except Exception as exc:
         logger.warning("UIA hybrid inspection failed for hwnd=%s: %s", hwnd, exc)
         return win32_nodes, 0
@@ -1239,8 +1311,17 @@ def inspect_controls_hybrid(
     merged: List[DesktopControlNode] = list(win32_nodes)
     uia_added = 0
     for u_node in uia_nodes:
-        duplicate = next((n for n in merged if _bbox_iou(u_node.rel_bbox, n.rel_bbox) > 0.75), None)
+        duplicate = next((n for n in merged if n.visible and (
+            _bbox_iou(u_node.rel_bbox, n.rel_bbox) > 0.75
+            or isinstance(n, NativeComboEdit) and _bbox_iou(u_node.rel_bbox, n.container.rel_bbox) > 0.75
+        )), None)
         if duplicate is not None:
+            if control_kind(u_node.class_name) in _DESKTOP_INPUT_CLASSES:
+                native_label = _pair_neighbor_label(duplicate, win32_nodes)
+                if (control_kind(duplicate.class_name) not in _DESKTOP_INPUT_CLASSES
+                        or (isinstance(duplicate, NativeComboEdit) and not (u_node.visible and u_node.enabled))
+                        or (native_label and u_node.text and u_node.text.strip() != native_label)):
+                    duplicate.evidence_role = "unverified"
             if u_node.read_only:
                 duplicate.read_only = True
             continue
@@ -1628,10 +1709,13 @@ def _is_grid_cell(node: DesktopControlNode) -> bool:
 
 def _native_field_label(node: DesktopControlNode, controls: List[DesktopControlNode]) -> Optional[str]:
     """Match native labels before OCR. None permits fallback, an empty label signals ambiguity."""
+    from .legacy_observation import help_caption
+    controls = [n for n in controls if n.parent_id == node.parent_id]
     x, y, _, h = node.rel_bbox
     cx, cy = node.center_rel()
     labels = [n for n in controls if n.visible and control_kind(n.class_name) in {"static", "label", "tlabel"}
-              and not n.control_id.startswith("ocr:") and 0 < len(n.text.strip()) <= 64]
+              and not n.control_id.startswith("ocr:") and 0 < len(n.text.strip()) <= 64
+              and not help_caption(n.text)]
 
     def clean(label: DesktopControlNode) -> str:
         return re.sub(r"(?:\s*[·•]\s*(?:只读|禁用)|\s*[*＊:：])+$", "", label.text.replace("&", "").strip())
@@ -1650,6 +1734,11 @@ def _native_field_label(node: DesktopControlNode, controls: List[DesktopControlN
         if marker:
             row_number = str(int(marker.group(1)))
         else:
+            edge = closest.rel_bbox[0] + closest.rel_bbox[2]
+            if any(n is not node and n.visible and same_row(n)
+                   and control_kind(n.class_name) in _DESKTOP_INPUT_CLASSES
+                   and edge <= n.center_rel()[0] < x for n in controls):
+                return ""
             return text
 
     above = [n for n in labels if n.rel_bbox[0] <= cx <= n.rel_bbox[0] + n.rel_bbox[2]
@@ -1695,7 +1784,21 @@ def _native_field_label(node: DesktopControlNode, controls: List[DesktopControlN
 
 def _pair_neighbor_label(node: DesktopControlNode, controls: List[DesktopControlNode]) -> str:
     """将无自述文本的 Edit/TextBox 与左侧同行、正上方或所属外框的标签控件自动配对。"""
+    from .desktop_combo import NativeComboEdit
+    from .legacy_observation import help_caption, label
+    reviewed=label(node)
+    if reviewed is not None:
+        return reviewed
+    if node.evidence_role == "unverified":
+        return ""
+    if isinstance(node, NativeComboEdit):
+        node = node.container
+    controls = [n.container if isinstance(n, NativeComboEdit) else n for n in controls]
     cls = control_kind(node.class_name)
+    if node.evidence_role == "environment":
+        return "测试场景"
+    if cls in _DESKTOP_INPUT_CLASSES and cls.startswith("uia:"):
+        return node.text.strip()
     button = _classify_win32_button_style(node.win_style) if cls == "button" else None
     caption = node.text.replace("&", "").strip()
     if (button == "CheckBox" or cls == "uia:checkbox") and caption.casefold() not in {"", "是", "否", "yes", "no"}:
@@ -1725,13 +1828,14 @@ def _pair_neighbor_label(node: DesktopControlNode, controls: List[DesktopControl
     best_score = float("inf")
     best_text = ""
     for cand in controls:
-        if cand.control_id == node.control_id or not cand.visible:
+        if (cand.control_id == node.control_id or not cand.visible
+                or (cand.parent_id != node.parent_id and not cand.control_id.startswith("ocr:"))):
             continue
         cls_low = control_kind(cand.class_name)
         if cls_low not in label_classes:
             continue
         raw = cand.text.replace("&", "").rstrip(":：").strip()
-        if not raw or len(raw) > 64:
+        if not raw or len(raw) > 64 or help_caption(raw):
             continue
         lx, ly, lw, lh = cand.rel_bbox
         lcx = lx + lw / 2.0
@@ -1790,7 +1894,10 @@ def inspect_desktop_window_to_profile(
     be = backend or Win32DesktopBackend()
     hwnd, win_title, win_rect = be.find_window(title_regex)
     controls, uia_added = inspect_controls_hybrid(be, hwnd, win_rect)
-    label_pool = list(controls) + _build_ocr_label_nodes(ocr_words)
+    from .legacy_observation import reject_startup
+    reject_startup(win_title,controls)
+    # OCR is a preview hint. It must never supply the name of a writable control.
+    label_pool = controls
     menu_commands: Dict[str, int] = {}
     inspect_menu_fn = getattr(be, "inspect_menu_tree", None)
     if callable(inspect_menu_fn):
@@ -1809,7 +1916,7 @@ def inspect_desktop_window_to_profile(
     btn_idx = 0
     submit_key = "submit"
     for node in sorted(controls, key=lambda n: (n.rel_bbox[1], n.rel_bbox[0])):
-        if not node.visible or not node.enabled or node.read_only:
+        if not node.visible or not node.enabled or (node.read_only and node.evidence_role != "environment"):
             continue
         clean_text = node.text.replace("&", "").strip()
         cls_low = control_kind(node.class_name)
@@ -1872,11 +1979,7 @@ def inspect_desktop_window_to_profile(
             )
         elif is_input_candidate(node):
             edit_idx += 1
-            paired = (
-                (clean_text or _pair_neighbor_label(node, label_pool))
-                if cls_low.startswith("uia:")
-                else _pair_neighbor_label(node, label_pool)
-            )
+            paired = _pair_neighbor_label(node, label_pool)
             base_key = _slugify_label(paired, f"field_{edit_idx}") if paired else f"field_{edit_idx}"
             key = base_key
             suffix = 2
@@ -1896,7 +1999,7 @@ def inspect_desktop_window_to_profile(
                     class_name=node.class_name,
                     rel_bbox=node.rel_bbox,
                     multiline=cls_low == "edit" and bool(node.win_style & 0x0004),  # ES_MULTILINE
-                    action="set_text",
+                    action="read_text" if not paired or node.evidence_role == "environment" else "set_text",
                 )
             )
 
@@ -1913,7 +2016,7 @@ def inspect_desktop_window_to_profile(
         disabled_controls_skipped=disabled_skipped,
         notes=(
             f"Auto-inspected {len(controls)} Win32/UIA controls ({uia_added} UIA, {disabled_skipped} disabled skipped) "
-            f"& {len(menu_commands)} menu items with neighbor-label/OCR pairing via beebridge desktop-init"
+            f"& {len(menu_commands)} menu items with structural labels via beebridge desktop-init"
         ),
     )
 
@@ -1934,6 +2037,8 @@ def capture_desktop_window_preview(
     backend: Optional[DesktopBackend] = None,
 ) -> Dict[str, Any]:
     """只读抓拍桌面窗口原图、SoM 标注图、控件列表与菜单命令树（0 真实点击）。"""
+    from .control_snapshot import describe_controls
+
     dpi_scale = ensure_windows_dpi_awareness()
     be = backend or Win32DesktopBackend()
     hwnd, win_title, win_rect = be.find_window(title_regex)
@@ -1950,7 +2055,7 @@ def capture_desktop_window_preview(
             ocr_words = extract_ocr_words_from_png(png_bytes)
         except Exception as exc:
             logger.debug("OCR extraction skipped in capture_desktop_window_preview: %s", exc)
-    label_pool = list(controls) + _build_ocr_label_nodes(ocr_words)
+    hints = _build_ocr_label_nodes(ocr_words)
     twin = DesktopSnapshotTwin()
     snap = twin.capture_frozen_twin(
         profile_id=profile_id,
@@ -1971,9 +2076,9 @@ def capture_desktop_window_preview(
                 and not (set(str(k).rsplit(">", 1)[-1].strip()) <= {"-", "—", "_"})
             }
     filtered_controls = [
-        c
-        for c in controls
-        if c.enabled
+        (c, row)
+        for c, row in zip(controls, describe_controls(controls))
+        if c.visible and c.enabled
         and c.class_name.lower() not in _NON_INTERACTIVE_DESKTOP_CLASSES
         and not (c.class_name.lower() == "button" and (c.win_style & 0x0F) == 0x07)
         and not _is_lazarus_container_node(c, controls)
@@ -1995,16 +2100,13 @@ def capture_desktop_window_preview(
         "som_screenshot_b64": base64.b64encode(snap.som_png_bytes).decode("ascii") if snap.som_png_bytes else "",
         "controls": [
             {
-                "control_id": c.control_id,
-                "class_name": c.class_name,
+                **row,
                 "text": c.text,
-                "paired_label": _pair_neighbor_label(c, label_pool) or c.text,
+                "paired_label": row["label"],
+                "ocr_hint": _pair_neighbor_label(c, hints) if row["issue"] == "MISSING_LABEL" else "",
                 "rel_bbox": [round(v, 4) for v in c.rel_bbox],
-                "visible": c.visible,
-                "enabled": c.enabled,
-                "read_only": c.read_only,
             }
-            for c in filtered_controls
+            for c, row in filtered_controls
         ],
         "menu_commands": menu_commands,
     }

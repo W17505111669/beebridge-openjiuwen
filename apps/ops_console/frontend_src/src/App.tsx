@@ -5,7 +5,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AlertOctagon, KeyRound, X } from "lucide-react";
 import {OfficeShell,type Jump} from "./components/OfficeShell";
 import {OfficeInbox} from "./components/OfficeInbox";
+import {BusinessPilot} from "./components/BusinessPilot";
+import {NoCode} from "./components/NoCode";
+import {noCodeEnabled} from "./lib/noCode";
+import {pilotEnabled} from "./lib/businessPilot";
 import {OrderBatchView} from "./components/OrderBatchView";
+import {PlanSteps} from "./components/PlanSteps";
 import {useInbox} from "./lib/useInbox";
 import "./office.css";
 import { AppsCatalogView } from "./components/AppsCatalogView";
@@ -38,7 +43,23 @@ export default function App() {
     const saved = localStorage.getItem("beebridge_lang");
     return saved === "en" ? "en" : "zh";
   });
-  const [nav, setNav] = useState<NavSection>("inbox");
+  const [nav, changeNav] = useState<NavSection>("inbox");
+  const [hash,setHash]=useState(()=>window.location.hash);
+  useEffect(()=>{
+    const sync=()=>setHash(window.location.hash);
+    window.addEventListener("hashchange",sync);
+    return ()=>window.removeEventListener("hashchange",sync);
+  },[]);
+  const [planDirty,setPlanDirty] = useState(false);
+  function setNav(next:NavSection) {
+    if (nav==="plans" && next!=="plans" && planDirty) {
+      if (!window.confirm(tr(lang,"离开流程页将丢弃未保存的修改，继续吗？","Leave Workflows and discard unsaved edits?"))) return;
+      setPlanDirty(false);
+    }
+    if (pilotOpen || noCodeOpen) window.location.hash="";
+    changeNav(next);
+  }
+  const [openDeveloper,setOpenDeveloper] = useState(false);
   const [selectedKind, setSelectedKind] = useState<AppKind>("web");
   const [selectedProfileId, setSelectedProfileId] = useState<string>("");
 
@@ -353,6 +374,7 @@ export default function App() {
   },[authVerified,connectWs]);
 
   useEffect(()=>{
+    if(nav!=="settings") setOpenDeveloper(false);
     if(authVerified&&nav==="insights")void refreshAll();
     document.getElementById("office-main")?.scrollTo(0,0);
   },[nav,authVerified,refreshAll]);
@@ -380,6 +402,8 @@ export default function App() {
 
   const localDesktopMode = Boolean(health?.local_desktop_mode || settingsPayload?.local_desktop_mode);
   const developerMode = Boolean(settingsPayload?.settings?.developer_mode ?? false);
+  const pilotOpen=pilotEnabled(hash,settingsPayload?.settings?.developer_mode===true,authVerified,health?.public_demo_mode);
+  const noCodeOpen=noCodeEnabled(hash,authVerified,health?.public_demo_mode);
   const browserMode =
     settingsPayload?.settings?.browser_mode || health?.browser_mode || "visible_persistent";
   const browserChannel = settingsPayload?.settings?.browser_channel || "";
@@ -394,22 +418,28 @@ export default function App() {
 
   return (
     <>
-     <OfficeShell lang={lang} nav={nav} go={navigate} setLang={setLang} add={setOnboardingKind}
+     <OfficeShell lang={lang} nav={noCodeOpen?"apps":nav} go={navigate} setLang={setLang} add={setOnboardingKind}
       help={()=>setTutorialOpen(true)} auth={()=>setAuthModalOpen(true)} dev={developerMode}
       local={localDesktopMode} connected={wsConnected} authorized={authVerified} apps={shortcuts}
       open={openTargetInWorkspace} orders={openOrders} approve={approvals} batch={inbox.batch} recent={inbox.recent}
       queueCount={inbox.items.length} approvals={pendingApprovals} approvalState={inbox.state}
       batchState={inbox.batchState} version={__BEEBRIDGE_RELEASE__}>
       {!authVerified ? <div className="of-wait" role="status">{catalogState==="error"?
-        <button onClick={()=>location.reload()}>{tr(lang,"无法连接服务，点击重试","Service unavailable. Retry")}</button>:tr(lang,"正在连接控制台…","Connecting to console…")}</div>:<>
+        <button onClick={()=>location.reload()}>{tr(lang,"无法连接服务，点击重试","Service unavailable. Retry")}</button>:tr(lang,"正在连接控制台…","Connecting to console…")}</div>:
+        noCodeOpen ? <NoCode lang={lang} close={()=>setNav("apps")}/> : pilotOpen ? <BusinessPilot lang={lang}/> : <>
           {nav==="inbox"&&<OfficeInbox lang={lang} dev={developerMode} items={inbox.items} batch={inbox.batch}
            recent={inbox.recent} approvals={pendingApprovals} reviews={inbox.reviews} read={inbox.state}
            batchRead={inbox.batchState} chooseBatch={id=>void inbox.reload(id)} retry={()=>{void refreshPending(true);void inbox.reload()}}
            orders={openOrders} approve={approvals} add={setOnboardingKind} help={()=>setTutorialOpen(true)}/>}
           {nav==="orders"&&allowOrders&&<OrderBatchView key={orderEntry} lang={lang} onClose={()=>setNav("workspace")} onOpenApprovals={approvals}
            initialSelection={jump} onBatchChange={inbox.received} compact={compact} onCompactChange={changeDensity}/>}
+          {nav==="plans"&&<PlanSteps lang={lang} dev={developerMode} onDirty={setPlanDirty}
+           settings={()=>{setOpenDeveloper(true);setNav("settings")}} apps={()=>setNav("apps")}
+           batch={(batchId,b)=>{if(b)inbox.received(b);openOrders({batchId})}}
+           approvals={()=>approvals()} refresh={()=>void refreshAll()}/>}
           {nav === "apps" && (
             <AppsCatalogView
+              allowNoCode={noCodeEnabled("#nocode",authVerified,health?.public_demo_mode)}
               catalogState={catalogState}
               onRetry={() => authVerified ? void refreshAll() : window.location.reload()}
               lang={lang}
@@ -480,7 +510,7 @@ export default function App() {
               localDesktopMode={localDesktopMode}
               developerMode={developerMode}
               highAmountThreshold={highAmountThreshold}
-              onRefresh={async()=>{await Promise.all([refreshAll(),inbox.reload()])}}
+              onRefresh={async()=>{await Promise.all([refreshAll(),inbox.reload(undefined,true)])}}
             />
           )}
 
@@ -497,7 +527,7 @@ export default function App() {
           )}
 
           {nav === "settings" && (
-            <SettingsView compact={compact} setCompact={changeDensity} setLang={setLang}
+            <SettingsView openDeveloper={openDeveloper} compact={compact} setCompact={changeDensity} setLang={setLang}
               lang={lang}
               settingsPayload={settingsPayload}
               onSettingsUpdated={(payload) => setSettingsPayload(payload)}

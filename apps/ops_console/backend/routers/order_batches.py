@@ -95,10 +95,9 @@ class OrderPreviewOptions(BaseModel, extra="forbid"):
             raise ValueError("映射格式无效") from None
 
 
-@router.post("/api/order-batches/preview", dependencies=[Depends(require_console_auth)])
-async def preview_orders(request: Request) -> dict:
-    """Authenticated multipart upload. Keep workbooks out of business storage."""
-    from packages.openjiuwen_legacy_mcp.order_sheet import MAX_FILE, SheetError, SheetLimit, preview_sheet
+async def read_upload(request: Request, options_type):
+    """Parse both authenticated Excel entry points under the same hard bounds."""
+    from packages.openjiuwen_legacy_mcp.order_sheet import MAX_FILE
 
     async def limited_stream():
         # Bound even chunked requests before the multipart parser can spool large files.
@@ -126,12 +125,20 @@ async def preview_orders(request: Request) -> dict:
         if (len(form) != len(form.multi_items()) or not isinstance(upload, UploadFile)
                 or not (upload.filename or "").lower().endswith(".xlsx")):
             raise HTTPException(422, "请仅上传一个 .xlsx 工作簿并指定唯一映射")
-        options = OrderPreviewOptions.model_validate(fields)
+        options = options_type.model_validate(fields)
         content = await upload.read(MAX_FILE + 1)
     except ValidationError:
         raise HTTPException(422, "工作表、目标账套、列名映射或预览选项无效") from None
     finally:
         await form.close()
+    return options, content
+
+
+@router.post("/api/order-batches/preview", dependencies=[Depends(require_console_auth)])
+async def preview_orders(request: Request) -> dict:
+    """Authenticated multipart upload. Keep workbooks out of business storage."""
+    from packages.openjiuwen_legacy_mcp.order_sheet import SheetError, SheetLimit, preview_sheet
+    options, content = await read_upload(request, OrderPreviewOptions)
     try:
         policy = PolicyEngine(api.load_user_settings(api.RUNTIME_DIR).high_amount_threshold)
         preview = await run_in_threadpool(

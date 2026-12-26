@@ -235,6 +235,134 @@ def test_two_submissions_during_one_click_send_once(portal):
     assert [item[0] for item in seen] == ["GET", "POST"]
 
 
+async def _blocked_popup(page):
+    async with page.context.expect_event("requestfailed", predicate=lambda req: req.url.endswith("/secondary"),
+                                         timeout=3000):
+        await page.evaluate("""() => {
+            const f = document.createElement('form');
+            Object.assign(f, {target:'_blank', method:'post', action:'/secondary'});
+            document.body.append(f);
+            f.submit();
+        }""")
+
+
+async def test_popup_conflicts_stay_with_the_action_in_a_shared_context():
+    from packages.openjiuwen_legacy_mcp.submission import action_tab
+    from packages.openjiuwen_legacy_mcp.tier1_compiled import (
+        Tier1CompiledExecutor, _retire_action_page, managed_playwright_browser,
+    )
+
+    received = []
+
+    async def serve(route):
+        received.append(route.request.method)
+        await route.fulfill(content_type="text/html", body="<p>QA</p>")
+
+    async with managed_playwright_browser(headless=True) as (_, context, existing):
+        await context.route("**/*", serve)
+        entry = "https://forms.invalid/entry"
+        await existing.goto(entry)
+        action = await context.new_page()
+        async with action_tab(action):
+            await action.goto(entry)
+            await existing.evaluate("fetch('/ordinary', {method:'POST'}).then(r => r.text())")
+            async with existing.expect_popup() as other:
+                await _blocked_popup(existing)
+            assert not Tier1CompiledExecutor.write_blocked(action)
+            async with action.expect_popup() as child:
+                await action.evaluate("window.open('/read'); true")
+            popup = await child.value
+            await popup.wait_for_load_state()
+            async with popup.expect_popup() as nested:
+                await popup.evaluate("window.open('/detail'); true")
+            detail = await nested.value
+            await detail.wait_for_load_state()
+            async with context.expect_event("requestfailed", predicate=lambda req: req.method == "POST"):
+                await detail.evaluate("fetch('/secondary', {method:'POST'}).catch(() => {})")
+            assert Tier1CompiledExecutor.write_blocked(action)
+            await _retire_action_page(action)
+        assert action.is_closed() and popup.is_closed() and detail.is_closed()
+        assert not (await other.value).is_closed()
+        successor = await context.new_page()
+        async with action_tab(successor):
+            async with existing.expect_popup() as unrelated:
+                await _blocked_popup(existing)
+            await _retire_action_page(successor)
+        assert not Tier1CompiledExecutor.write_blocked(successor)
+        assert not existing.is_closed() and not (await unrelated.value).is_closed()
+        assert received == ["GET", "GET", "POST", "GET", "GET"]
+
+
+@pytest.mark.parametrize("phase", ["receipt", "closing", "receipt_popup", "closing_popup", "rejected"])
+def test_late_blocked_write_overrides_receipt_until_page_closes(portal, monkeypatch, phase):
+    """Release a delayed write after Tier 1 returns, without relying on a timer."""
+    from contextlib import asynccontextmanager
+
+    from packages.openjiuwen_legacy_mcp import ui_profile_adapter as ui
+
+    config = profile("https://forms.invalid/entry")
+    config.rejection_selector = "#bad"
+    seen = target(portal, config, form())
+    session, read_text = ui.BrowserSessionManager, ui.visible_text
+    events = []
+
+    async def late_write(page):
+        if phase.endswith("_popup"):
+            await _blocked_popup(page)
+        else:
+            async with page.expect_event("requestfailed", predicate=lambda req: req.method == "PATCH"):
+                await page.evaluate("fetch(location.href, {method:'PATCH'}).catch(() => {})")
+        events.append("blocked")
+
+    async def read_receipt(page, selector):
+        if phase == "rejected" and selector == "#bad":
+            await page.evaluate("document.body.insertAdjacentHTML('beforeend','<b id=bad>Rejected</b>')")
+            events.append("rejected")
+            await late_write(page)
+        text = await read_text(page, selector)
+        if selector == "#ok" and text == "Saved QA":
+            events.append("receipt")
+            if phase.startswith("receipt"):
+                await late_write(page)
+        return text
+
+    @asynccontextmanager
+    async def browser(**kwargs):
+        async with session(**kwargs) as page:
+            if phase == "closing_popup":
+                await page.context.new_page()  # Keep another tab open through teardown.
+            page.on("close", lambda _: events.append("closed"))
+            yield page
+            events.append("closing")
+            if phase.startswith("closing"):
+                await late_write(page)
+
+    monkeypatch.setattr(ui, "visible_text", read_receipt)
+    monkeypatch.setattr(ui, "BrowserSessionManager", browser)
+    response = portal.trigger(payload=VALUES)
+    result = response.json()
+    assert [item[0] for item in seen] == ["GET", "POST"]
+    assert response.status_code == 200, response.text[:450]
+    if phase.startswith("closing"):
+        assert events == ["receipt", "closing", "blocked", "closed"]
+    else:
+        assert events == [phase.split("_")[0], "blocked", "closing", "closed"]
+    assert result["status"] == "REVIEW_REQUIRED"
+    assert result["business_state"] == "REVIEW_REQUIRED"
+    assert result["evidence_level"] == ("NONE" if phase == "rejected" else "RECEIPT_ONLY")
+    assert result["audit_status"] == "SEALED"
+    checks = result["reconcile_checks"]
+    assert checks["submitted"] and checks["response_status"] == 200
+    assert checks["receipt_visible"] is (phase != "rejected")
+    assert checks["rejected"] is (phase == "rejected")
+    assert checks["observation_failed"] is True
+    assert checks["submission_verified"] is False
+    assert "勿重复提交" in result["reason"]
+    assert result["reconciliation_rate"] is None
+    assert portal.trigger(payload=VALUES).status_code == 409
+    assert [item[0] for item in seen] == ["GET", "POST"]
+
+
 async def test_login_cannot_share_a_write_path_with_another_query():
     from packages.openjiuwen_legacy_mcp.ui_profile_adapter import login_profile_page
     p = profile("https://forms.invalid/edit?dept=1")

@@ -16,7 +16,7 @@ export function WorkspaceDialog({ title, onClose, children, image = false }: {
   }, []);
   return (
     <dialog aria-label={title} ref={ref} className={image ? "ws-dialog ws-image" : "ws-dialog"}
-      onCancel={e => { e.preventDefault(); onClose(); }}
+      onCancel={e => { e.preventDefault(); e.stopPropagation(); onClose(); }}
       onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
       {children}
     </dialog>
