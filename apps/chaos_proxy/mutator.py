@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, Set
 
 from bs4 import BeautifulSoup
+from bs4.element import AttributeValueList
 
 from apps.chaos_proxy.fault_catalog import FaultId
 from apps.chaos_proxy.playwright_interceptor import build_playwright_chaos_js
@@ -40,7 +41,7 @@ class ChaosMutator:
 
         if FaultId.F01 in self.active_faults and submit_btn is not None:
             submit_btn["id"] = "btn-x92a-mutated"
-            submit_btn["class"] = ["button", "mutated-btn-cls"]
+            submit_btn["class"] = AttributeValueList(["button", "mutated-btn-cls"])
 
         if FaultId.F05 in self.active_faults and soup.body is not None:
             modal = soup.new_tag("div", attrs={"id": "compliance-gate-modal", "data-chaos-fault": "F05", "role": "dialog"})

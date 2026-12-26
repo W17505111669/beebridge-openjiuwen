@@ -1,0 +1,35 @@
+/* Keep recording state and exit controls outside the scrollable evidence list. */
+.dm-panel { font-size:14px; line-height:1.55 }
+.dm-panel>header,.dm-panel>footer { flex:none }
+.dm-panel>.pl-stack { min-height:0; overscroll-behavior:contain }
+.dm-panel code { display:block; margin-top:5px; font-size:13px; color:#38577e; overflow-wrap:anywhere }
+.dm-panel .pl-ack,.dm-warning { display:flex; align-items:flex-start; gap:9px }
+.dm-panel .pl-ack input,.dm-warning svg { margin-top:3px }
+.dm-panel .dm-bar { padding-block:10px }
+.dm-bar h2 { display:flex; align-items:center; gap:9px; font-size:16px }
+.dm-bar h2::before { content:""; width:10px; height:10px; border-radius:50%; background:#365db0; flex:none }
+.dm-bar [data-state=recording]::before,.dm-bar [data-state=blocked]::before { background:#c1322c }
+.dm-bar [data-state=paused]::before,.dm-bar [data-state=unknown]::before { background:#a66413 }
+.dm-bar [data-state=review]::before { background:#11805b }
+.dm-next { background:#eef5ff; padding:12px 15px; border-left:3px solid var(--accent) }
+.dm-next p { margin-block:5px }
+.dm-steps li {
+  display:flex; gap:9px; align-items:center; border-bottom:1px solid var(--line); padding:8px 0;
+}
+.dm-steps li>div:first-of-type { flex:1 }
+.dm-steps small { display:block; margin-top:1px }
+.dm-steps .pl-line { gap:1px }
+@media(max-width:600px) {
+  .dm-panel>header,.dm-panel>footer,.dm-panel>.pl-stack { padding:12px 14px }
+  .dm-panel .dm-bar { gap:4px; padding:8px 12px }
+  .dm-bar>.pl-line { width:100%; justify-content:space-between; gap:1px }
+  .pl-page .dm-bar button { gap:4px; padding-inline:5px }
+  .dm-next { padding:9px 11px }
+  .dm-steps li { flex-wrap:wrap; align-items:flex-start; gap:5px }
+  .dm-steps li>div:first-of-type { flex:1 1 calc(100% - 60px) }
+  .dm-steps li>.pl-line,.dm-steps li>.pl-error { margin-left:28px }
+}
+@media(max-height:440px) {
+  .dm-panel .dm-bar { padding-block:4px }
+  .dm-panel>.pl-stack { padding-block:9px }
+}

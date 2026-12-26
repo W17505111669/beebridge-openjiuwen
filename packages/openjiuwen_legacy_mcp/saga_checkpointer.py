@@ -1,7 +1,9 @@
 """Step 15：openJiuwen Core BaseKVStore(Redis 7 AOF) + CheckpointerFactory + GraphInterrupt 持久化断点与风控策略引擎。"""
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import math
 import json
 import logging
 import os
@@ -23,6 +25,8 @@ from openjiuwen.core.session.checkpointer.persistence import PersistenceCheckpoi
 from openjiuwen.core.session.interaction.interactive_input import InteractiveInput
 from pydantic import BaseModel, Field
 
+from packages.openjiuwen_legacy_mcp.intent import digest, identity, web_target
+from packages.openjiuwen_legacy_mcp.user_settings import load_user_settings
 from packages.openjiuwen_legacy_mcp.metrics import record_hitl_outcome
 from packages.openjiuwen_legacy_mcp.storage_utils import (
     atomic_write_json,
@@ -42,9 +46,11 @@ def _encode_kv_value(value: str | bytes) -> bytes:
     return _STR_TAG + value.encode("utf-8")
 
 
-def _decode_kv_value(raw: Optional[bytes]) -> Optional[str | bytes]:
+def _decode_kv_value(raw: Optional[bytes | str]) -> Optional[str | bytes]:
     if raw is None:
         return None
+    if isinstance(raw, str):
+        return raw
     if raw.startswith(_BIN_TAG):
         return raw[len(_BIN_TAG) :]
     if raw.startswith(_STR_TAG):
@@ -209,6 +215,25 @@ class InterruptRecord(BaseModel):
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     expires_at: str = ""
     resumed_at: str = ""
+    binding: str = ""
+    decision_digest: str = ""
+    execute_approved: bool = False
+
+    def fingerprint(self) -> str:
+        return digest([self.interrupt_id, self.run_id, self.idempotency_key, self.tool_name,
+                       self.created_at, self.expires_at, self.step_index, self.payload])
+
+    def has_scope(self) -> bool:
+        scope = self.payload.get("intent")
+        return bool(self.binding and self.run_id.strip() and self.tool_name.strip()
+                    and self.idempotency_key.strip() and self.payload.get("write_phase") == "PRE_SUBMIT"
+                    and isinstance(scope, dict) and all(scope.get(k) for k in
+                        ("identity", "plan_version", "skill_version", "policy_version"))
+                    and self.binding == self.fingerprint())
+
+    def decision_fingerprint(self) -> str:
+        return digest([self.binding, self.approver_signature, self.approver_role,
+                       self.resumed_at, self.status, self.execute_approved])
 
 
 class PolicyEngine:
@@ -221,8 +246,21 @@ class PolicyEngine:
         "dolibarr.batch_delete_all",
     }
 
-    def __init__(self, high_amount_threshold: float = 50000.0) -> None:
-        self.high_amount_threshold = high_amount_threshold
+    def __init__(self, high_amount_threshold: float | None = None, *, runtime_dir: Path | None = None) -> None:
+        self.runtime_dir = runtime_dir
+        self._threshold = high_amount_threshold
+
+    @property
+    def high_amount_threshold(self) -> float:
+        if self._threshold is not None:
+            return self._threshold
+        if self.runtime_dir is not None:
+            return load_user_settings(self.runtime_dir).high_amount_threshold
+        return 50000.0
+
+    @high_amount_threshold.setter
+    def high_amount_threshold(self, value: float) -> None:
+        self._threshold = value
 
     def evaluate(
         self,
@@ -231,9 +269,11 @@ class PolicyEngine:
         is_first_l2_heal: bool = False,
         is_ambiguous: bool = False,
     ) -> Literal["allow", "ask", "deny"]:
-        if tool_name in self.DENY_TOOLS:
+        threshold = self.high_amount_threshold
+        if (not tool_name.strip() or tool_name.strip() in self.DENY_TOOLS or not math.isfinite(amount)
+                or not math.isfinite(threshold) or threshold <= 0):
             return "deny"
-        if amount >= self.high_amount_threshold or is_first_l2_heal or is_ambiguous:
+        if amount >= threshold or is_first_l2_heal or is_ambiguous:
             return "ask"
         return "allow"
 
@@ -266,8 +306,8 @@ class PersistentInterruptCheckpointer:
 
     @staticmethod
     def _is_expired(rec: InterruptRecord, now: Optional[datetime] = None) -> bool:
-        if rec.status != "PENDING" or not rec.expires_at:
-            return False
+        if not rec.expires_at:
+            return True
         cur = now or datetime.now(timezone.utc)
         try:
             exp = datetime.fromisoformat(rec.expires_at)
@@ -275,7 +315,7 @@ class PersistentInterruptCheckpointer:
                 exp = exp.replace(tzinfo=timezone.utc)
             return cur >= exp
         except ValueError:
-            return False
+            return True
 
     def _redis_sync_client(self) -> Optional[redis.Redis]:
         if not self.redis_url:
@@ -287,18 +327,28 @@ class PersistentInterruptCheckpointer:
         except (redis.exceptions.RedisError, OSError):
             return None
 
-    def _load(self) -> Dict[str, Dict[str, Any]]:
+    def _load(self, interrupt_id: str = "") -> Dict[str, Dict[str, Any]]:
         data: Dict[str, Dict[str, Any]] = locked_read_json(self.store_path, {})
         rc = self._redis_sync_client()
         if rc is not None:
             try:
-                for k in rc.scan_iter(match=f"{self.redis_prefix}*"):
+                keys = ([self.redis_prefix + interrupt_id] if interrupt_id
+                        else rc.scan_iter(match=f"{self.redis_prefix}*"))
+                for k in keys:
                     raw = rc.get(k)
                     if raw:
                         decoded = _decode_kv_value(raw) if isinstance(raw, bytes) else raw
                         if isinstance(decoded, str) and decoded.lstrip().startswith("{"):
                             rec = json.loads(decoded)
-                            data[rec["interrupt_id"]] = rec
+                            iid = rec["interrupt_id"]
+                            local = data.get(iid)
+                            if not local or local == rec:
+                                data[iid] = rec
+                            elif local.get("status") not in ("REJECTED", "EXPIRED"):
+                                # A disconnected terminal decision must never be reopened by a
+                                # stale mirror. Other disagreements cannot authorize a write.
+                                data[iid] = (rec if rec.get("status") in ("REJECTED", "EXPIRED")
+                                             else {**local, "status": "EXPIRED"})
             finally:
                 rc.close()
         return data
@@ -348,12 +398,14 @@ class PersistentInterruptCheckpointer:
             created_at=now_iso,
             expires_at=self._compute_expires_at(now_iso, eff_ttl),
         )
+        if "intent" in payload:
+            rec.binding = rec.fingerprint()
         self._save_record(rec)
         return rec
 
     def get(self, interrupt_id: str) -> InterruptRecord:
         with get_file_lock(self.store_path):
-            data = self._load()
+            data = self._load(interrupt_id)
         if interrupt_id not in data:
             raise KeyError(f"Interrupt not found: {interrupt_id}")
         return InterruptRecord(**data[interrupt_id])
@@ -392,144 +444,155 @@ class PersistentInterruptCheckpointer:
         approver_id: str,
         comment: str = "",
         approver_role: str = "approver",
+        *, execute: bool = True,
     ) -> InterruptRecord:
         with get_file_lock(self.store_path):
-            data = self._load()
+            data = self._load(interrupt_id)
             if interrupt_id not in data:
                 raise KeyError(f"Interrupt not found: {interrupt_id}")
             rec = InterruptRecord(**data[interrupt_id])
-            if rec.status == "EXPIRED" or self._is_expired(rec):
+            if rec.status == "EXPIRED":
+                # A mirror conflict is treated as expired for this read only.
+                raise TimeoutError(f"Interrupt {interrupt_id} expired or differs from its mirror")
+            if rec.status == "PENDING" and self._is_expired(rec):
                 rec.status = "EXPIRED"
                 self._save_record(rec)
                 record_hitl_outcome("expired")
                 raise TimeoutError(f"Interrupt {interrupt_id} has expired at {rec.expires_at}")
+            if rec.status != "PENDING" or decision not in ("APPROVE", "REJECT"):
+                raise ValueError("Approval already decided or invalid decision")
+            if not approver_id.strip() or approver_role not in (
+                "approver", "local_desktop", "public_demo_approver", "dev_operator_approver",
+            ):
+                raise ValueError("Approver identity required")
+            if decision == "APPROVE" and rec.binding and not rec.has_scope():
+                raise ValueError("Approval evidence changed")
             sig = hashlib.sha256(f"{interrupt_id}:{approver_id}:{decision}:{comment}".encode("utf-8")).hexdigest()[:24]
             rec.status = "APPROVED" if decision == "APPROVE" else "REJECTED"
             rec.approver_signature = f"{approver_id}_sha256_{sig}"
             rec.approver_role = approver_role
             rec.resumed_at = datetime.now(timezone.utc).isoformat()
+            rec.execute_approved = execute and decision == "APPROVE"
+            rec.decision_digest = rec.decision_fingerprint()
             self._save_record(rec)
             record_hitl_outcome(rec.status)
             return rec
 
-    async def asuspend(
-        self,
-        run_id: str,
-        idempotency_key: str,
-        tool_name: str,
-        reason: str,
-        risk_level: str,
-        step_index: int,
-        payload: Dict[str, Any],
-        evidence: Optional[Dict[str, Any]] = None,
-        twin_diff: Optional[List[str]] = None,
-        screenshot_b64: str = "",
-        ttl_sec: Optional[int] = None,
-    ) -> InterruptRecord:
-        interrupt_id = f"INT-{uuid.uuid4().hex[:8].upper()}"
-        now_iso = datetime.now(timezone.utc).isoformat()
-        eff_ttl = self.default_ttl_sec if ttl_sec is None else ttl_sec
-        rec = InterruptRecord(
-            interrupt_id=interrupt_id,
-            run_id=run_id,
-            idempotency_key=idempotency_key,
-            tool_name=tool_name,
-            reason=reason,
-            risk_level=risk_level,
-            step_index=step_index,
-            payload=payload,
-            evidence=evidence or {},
-            twin_diff=list(twin_diff or []),
-            screenshot_b64=screenshot_b64,
-            created_at=now_iso,
-            expires_at=self._compute_expires_at(now_iso, eff_ttl),
-        )
-        with get_file_lock(self.store_path):
-            data = locked_read_json(self.store_path, {})
-            data[rec.interrupt_id] = rec.model_dump()
-            atomic_write_json(self.store_path, data)
-        if self.redis_url:
-            kv = RedisKVStore(self.redis_url, namespace=self.redis_prefix.rstrip(":"))
-            try:
-                await kv.set(rec.interrupt_id, rec.model_dump_json())
-            finally:
-                await kv.aclose()
-        return rec
+    async def asuspend(self, *args: Any, **kwargs: Any) -> InterruptRecord:
+        return await asyncio.to_thread(self.suspend, *args, **kwargs)
 
     async def aget(self, interrupt_id: str) -> InterruptRecord:
-        if self.redis_url:
-            kv = RedisKVStore(self.redis_url, namespace=self.redis_prefix.rstrip(":"))
-            try:
-                raw = await kv.get(interrupt_id)
-                if isinstance(raw, str):
-                    return InterruptRecord.model_validate_json(raw)
-            except (redis.exceptions.RedisError, OSError) as exc:
-                logger.warning("Redis aget(%s) offline fallback to local snapshot: %s", interrupt_id, exc)
-            finally:
-                await kv.aclose()
-        return self.get(interrupt_id)
+        return await asyncio.to_thread(self.get, interrupt_id)
 
     async def alist_pending(self) -> List[InterruptRecord]:
-        if self.redis_url:
-            kv = RedisKVStore(self.redis_url, namespace=self.redis_prefix.rstrip(":"))
-            try:
-                items = await kv.get_by_prefix("")
-                out: List[InterruptRecord] = []
-                for val in items.values():
-                    if isinstance(val, str):
-                        rec = InterruptRecord.model_validate_json(val)
-                        if rec.status == "PENDING":
-                            if self._is_expired(rec):
-                                rec.status = "EXPIRED"
-                                await kv.set(rec.interrupt_id, rec.model_dump_json())
-                            else:
-                                out.append(rec)
-                if out:
-                    return out
-            finally:
-                await kv.aclose()
-        return self.list_pending()
+        return await asyncio.to_thread(self.list_pending)
 
-    async def aresume_from_interrupt(
-        self,
-        interrupt_id: str,
-        decision: Literal["APPROVE", "REJECT"],
-        approver_id: str,
-        comment: str = "",
-        approver_role: str = "approver",
-    ) -> InterruptRecord:
-        rec = await self.aget(interrupt_id)
-        if rec.status == "EXPIRED" or self._is_expired(rec):
-            rec.status = "EXPIRED"
-            with get_file_lock(self.store_path):
-                data = locked_read_json(self.store_path, {})
-                data[rec.interrupt_id] = rec.model_dump()
-                atomic_write_json(self.store_path, data)
-            if self.redis_url:
-                kv = RedisKVStore(self.redis_url, namespace=self.redis_prefix.rstrip(":"))
-                try:
-                    await kv.set(rec.interrupt_id, rec.model_dump_json())
-                finally:
-                    await kv.aclose()
-            record_hitl_outcome("expired")
-            raise TimeoutError(f"Interrupt {interrupt_id} has expired at {rec.expires_at}")
-        sig = hashlib.sha256(f"{interrupt_id}:{approver_id}:{decision}:{comment}".encode("utf-8")).hexdigest()[:24]
-        rec.status = "APPROVED" if decision == "APPROVE" else "REJECTED"
-        rec.approver_signature = f"{approver_id}_sha256_{sig}"
-        rec.approver_role = approver_role
-        rec.resumed_at = datetime.now(timezone.utc).isoformat()
-        with get_file_lock(self.store_path):
-            data = locked_read_json(self.store_path, {})
-            data[rec.interrupt_id] = rec.model_dump()
-            atomic_write_json(self.store_path, data)
+    def pending_matches(self, rec: InterruptRecord | None, row: dict, *, scope: dict | None = None) -> bool:
+        """Validate a pending operation projection without claiming or changing its reservation."""
+        try:
+            if (not rec or row.get("decision_claimed") or rec.status != "PENDING" or rec.interrupt_id != row["interrupt_id"]
+                    or rec.run_id != row["root_run_id"] or self._is_expired(rec) or not rec.has_scope()
+                    or rec.resumed_at or rec.decision_digest or self._marker(rec.interrupt_id).exists()):
+                return False
+            bound = rec.payload["intent"]
+            if scope is not None and bound != scope:
+                return False
+            tenant, target, action, reference = identity(*bound["identity"])
+            tool = "erp.create_voucher"
+            if rec.payload.get("app_type") == "order_batch":
+                if (action != "CREATE" or not rec.payload.get("batch_id")
+                        or rec.payload.get("sync_treasury") is not False or rec.payload.get("order_digest")
+                        or rec.payload.get("business_id") != reference
+                        or type(rec.payload.get("source_row")) is not int):
+                    return False
+                tool = "erp.create_order"
+            elif rec.payload.get("order_digest"):
+                profile = rec.payload["profile_id"]
+                if (target != web_target(profile) or action != "SUBMIT"
+                        or row["legacy_digest"] != rec.payload["order_digest"]):
+                    return False
+                tool = f"{profile.replace('-', '_')}.submit_entry"
+            elif rec.payload.get("app_type") == "desktop":
+                profile = rec.payload["profile_id"].casefold()
+                if target != "desktop:" + profile or action != "EXECUTE":
+                    return False
+                tool = "desktop.auto." + profile
+                if rec.payload.get("continuation"):
+                    action += "_AFTER_" + rec.payload["continuation"]
+            return (rec.tool_name == tool and rec.idempotency_key == reference
+                    and (tenant, target, action, reference) == identity(*json.loads(row["k"])))
+        except (AttributeError, KeyError, TypeError, ValueError, OSError):
+            return False
+
+    def current_pending(self, row: dict, scope: dict) -> bool:
+        try:
+            return self.pending_matches(self.get(row["interrupt_id"]), row, scope=scope)
+        except (AttributeError, KeyError, TypeError, ValueError, OSError, redis.exceptions.RedisError):
+            return False
+
+    async def aresume_from_interrupt(self, *args: Any, **kwargs: Any) -> InterruptRecord:
+        return await asyncio.to_thread(self.resume_from_interrupt, *args, **kwargs)
+
+    def _approval(self, iid: str, *, tool: str, key: str, scope: dict, attempt: str,
+                  root: str = "") -> InterruptRecord | None:
+        try:
+            rec = self.get(iid)
+        except KeyError:
+            return None
+        if (rec.interrupt_id != iid or rec.status != "APPROVED" or not rec.execute_approved
+                or not rec.has_scope() or self._is_expired(rec) or not rec.approver_signature
+                or rec.decision_digest != rec.decision_fingerprint()
+                or rec.tool_name != tool or rec.idempotency_key != key or not attempt
+                or (root and root != rec.run_id) or rec.payload["intent"] != scope):
+            return None
+        return rec
+
+    def approval_matches(self, iid: str, **expected: Any) -> bool:
+        """Check scope before a read-only lookup, without claiming permission to dispatch."""
+        return self._approval(iid, **expected) is not None
+
+    def _marker(self, iid: str) -> Path:
+        return self.store_path.with_name(self.store_path.name + ".claims") / digest(iid)
+
+    def current_claim(self, iid: str, *, tool: str, key: str, scope: dict, attempt: str,
+                      root: str = "") -> InterruptRecord | None:
+        """Recheck at the click boundary without issuing or consuming a second approval."""
+        rec = self._approval(iid, tool=tool, key=key, scope=scope, attempt=attempt, root=root)
+        marker = self._marker(iid)
+        if not rec or not marker.is_file() or marker.read_text("ascii") != digest([rec.decision_digest, attempt]):
+            return None
+        return None if self._is_expired(rec) else rec
+
+    async def claim_approval(
+        self, iid: str, *, tool: str, key: str, scope: dict, attempt: str,
+        root: str = "", continuation: bool = False,
+    ) -> InterruptRecord | None:
+        """Claim before dispatch. A crash or an uncertain claim never permits retry."""
+        check = self.current_claim if continuation else self._approval
+        rec = await asyncio.to_thread(check, iid, tool=tool, key=key, scope=scope, attempt=attempt, root=root)
+        if continuation or not rec:
+            return rec
+        # Exclusive creation also serializes independent processes on this installation.
+        owner = digest([rec.decision_digest, attempt])
+        marker = self._marker(iid)
+        marker.parent.mkdir(exist_ok=True)
+        try:
+            with marker.open("x", encoding="ascii") as claim:
+                claim.write(owner)
+                claim.flush()
+                os.fsync(claim.fileno())
+        except FileExistsError:
+            return None
         if self.redis_url:
-            kv = RedisKVStore(self.redis_url, namespace=self.redis_prefix.rstrip(":"))
+            kv = RedisKVStore(self.redis_url, namespace="claims:" + self.redis_prefix.rstrip(":"))
             try:
-                await kv.set(rec.interrupt_id, rec.model_dump_json())
+                if not await kv.exclusive_set(iid, owner):
+                    return None
+            except (redis.exceptions.RedisError, OSError, TimeoutError):
+                return None
             finally:
                 await kv.aclose()
-        record_hitl_outcome(rec.status)
-        return rec
+        return None if self._is_expired(rec) else rec
 
     @staticmethod
     def to_graph_interrupt(rec: InterruptRecord) -> GraphInterrupt:

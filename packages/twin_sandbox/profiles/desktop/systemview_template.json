@@ -1,0 +1,44 @@
+{
+  "profile_id": "systemview-dsp-template",
+  "display_name": "SystemView 5.0 Classic DSP Simulator (Win32/VB6 ThunderRT6)",
+  "window_title_regex": "^SystemView\\b.*",
+  "executable_name": "SysVu_32.exe",
+  "controls": [
+    {
+      "field_key": "sim_id",
+      "control_type": "Edit",
+      "control_name": "Project / Token ID",
+      "class_name": "ThunderRT6TextBox",
+      "action": "set_text"
+    },
+    {
+      "field_key": "sample_rate_hz",
+      "control_type": "Edit",
+      "control_name": "Sample Rate",
+      "class_name": "ThunderRT6TextBox",
+      "action": "set_text"
+    },
+    {
+      "field_key": "stop_time_s",
+      "control_type": "Edit",
+      "control_name": "Stop Time",
+      "class_name": "ThunderRT6TextBox",
+      "action": "set_text"
+    },
+    {
+      "field_key": "submit",
+      "control_type": "CanvasRegion",
+      "control_name": "Run Simulation Toolbar Button",
+      "class_name": "Toolbar20WndClass",
+      "rel_bbox": [0.18, 0.08, 0.05, 0.05],
+      "action": "click_canvas"
+    }
+  ],
+  "submit_control_key": "submit",
+  "status_control_key": "status",
+  "high_risk_actions": ["overwrite_dsp_file"],
+  "high_risk_threshold_field": "sample_rate_hz",
+  "high_risk_threshold_value": 10000000.0,
+  "require_approval_for_high_risk": true,
+  "notes": "Calibrated against real Elanix SystemView 5.0 (C:\\Program Files\\SystemView\\SysVu_32.exe, VB6 ThunderRT6FormDC / ThunderRT6TextBox / ThunderRT6CommandButton / Toolbar20WndClass / ThunderRT6PictureBoxDC)."
+}

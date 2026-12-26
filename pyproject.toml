@@ -4,9 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "beebridge-openjiuwen"
-version = "4.0.0"
-description = "蜂桥 BeeBridge 4.0：基于 openJiuwen 的遗留系统影子数字孪生与自愈式 MCP 基础设施"
-readme = "README.md"
+version = "4.1.0"
+description = "蜂桥 BeeBridge 基于 openJiuwen 的遗留系统影子数字孪生与自愈式 MCP 基础设施"
+readme = "PORTABLE_GUIDE.md"
 requires-python = ">=3.11,<3.14"
 license = {text = "Apache-2.0"}
 authors = [{name = "U 一点难队"}]

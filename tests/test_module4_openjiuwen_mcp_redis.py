@@ -309,9 +309,12 @@ async def test_official_mcp_sdk_inmemory_and_stdio_transports_against_dolibarr(
         )
         assert not recon_r.isError and "RECONCILED" in recon_r.content[0].text
 
+        # A key-only MCP call cannot authorize a void. Controlled positive action is exercised in Stage 4.
+        before_void = [query_dolibarr_records(db, key_ok) for db in (ERP_DB_NAME, TREASURY_DB_NAME)]
+        assert all(len(rows) == 1 and rows[0]["status"] == "POSTED" for rows in before_void)
         void_r = await session.call_tool("erp.void_voucher", {"idempotency_key": key_ok, "reason": "M4 MCP void test"})
-        assert not void_r.isError and "VOIDED" in void_r.content[0].text
-        assert query_dolibarr_records(ERP_DB_NAME, idempotency_key=key_ok)[0]["status"] == "VOIDED"
+        assert not void_r.isError and _json.loads(void_r.content[0].text)["status"] == "REVIEW_REQUIRED"
+        assert [query_dolibarr_records(db, key_ok) for db in (ERP_DB_NAME, TREASURY_DB_NAME)] == before_void
 
         # 高额挂起 -> Redis 审批恢复
         pend_r = await session.call_tool(

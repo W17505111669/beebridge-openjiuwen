@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import asyncio
 import hmac
-from typing import Any, Dict
+import logging
+from typing import Any, Dict, Literal
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, Response
 
 from apps.chaos_proxy.server import get_chaos_status
 from apps.ops_console.backend import execution_service as svc
+from apps.ops_console.backend.routers.approvals import actionable_approvals
 from apps.ops_console.backend.api import (
     _get_console_api_key,
     _get_demo_rate_limit_per_min,
@@ -21,9 +23,11 @@ from packages.openjiuwen_legacy_mcp.dolibarr_adapter import ERP_DB_NAME, TREASUR
 from packages.openjiuwen_legacy_mcp.metrics import render_prometheus_metrics
 from packages.openjiuwen_legacy_mcp.storage_utils import locked_read_text
 from packages.openjiuwen_legacy_mcp.tier1_compiled import get_peak_browser_count
+from packages.openjiuwen_legacy_mcp.user_settings import load_user_settings
 from packages.swarm_agents.swarmflow_entry import load_swarm_topology
 from packages.twin_sandbox.profiles import list_target_profiles
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["telemetry"])
 
 
@@ -35,7 +39,9 @@ def _api() -> Any:
 
 @router.get("/", response_class=HTMLResponse)
 async def get_console_ui() -> str:
-    return await asyncio.to_thread(_api().FRONTEND_HTML.read_text, "utf-8")
+    dist_index = _api().FRONTEND_DIST_DIR / "index.html"
+    target = dist_index if dist_index.exists() else _api().FRONTEND_HTML
+    return await asyncio.to_thread(target.read_text, "utf-8")
 
 
 @router.get("/metrics")
@@ -47,10 +53,15 @@ async def prometheus_metrics() -> Response:
 @router.get("/api/health")
 async def health_check() -> Dict[str, Any]:
     pub = _is_public_demo_mode()
+    local_desktop = _api()._is_local_desktop_mode()
+    user_cfg = await asyncio.to_thread(load_user_settings, _api().RUNTIME_DIR)
     return {
         "status": "ok",
-        "auth_required": bool(_get_console_api_key()) and not pub,
+        "version": _api().app.version,
+        "auth_required": bool(_get_console_api_key()) and not pub and not local_desktop,
         "public_demo_mode": pub,
+        "local_desktop_mode": local_desktop,
+        "browser_mode": user_cfg.browser_mode,
         "demo_rate_limit_per_min": _get_demo_rate_limit_per_min(),
     }
 
@@ -63,16 +74,28 @@ async def verify_console_auth() -> Dict[str, Any]:
 
 
 @router.get("/api/overview", dependencies=[Depends(require_demo_or_console_auth)])
-async def get_overview(profile_id: str = "") -> Dict[str, Any]:
+async def get_overview(profile_id: str = "", app_type: str = "web") -> Dict[str, Any]:
     eff_profile = profile_id.strip() or _api().EVENT_BUS.active_profile_id or "dolibarr-erp-sync"
+    requested_profile = profile_id.strip()
+    if requested_profile:
+        prod_shot, som_shot = await asyncio.to_thread(
+            _api().EVENT_BUS.get_profile_screenshots,
+            ("desktop:" if app_type == "desktop" else "") + requested_profile,
+            runtime_dir=_api().RUNTIME_DIR,
+        )
+    else:
+        prod_shot = _api().EVENT_BUS.latest_prod_screenshot_b64
+        som_shot = _api().EVENT_BUS.latest_twin_som_screenshot_b64
     topo = await asyncio.to_thread(load_swarm_topology)
     chaos = get_chaos_status()
     checkpointer_available = True
     try:
         pending = await _api().CHECKPOINTER.alist_pending()
-    except Exception:
+    except Exception as exc:
+        logger.debug("Checkpointer unavailable during /api/overview: %s", exc)
         checkpointer_available = False
         pending = []
+    actionable = await asyncio.to_thread(actionable_approvals, pending)
     bundles = await asyncio.to_thread(_api().LEDGER.list_bundles)
     audit_ok = await asyncio.to_thread(_api().LEDGER.verify_audit_chain)
     profiles = await asyncio.to_thread(list_target_profiles, _api().RUNTIME_DIR / "profiles")
@@ -87,7 +110,8 @@ async def get_overview(profile_id: str = "") -> Dict[str, Any]:
         "active_profile_id": eff_profile,
         "profiles_count": len(profiles),
         "active_faults": chaos["active_faults"],
-        "pending_approvals": [r.model_dump() for r in pending],
+        "pending_approvals": actionable["items"],
+        "review_required": actionable["review_required"],
         "audit_chain_valid": audit_ok,
         "audit_bundles_count": len(bundles),
         "live_erp_count": len(erp_live["rows"]),
@@ -99,14 +123,22 @@ async def get_overview(profile_id: str = "") -> Dict[str, Any]:
         "active_roles": dict(_api().EVENT_BUS.active_roles),
         "cumulative_prompt_tokens": _api().EVENT_BUS.cumulative_prompt_tokens,
         "cumulative_completion_tokens": _api().EVENT_BUS.cumulative_completion_tokens,
-        "last_run_summary": dict(_api().EVENT_BUS.last_run_summary),
-        "last_twin_verification": dict(_api().EVENT_BUS.last_twin_verification),
+        "last_run_summary": await asyncio.to_thread(_api().EVENT_BUS.current_summary),
+        "last_twin_verification": _api().EVENT_BUS.twin_verification_for(eff_profile, app_type),
         "last_swarm_meta": dict(_api().EVENT_BUS.last_swarm_meta),
         "peak_browsers_live": get_peak_browser_count("live"),
         "peak_browsers_twin": get_peak_browser_count("twin"),
-        "latest_prod_screenshot_b64": _api().EVENT_BUS.latest_prod_screenshot_b64,
-        "latest_twin_som_screenshot_b64": _api().EVENT_BUS.latest_twin_som_screenshot_b64,
+        "latest_prod_screenshot_b64": prod_shot,
+        "latest_twin_som_screenshot_b64": som_shot,
     }
+
+
+@router.get("/api/runs", dependencies=[Depends(require_demo_or_console_auth)])
+async def list_runs_api(
+    profile_id: str = "", limit: int = 30, history: Literal["latest", "events"] = "latest", app_type: str = "",
+) -> Dict[str, Any]:
+    rows = await asyncio.to_thread(svc.list_run_history, profile_id, limit, history, app_type)
+    return {"profile_id": profile_id, "count": len(rows), "items": rows}
 
 
 @router.get("/api/ledger/live", dependencies=[Depends(require_demo_or_console_auth)])
@@ -115,11 +147,23 @@ async def get_live_ledger(limit: int = 30, profile_id: str = "dolibarr-erp-sync"
         exp = await asyncio.to_thread(svc._safe_query_expense_sync, limit)
         return {
             "profile_id": profile_id,
+            "mode": "expense_sqlite",
             "available": exp["available"],
             "rows": exp["rows"],
             "erp_rows": exp["rows"],
             "treasury_rows": [],
             "error": exp["error"],
+        }
+    if profile_id != "dolibarr-erp-sync":
+        runs = await asyncio.to_thread(svc.list_run_history, profile_id, limit)
+        return {
+            "profile_id": profile_id,
+            "mode": "run_history",
+            "available": True,
+            "rows": runs,
+            "erp_rows": runs,
+            "treasury_rows": [],
+            "error": "",
         }
     erp, treasury = await asyncio.gather(
         asyncio.to_thread(svc._safe_query_rows_sync, ERP_DB_NAME, limit),
@@ -127,6 +171,7 @@ async def get_live_ledger(limit: int = 30, profile_id: str = "dolibarr-erp-sync"
     )
     return {
         "profile_id": profile_id,
+        "mode": "dual_mariadb",
         "available": erp["available"] and treasury["available"],
         "erp_rows": erp["rows"],
         "treasury_rows": treasury["rows"],
@@ -219,7 +264,7 @@ def _extract_ws_token(websocket: WebSocket) -> str:
 
 @router.websocket("/ws/events")
 async def ws_events(websocket: WebSocket) -> None:
-    if not _is_public_demo_mode():
+    if not _is_public_demo_mode() and not _api()._is_local_desktop_mode():
         expected = _get_console_api_key()
         token = _extract_ws_token(websocket)
         if not expected or not token or not hmac.compare_digest(token, expected):
