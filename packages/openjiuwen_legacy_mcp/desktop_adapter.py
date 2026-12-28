@@ -15,6 +15,7 @@ import math
 import re
 import sys
 import time
+import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -656,80 +657,137 @@ class Win32DesktopBackend:
         finally:
             kernel32.CloseHandle(hproc)
 
-    def list_visible_windows(self) -> List[Dict[str, Any]]:
-        """枚举当前桌面上可见的顶层业务窗口（含标题、类名、进程名、坐标与推荐正则）。"""
-        from ctypes import wintypes
+    # A live pin is strict. A persisted single-window binding may be recovered
+    # after a restart only for one matching program, image, window class and title.
+    window_pin = ""
+    window_binding = ""
 
-        ignored_classes = {
-            "Progman",
-            "WorkerW",
-            "Shell_TrayWnd",
-            "Shell_SecondaryTrayWnd",
-            "Windows.UI.Core.CoreWindow",
-            "ApplicationFrameWindow",
-        }
-        results: List[Dict[str, Any]] = []
+    @staticmethod
+    def _process_birth(pid):
+        import psutil
+        return psutil.Process(pid).create_time()
+
+    def _untitled(self, hwnd):
+        from ctypes import wintypes
+        from .nocode_native import untitled_identity
+        klass = self._get_class_name(hwnd)
+        if (klass == "#32770" or self.owner_handle(hwnd) or not self.window_usable(hwnd)
+                or self._user32.IsIconic(wintypes.HWND(hwnd))
+                or self._user32.GetWindowLongW(wintypes.HWND(hwnd), -20) & 0x80):
+            return ""
+        try:
+            import uiautomation as auto
+            with auto.UIAutomationInitializerInThread():
+                return untitled_identity(auto.ControlFromHandle(hwnd), hwnd, self.window_process_id(hwnd), klass)
+        except Exception:
+            return ""
+
+    def _roots(self, pattern=None):
+        """Use exactly one eligibility rule for the wizard, preview and lease checks."""
+        from ctypes import wintypes
+        ignored = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+                   "Windows.UI.Core.CoreWindow", "ApplicationFrameWindow"}
+        result = []
+        failed = []
         enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
-        def _cb(hwnd: int, _lparam: int) -> bool:
-            if not self._user32.IsWindowVisible(wintypes.HWND(hwnd)):
-                return True
-            title = self._get_text(hwnd).strip()
-            if not title:
-                return True
-            cls = self._get_class_name(hwnd)
-            if cls in ignored_classes:
-                return True
-            x, y, w, h = self._window_rect(hwnd)
-            if w < 80 or h < 60:
-                return True
-            pid_val = wintypes.DWORD(0)
-            self._user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid_val))
-            pid = int(pid_val.value)
-            proc_name = self._get_process_name(pid)
-            escaped = re.escape(title[:48])
-            results.append(
-                {
-                    "hwnd": int(hwnd),
-                    "title": title,
-                    "class_name": cls,
-                    "pid": pid,
-                    "process_name": proc_name,
-                    "rect": [x, y, w, h],
-                    "suggested_regex": f".*{escaped}.*",
-                }
-            )
+        def visit(hwnd, _):
+            try:
+                if not self._user32.IsWindowVisible(wintypes.HWND(hwnd)):
+                    return True
+                if self.practice_process is not None:
+                    pid, created = self.practice_process
+                    if self.window_process_id(hwnd) != pid or self._process_birth(pid) != created:
+                        return True
+                rect = self._window_rect(hwnd)
+                if rect[2] < 80 or rect[3] < 60 or self._get_class_name(hwnd) in ignored:
+                    return True
+                title = self._get_text(hwnd).strip()
+                # An arbitrary title expression must never acquire a captionless window.
+                if not title and (pattern is None or self.window_pin or self.window_binding):
+                    title = self._untitled(hwnd)
+                if title and (pattern is None or pattern.search(title)):
+                    result.append((int(hwnd), title, rect))
+            except Exception:
+                # Do not let ctypes swallow callback errors and turn ambiguity into uniqueness.
+                failed.append(True)
+                return False
             return True
 
-        self._user32.EnumWindows(enum_proc(_cb), 0)
+        self._user32.EnumWindows(enum_proc(visit), 0)
+        if failed:
+            raise desktop_target.WindowRefused("WINDOW_CHANGED", "窗口列表已变化，请刷新。")
+        return result
+
+    def _identity(self, hwnd, title):
+        pid = self.window_process_id(hwnd)
+        path = self._get_process_path(pid) if pid else ""
+        if not path:
+            return "", ""
+        try:
+            process = intent.digest([path.casefold(), pid, self._process_birth(pid)])
+        except Exception:
+            return "", ""
+        return process, intent.digest([process, int(hwnd), self._get_class_name(hwnd), title])
+
+    def _image_key(self, hwnd, title):
+        path = Path(self._get_process_path(self.window_process_id(hwnd))).resolve(strict=True)
+        stat = path.stat()
+        stamp = (path, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        if getattr(self, "_image_stamp", None) != stamp:
+            with path.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            self._image_digest = digest
+            self._image_stamp = stamp
+        return intent.digest([str(path).casefold(), self._image_digest, self._get_class_name(hwnd), title])
+
+    def binding_for(self, hwnd):
+        title = self._get_text(hwnd).strip() or self._untitled(hwnd)
+        process, pin = self._identity(hwnd, title)
+        if not title or not pin or (self.window_pin and self.window_pin != pin):
+            raise desktop_target.WindowRefused("WINDOW_CHANGED", "已选窗口已变化，请重新选择。")
+        multiple = sum(t == title for _, t, _ in self._roots()) > 1
+        return ".".join(("multi" if multiple else "single", pin, process, self._image_key(hwnd, title),
+                         str(self.window_process_id(hwnd))))
+
+    def _original_exited(self, pid, previous):
+        import psutil
+        try:
+            born=self._process_birth(pid)
+            path=self._get_process_path(pid)
+            return bool(path and intent.digest([path.casefold(),pid,born])!=previous)
+        except psutil.NoSuchProcess:
+            return True
+        except Exception:
+            return False
+
+    def list_visible_windows(self) -> List[Dict[str, Any]]:
+        results = []
+        for hwnd, title, rect in self._roots():
+            pid = self.window_process_id(hwnd)
+            _, pin = self._identity(hwnd, title)
+            results.append(dict(hwnd=hwnd, title=title, class_name=self._get_class_name(hwnd),
+                                pid=pid, process_name=self._get_process_name(pid), rect=list(rect),
+                                suggested_regex=f"^{re.escape(title)}$",
+                                **({"window_pin":pin} if pin else {})))
         results.sort(key=lambda item: (item["process_name"].lower(), item["title"].lower()))
         return results
 
     def matching_windows(self, title_regex: str) -> List[Tuple[int, str, Tuple[int, int, int, int]]]:
-        from ctypes import wintypes
-
-        pattern = re.compile(title_regex)
-        matched: List[Tuple[int, str, Tuple[int, int, int, int]]] = []
-        enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-
-        def _cb(hwnd: int, _lparam: int) -> bool:
-            if not self._user32.IsWindowVisible(wintypes.HWND(hwnd)):
-                return True
-            if self.practice_process is not None:
-                import psutil
-                pid, created = self.practice_process
-                try:
-                    if self.window_process_id(hwnd)!=pid or psutil.Process(pid).create_time()!=created:
-                        return True
-                except (OSError, psutil.Error):
-                    return True
-            title = self._get_text(hwnd).strip()
-            if title and pattern.search(title):
-                matched.append((int(hwnd), title, self._window_rect(hwnd)))
-            return True
-
-        self._user32.EnumWindows(enum_proc(_cb), 0)
-        return matched
+        rows = self._roots(re.compile(title_regex))
+        if not rows or not (self.window_pin or self.window_binding):
+            return rows
+        wanted, previous, expected, mode = self.window_pin, "", "", ""
+        if not wanted:
+            mode, wanted, previous, expected, *owner = self.window_binding.split(".")
+        identities = [self._identity(h, t) for h, t, _ in rows]
+        selected = [item for item, (_, pin) in zip(rows, identities) if pin and pin == wanted]
+        if (not selected and mode == "single" and len(rows) == 1 and identities[0][0]
+                and identities[0][0] != previous and owner and self._original_exited(int(owner[0]),previous)):
+            selected = rows
+        if len(selected) != 1 or (expected and self._image_key(*selected[0][:2]) != expected):
+            raise desktop_target.WindowRefused("WINDOW_CHANGED", "原窗口已更换，请刷新列表并重新选择实例。")
+        return selected
 
     def window_process_id(self, hwnd: int) -> int:
         from ctypes import wintypes
@@ -760,10 +818,14 @@ class Win32DesktopBackend:
         return child == hwnd and self.window_usable(hwnd)
 
     def find_window(self, title_regex: str) -> Tuple[int, str, Tuple[int, int, int, int]]:
-        # Read-only discovery can preview a candidate. Writes require a unique lease.
         matched = self.matching_windows(title_regex)
         if not matched:
             raise LookupError(f"No visible desktop window matching regex {title_regex!r}")
+        if len(matched) != 1:
+            raise desktop_target.WindowRefused("WINDOW_AMBIGUOUS", "匹配到多个窗口。")
+        hwnd, _, _ = matched[0]
+        if not self.window_process_id(hwnd) or not self.window_usable(hwnd):
+            raise desktop_target.WindowRefused("WINDOW_BLOCKED", "目标窗口无法确认或已禁用。")
         return matched[0]
 
     def _has_display_container_child(self, hwnd: int) -> bool:
@@ -788,7 +850,7 @@ class Win32DesktopBackend:
 
     def inspect_controls(self, hwnd: int) -> List[DesktopControlNode]:
         from ctypes import wintypes
-        from .control_snapshot import annotate_reviewed, reviewed_options
+        from .control_snapshot import annotate_selectors
 
         self.last_disabled_skipped = 0
         wx, wy, ww, wh = self._window_rect(hwnd)
@@ -817,7 +879,9 @@ class Win32DesktopBackend:
             enabled = bool(self._user32.IsWindowEnabled(wintypes.HWND(chwnd)))
             if not enabled:
                 self.last_disabled_skipped += 1
-                if cls_low not in _DESKTOP_INPUT_CLASSES:
+                if (cls_low not in _DESKTOP_INPUT_CLASSES
+                        and not (cls_low in ("static","label","tlabel") and getattr(self,"observe_disabled_labels",False)) and not (
+                        cls_low=="button" and getattr(self,"observe_disabled_buttons",False))):
                     if cls_low!="button" or str(self._user32.GetDlgCtrlID(chwnd)) not in LINKED:
                         return True
                     if reviewed_buttons is None:
@@ -856,17 +920,36 @@ class Win32DesktopBackend:
             return True
 
         self._user32.EnumChildWindows(wintypes.HWND(hwnd), enum_proc(_child_cb), 0)
-        if any(n.class_name.lower().startswith("windowsforms10.combobox.") or n.native_id == "950"
-               for n in nodes):
-            image = Path(self._get_process_path(self.window_process_id(hwnd)))
-            if image.name.casefold() == "formlabpro.exe":
-                try:
-                    with image.open("rb") as binary:
-                        version = hashlib.file_digest(binary, "sha256").hexdigest()
-                    annotate_reviewed(nodes, hwnd, version, lambda n: reviewed_options(self, n))
-                except OSError:
-                    logger.debug("Unable to verify reviewed desktop controls")
+        for node in nodes:
+            if control_kind(node.class_name) == "edit" and node.win_style & 4 and "\t" in node.text:
+                self._observe_text_table(hwnd, node)
+        annotate_selectors(nodes,hwnd)
         return nodes
+
+    def _observe_text_table(self, hwnd, node):
+        """Do not offer a text register as a field, even when the OS permits typing."""
+        from . import nocode_native as native
+        try:
+            import uiautomation as auto
+            import win32gui
+            child = int(node.control_id)
+            with auto.UIAutomationInitializerInThread():
+                ctrl = auto.ControlFromHandle(child)
+                if (not ctrl or ctrl.NativeWindowHandle != child or ctrl.ProcessId != self.window_process_id(hwnd)
+                        or not win32gui.IsChild(hwnd, child) or node.win_style & 0x20):
+                    raise ValueError()
+                if not native.tabular_candidate(ctrl.AutomationId, node.win_style, node.text):
+                    return
+                if win32gui.SendMessageTimeout(child, 0xD2, 0, 0, 2, 800)[1]:
+                    raise ValueError()
+                lines = win32gui.SendMessageTimeout(child, 0xBA, 0, 0, 2, 800)[1]
+                native.tabular_register(ctrl, node.text, lines)
+                if self._get_text(child) != node.text:
+                    raise ValueError()
+                node.evidence_role = "tabular"
+        except Exception:
+            node.evidence_role = "unverified"
+        node.read_only = True
 
     def _window_and_monitor_dpi(self, hwnd: int) -> Tuple[int, int]:
         """返回 (target_window_dpi, monitor_dpi)，用于精确处理 Per-Monitor V2 下 DPI-unaware 目标窗体渲染。"""
@@ -899,37 +982,42 @@ class Win32DesktopBackend:
         from ctypes import wintypes
 
         hwnd_w = wintypes.HWND(hwnd)
+        pid = self.window_process_id(hwnd)
+        if not pid or not self.window_usable(hwnd):
+            raise desktop_target.WindowRefused("WINDOW_BLOCKED", "无法确认当前窗口。")
         if bool(self._user32.IsIconic(hwnd_w)):
             raise RuntimeError("Target window is minimized; restore it before capturing.")
         wx, wy, ww, wh = self._window_rect(hwnd)
         if ww <= 1 or wh <= 1:
-            raise RuntimeError(f"Target window has invalid capture dimensions ({ww}x{wh}).")
+            raise desktop_target.WindowRefused("IMAGE_CAPTURE_FAILED", "窗口尺寸无效。")
         win_dpi, mon_dpi = self._window_and_monitor_dpi(hwnd)
         bmp_w, bmp_h = ww, wh
         if win_dpi > mon_dpi > 0:
             bmp_w = max(ww, int(round(ww * win_dpi / mon_dpi)))
             bmp_h = max(wh, int(round(wh * win_dpi / mon_dpi)))
 
+        if bmp_w > 8192 or bmp_h > 8192 or bmp_w * bmp_h > 16_777_216:
+            raise desktop_target.WindowRefused("IMAGE_CAPTURE_FAILED", "窗口范围超过采集上限。")
         hwnd_dc = self._user32.GetWindowDC(hwnd_w)
         if not hwnd_dc:
-            raise RuntimeError(f"GetWindowDC failed for hwnd={hwnd}.")
+            raise desktop_target.WindowRefused("IMAGE_CAPTURE_FAILED", "无法获取窗口图像。")
         mem_dc: Any = None
         bmp: Any = None
         old_obj: Any = None
         try:
             mem_dc = self._gdi32.CreateCompatibleDC(hwnd_dc)
             if not mem_dc:
-                raise RuntimeError(f"CreateCompatibleDC failed for hwnd={hwnd}.")
+                raise desktop_target.WindowRefused("IMAGE_CAPTURE_FAILED", "窗口采集不可用。")
             bmp = self._gdi32.CreateCompatibleBitmap(hwnd_dc, bmp_w, bmp_h)
             if not bmp:
-                raise RuntimeError(f"CreateCompatibleBitmap({bmp_w}x{bmp_h}) failed for hwnd={hwnd}.")
+                raise desktop_target.WindowRefused("IMAGE_CAPTURE_FAILED", "窗口位图不可用。")
             old_obj = self._gdi32.SelectObject(mem_dc, bmp)
-            # PW_RENDERFULLCONTENT (2) handles layered/DWM windows; fallback to 0 then BitBlt
-            ok = self._user32.PrintWindow(hwnd_w, mem_dc, 2)
-            if not ok:
-                ok = self._user32.PrintWindow(hwnd_w, mem_dc, 0)
-            if not ok:
-                self._gdi32.BitBlt(mem_dc, 0, 0, bmp_w, bmp_h, hwnd_dc, 0, 0, 0x00CC0020)
+            if not old_obj or not self._user32.PrintWindow(hwnd_w, mem_dc, 2):
+                raise desktop_target.WindowRefused("IMAGE_CAPTURE_FAILED", "窗口采集失败。")
+            # GetDIBits requires an unselected bitmap.
+            if not self._gdi32.SelectObject(mem_dc, old_obj):
+                raise desktop_target.WindowRefused("IMAGE_CAPTURE_FAILED", "窗口位图不可读取。")
+            old_obj = None
 
             bmi = _BITMAPINFO()
             bmi.bmiHeader.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
@@ -939,7 +1027,8 @@ class Win32DesktopBackend:
             bmi.bmiHeader.biBitCount = 32
             bmi.bmiHeader.biCompression = 0  # BI_RGB
             raw = ctypes.create_string_buffer(bmp_w * bmp_h * 4)
-            self._gdi32.GetDIBits(mem_dc, bmp, 0, bmp_h, raw, ctypes.byref(bmi), 0)
+            if self._gdi32.GetDIBits(mem_dc, bmp, 0, bmp_h, raw, ctypes.byref(bmi), 0) != bmp_h:
+                raise desktop_target.WindowRefused("IMAGE_CAPTURE_FAILED", "窗口图像读取不完整。")
             img = Image.frombuffer("RGBA", (bmp_w, bmp_h), bytes(raw), "raw", "BGRA", 0, 1).convert("RGB")
 
             # When caller is Per-Monitor V2 and target window is DPI-unaware (win_dpi < mon_dpi),
@@ -958,6 +1047,11 @@ class Win32DesktopBackend:
                 if right_pad_empty and bottom_pad_empty and img.crop((0, 0, ww, wh)).getbbox() is not None:
                     img = img.crop((0, 0, ww, wh))
 
+            if (self.window_process_id(hwnd) != pid or not self.window_usable(hwnd)
+                    or self._window_rect(hwnd) != (wx, wy, ww, wh) or self._user32.IsIconic(hwnd_w)):
+                raise desktop_target.WindowRefused("WINDOW_CHANGED", "窗口在采集期间发生变化。")
+            if not any(lo != hi for lo, hi in img.getextrema()):
+                raise desktop_target.WindowRefused("IMAGE_BLANK", "窗口图像为空。")
             buf = io.BytesIO()
             img.save(buf, format="PNG")
             return buf.getvalue(), (wx, wy, ww, wh)
@@ -969,6 +1063,34 @@ class Win32DesktopBackend:
             if mem_dc:
                 self._gdi32.DeleteDC(mem_dc)
             self._user32.ReleaseDC(hwnd_w, hwnd_dc)
+
+    def focus_editor(self, hwnd: int, child: int) -> None:
+        """Run normal WinForms validation on focus changes without sending a global key."""
+        import uiautomation as auto
+        import win32process
+        from .private_cua import _GuiInfo
+
+        desktop_target.guard(self, hwnd, child, rescan=True)
+        tid, pid = win32process.GetWindowThreadProcessId(child)
+        with auto.UIAutomationInitializerInThread():
+            edit = auto.ControlFromHandle(child)
+            if (not edit or not tid or self.window_process_id(hwnd) != pid or edit.ProcessId != pid
+                    or edit.NativeWindowHandle != child or edit.ControlTypeName != "EditControl"
+                    or edit.IsPassword or not edit.IsEnabled or edit.IsOffscreen or not edit.SetFocus()):
+                raise desktop_target.WindowRefused("INPUT_UNVERIFIED", "无法聚焦原输入框，已停止录入。")
+        desktop_target.guard(self, hwnd, child, rescan=True)
+        # A background form may have a logical active control but no OS
+        # keyboard focus. The following operation targets this HWND only.
+        # Never use this routine as authority for typing into the foreground.
+        current_tid, current_pid = win32process.GetWindowThreadProcessId(child)
+        if current_tid != tid or current_pid != pid:
+            raise desktop_target.WindowRefused("WINDOW_CHANGED", "输入框所属进程已变化。")
+        if self._user32.GetForegroundWindow() != hwnd:
+            return
+        info = _GuiInfo(cbSize=ctypes.sizeof(_GuiInfo))
+        if (not self._user32.GetGUIThreadInfo(tid, ctypes.byref(info)) or info.hwndFocus != child
+                or info.hwndActive not in (None, hwnd) or info.hwndCapture or info.hwndMenuOwner or info.hwndMoveSize):
+            raise desktop_target.WindowRefused("INPUT_UNVERIFIED", "焦点不在原输入框，已停止录入。")
 
     def _focus_window(self, hwnd: int) -> bool:
         from ctypes import wintypes
@@ -1285,7 +1407,7 @@ def inspect_controls_hybrid(
 
 def _merge_desktop_controls(be,hwnd,window_rect):
     """混合控件探测：先走纯 Win32，若交互控件不足 (<6) 且 UIA 可用则合并非重复 UIA 节点（IoU <= 0.75）。"""
-    from .desktop_combo import NativeComboEdit, collapse_native_edits
+    from .desktop_combo import NativeComboEdit, SelectionCombo, collapse_native_edits
 
     win32_nodes = be.inspect_controls(hwnd)
     interactive_classes = _DESKTOP_INPUT_CLASSES | _DESKTOP_BUTTON_CLASSES
@@ -1305,12 +1427,20 @@ def _merge_desktop_controls(be,hwnd,window_rect):
         else:
             uia_nodes = inspect_uia_controls(hwnd, window_rect)
     except Exception as exc:
-        logger.warning("UIA hybrid inspection failed for hwnd=%s: %s", hwnd, exc)
-        return win32_nodes, 0
+        if isinstance(exc, desktop_target.WindowRefused):
+            raise
+        from .desktop_diagnostics import control_failure_reason
+        raise desktop_target.WindowRefused(control_failure_reason(exc), "控件读取失败。") from None
 
     merged: List[DesktopControlNode] = list(win32_nodes)
     uia_added = 0
     for u_node in uia_nodes:
+        # The native parent has already proved ownership via GetComboBoxInfo.
+        # An accessible view of that same edit is not another business field.
+        if (control_kind(u_node.class_name) == "uia:edit" and any(
+                isinstance(n, SelectionCombo) and n.embedded.rel_bbox == u_node.rel_bbox
+                and n.visible and n.enabled and not u_node.read_only for n in win32_nodes)):
+            continue
         duplicate = next((n for n in merged if n.visible and (
             _bbox_iou(u_node.rel_bbox, n.rel_bbox) > 0.75
             or isinstance(n, NativeComboEdit) and _bbox_iou(u_node.rel_bbox, n.container.rel_bbox) > 0.75
@@ -1711,7 +1841,7 @@ def _native_field_label(node: DesktopControlNode, controls: List[DesktopControlN
     """Match native labels before OCR. None permits fallback, an empty label signals ambiguity."""
     from .legacy_observation import help_caption
     controls = [n for n in controls if n.parent_id == node.parent_id]
-    x, y, _, h = node.rel_bbox
+    x, y, w, h = node.rel_bbox
     cx, cy = node.center_rel()
     labels = [n for n in controls if n.visible and control_kind(n.class_name) in {"static", "label", "tlabel"}
               and not n.control_id.startswith("ocr:") and 0 < len(n.text.strip()) <= 64
@@ -1724,6 +1854,31 @@ def _native_field_label(node: DesktopControlNode, controls: List[DesktopControlN
         return abs(cy - n.center_rel()[1]) <= .55 * max(h, n.rel_bbox[3])
 
     left = [n for n in labels if same_row(n) and -.005 <= x - n.rel_bbox[0] - n.rel_bbox[2] <= .45]
+    if control_kind(node.class_name) in _DESKTOP_INPUT_CLASSES:
+        # RTL captions align with the first line of a tall edit. Never take a
+        # previous row's caption or reach across a neighbouring field.
+        right = []
+        for n in labels:
+            lx, ly, _, lh = n.rel_bbox
+            if not (0 <= lx - (x+w) <= .15 and 0 < lh
+                    and min(y+h, ly+lh) - max(y, ly) >= .55 * min(h, lh)
+                    and ly + lh/2 < y + 2*lh):
+                continue
+            direction = next((unicodedata.bidirectional(c) for c in n.text if c.isalpha()), "")
+            if direction in {"R", "AL"}:
+                right.append(n)
+        if right:
+            if len(right) != 1 or left:
+                return ""
+            label, = right
+            lx, ly, _, lh = label.rel_bbox
+            for other in controls:
+                if other is node or other is label or not other.visible:
+                    continue
+                ox, oy, ow, oh = other.rel_bbox
+                if ox < lx and ox + ow > x+w and max(y, ly, oy) < min(y+h, ly+lh, oy+oh):
+                    return ""
+            return clean(label)
     row_number = ""
     if left:
         closest = max(left, key=lambda n: n.rel_bbox[0] + n.rel_bbox[2])
@@ -1796,7 +1951,7 @@ def _pair_neighbor_label(node: DesktopControlNode, controls: List[DesktopControl
     controls = [n.container if isinstance(n, NativeComboEdit) else n for n in controls]
     cls = control_kind(node.class_name)
     if node.evidence_role == "environment":
-        return "测试场景"
+        return "窗口切换选项（只读）"
     if cls in _DESKTOP_INPUT_CLASSES and cls.startswith("uia:"):
         return node.text.strip()
     button = _classify_win32_button_style(node.win_style) if cls == "button" else None
@@ -1838,6 +1993,12 @@ def _pair_neighbor_label(node: DesktopControlNode, controls: List[DesktopControl
         if not raw or len(raw) > 64 or help_caption(raw):
             continue
         lx, ly, lw, lh = cand.rel_bbox
+        if any(other.visible and other.parent_id == node.parent_id
+               and "sysdatetimepick32" in other.class_name.casefold().split(".")
+               and ly <= other.center_rel()[1] < ey and other.rel_bbox[1] < ey
+               and other.rel_bbox[0] <= ecx <= other.rel_bbox[0] + other.rel_bbox[2]
+               for other in controls):
+            continue
         lcx = lx + lw / 2.0
         lcy = ly + lh / 2.0
         l_right = lx + lw
@@ -1871,6 +2032,8 @@ def _pair_neighbor_label(node: DesktopControlNode, controls: List[DesktopControl
 def is_input_candidate(node: DesktopControlNode) -> bool:
     """Classify the same inputs for discovery, label planning and field resolution."""
     kind = control_kind(node.class_name)
+    if re.match(r"^windowsforms\d+\.window\.", kind):
+        return False  # Native container, even when its dimensions resemble an edit.
     if kind in _DESKTOP_INPUT_CLASSES:
         return True
     # Blank owner-drawn buttons can have the dimensions of an edit. Never
@@ -1990,10 +2153,15 @@ def inspect_desktop_window_to_profile(
             ctrl_type: Literal["Edit", "ComboBox"] = (
                 "ComboBox" if cls_low in _DESKTOP_COMBOBOX_CLASSES else "Edit"
             )
+            options = []
+            if cls_low == "combobox" and paired and isinstance(be, Win32DesktopBackend):
+                from .desktop_combo import selection_options
+                options = selection_options(be, hwnd, node)
             specs.append(
                 DesktopControlSpec(
                     field_key=key,
                     control_type=ctrl_type,
+                    options=options,
                     automation_id=node.control_id,
                     control_name=paired or f"field_{edit_idx}",
                     class_name=node.class_name,
@@ -2030,6 +2198,13 @@ def list_visible_desktop_windows(backend: Optional[Win32DesktopBackend] = None) 
     return be.list_visible_windows()
 
 
+def preview_target(backend, pattern):
+    hwnd, title, rect = backend.find_window(pattern)
+    lease = desktop_target.WindowLease(backend, pattern, hwnd, backend.window_process_id(hwnd), title)
+    lease.check()
+    return lease, rect
+
+
 def capture_desktop_window_preview(
     title_regex: str,
     *,
@@ -2041,9 +2216,20 @@ def capture_desktop_window_preview(
 
     dpi_scale = ensure_windows_dpi_awareness()
     be = backend or Win32DesktopBackend()
-    hwnd, win_title, win_rect = be.find_window(title_regex)
+    if isinstance(be, Win32DesktopBackend):
+        lease, win_rect = preview_target(be, title_regex)
+        hwnd, win_title = lease.hwnd, lease.title
+    else:
+        lease = None
+        hwnd, win_title, win_rect = be.find_window(title_regex)
     controls, uia_added = inspect_controls_hybrid(be, hwnd, win_rect)
+    if lease:
+        lease.check()
     png_bytes, captured_rect = be.capture_window_png(hwnd)
+    if lease:
+        lease.check()
+        if captured_rect != win_rect:
+            raise desktop_target.WindowRefused("WINDOW_CHANGED", "窗口范围在采集期间发生变化。")
     effective_rect = captured_rect or win_rect
     img_w, img_h = int(effective_rect[2]), int(effective_rect[3])
     if png_bytes:
@@ -2054,7 +2240,7 @@ def capture_desktop_window_preview(
         try:
             ocr_words = extract_ocr_words_from_png(png_bytes)
         except Exception as exc:
-            logger.debug("OCR extraction skipped in capture_desktop_window_preview: %s", exc)
+            logger.debug("Preview OCR unavailable")
     hints = _build_ocr_label_nodes(ocr_words)
     twin = DesktopSnapshotTwin()
     snap = twin.capture_frozen_twin(
@@ -2083,6 +2269,10 @@ def capture_desktop_window_preview(
         and not (c.class_name.lower() == "button" and (c.win_style & 0x0F) == 0x07)
         and not _is_lazarus_container_node(c, controls)
     ]
+    if lease:
+        lease.check()
+        if be._window_rect(hwnd) != win_rect:
+            raise desktop_target.WindowRefused("WINDOW_CHANGED", "窗口范围在采集期间发生变化。")
     disabled_skipped = int(getattr(be, "last_disabled_skipped", 0))
     return {
         "hwnd": int(hwnd),

@@ -1,8 +1,10 @@
 import React,{useState} from "react";
 import type {Assist,Box,VisionMode} from "../lib/noCode";
 import {Confirm,translate,type Props} from "./NoCodeParts";
+import {diagnosticText} from "../lib/desktopDiagnostic";
+import {WindowsVisionReview} from "./WindowsVisionReview";
 
-type VisionProps=Props & {assist?:Assist;disabled:string[];choose:(index:number)=>void};
+type VisionProps=Props & {desktop?:boolean;assist?:Assist;disabled:string[];choose:(index:number)=>void};
 
 function validBox(box:Box|undefined):box is Box {
   if (!Array.isArray(box) || box.length!==4 || !box.every(Number.isFinite))return false;
@@ -16,7 +18,7 @@ function position([x,y,w,h]:Box) {
 
 // Only the index of a detected, eligible control can be selected. Coordinates
 // and vision output are never used in a recording or execution request.
-export function Vision({state,lang,send,assist,disabled,choose}:VisionProps) {
+export function Vision({state,lang,send,assist,disabled,choose,desktop}:VisionProps) {
   const t=translate(lang);
   const [approved,setApproved]=useState(false);
   const [marked,setMarked]=useState(-1);
@@ -61,7 +63,7 @@ export function Vision({state,lang,send,assist,disabled,choose}:VisionProps) {
     {assist && <div role="status" data-testid="nc-vision-result" data-source={assist.source} data-model-status={modelStatus}>
       {modelStatus==="unused" ? <p className="nc-warning">{t("已尝试调用本机模型，没有可采纳的建议。请手动核对下方项目。",
         "Local model requested. No suggestions were accepted. Check the controls manually.")}</p> :
-        !available ? <p className="nc-warning">{t("本机识别服务不可用，请手动对照下方已识别项目。",
+        !available ? <p className="nc-warning">{diagnosticText(assist.diagnostic,lang) || t("本机识别服务不可用，请手动对照下方已识别项目。",
           "Local recognition unavailable. Check the detected items below manually.")}{assist.note==="Offline" && " · Offline"}</p> :
           <p>{assist.source==="ocr"?t("本机 OCR 定位","Local OCR"):assist.source==="locate"?
             t("本机控件定位","Local control locations"):t("本机模型建议","Local model suggestions")}</p>}
@@ -105,5 +107,7 @@ export function Vision({state,lang,send,assist,disabled,choose}:VisionProps) {
       </> : (!image || !pins.length) && modelStatus!=="unused" &&
           <p>{t("没有可用的对应项目，请手动核对。","No available match. Check manually.")}</p>}
     </>}
+    {desktop && state.stage==="teach" && <WindowsVisionReview lang={lang}
+      target={{mode:"A",app:state.app,rev:state.rev}} teaching={{controls:state.controls,disabled,choose}}/>}
   </div>;
 }

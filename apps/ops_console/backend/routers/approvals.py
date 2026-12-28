@@ -109,6 +109,11 @@ async def _resume_desktop(rec: Any, payload: dict) -> dict:
     await configure_desktop_threshold(agent)
     agent.approval = (_api().CHECKPOINTER, rec)
     agent.standalone_steps = rec.payload.get("standalone_steps") is True
+    agent.auto_save = rec.payload.get("auto_save") is True
+    agent.save_with_receipt = rec.payload.get("save_with_receipt") is True
+    agent.dismiss_save_notice = agent.auto_save and rec.payload.get("dismiss_save_notice") is True
+    # Never infer a new plan or grant new remote consent when resuming a signed request.
+    agent.desktop_model = None
     agent.plan_context = rec.payload.get("workflow_plan")
     from packages.swarm_agents.runtime import Run
     from uuid import uuid4
@@ -132,7 +137,7 @@ async def _resume_desktop(rec: Any, payload: dict) -> dict:
     exec_result = d_res.to_dict()
     exec_result.pop("approval_context", None)
     exec_result.update(idempotency_key=f"DSK-{d_res.run_id}",
-                       save_verified=d_res.status == "COMPLETED",
+                       save_verified=d_res.status in {"COMPLETED","SAVED"},
                        business_id=exec_result.get("business_id") or payload.get("business_id") or business_id(payload.get("params") or {}))
     exec_result.update(root_run_id=rec.run_id, interrupt_id=rec.interrupt_id, decision="APPROVED")
     await asyncio.to_thread(
@@ -153,6 +158,9 @@ async def _resume_desktop(rec: Any, payload: dict) -> dict:
             "menu_command_executed": exec_result.get("menu_command_executed", ""),
             "fields_updated": exec_result.get("fields_updated", {}),
             "field_observations": exec_result.get("field_observations", []),
+            "save_attempted": exec_result.get("save_attempted",False),
+            "review_action_id": exec_result.get("review_action_id",""),
+            "review_unread": exec_result.get("review_unread",[]),
             "status": d_res.status,
             "summary": f"[HITL Approved] {d_res.message}",
             "goal": str(payload.get("goal") or ""),

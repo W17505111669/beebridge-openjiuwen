@@ -208,7 +208,13 @@ def combo_index(backend, node, value: str) -> int:
         return -1
     target=wintypes.HWND(int(node.control_id))
     text=ctypes.create_unicode_buffer(value)
-    return int(backend._send_message(target,0x0158,-1,ctypes.addressof(text)))  # CB_FINDSTRINGEXACT
+    index = int(backend._send_message(target,0x0158,-1,ctypes.addressof(text)))  # CB_FINDSTRINGEXACT
+    if index < 0:
+        return -1
+    # Search again from the first result. A unique hit wraps to the same index.
+    # Do not choose arbitrarily between equal or case-equivalent entries.
+    next_index = int(backend._send_message(target,0x0158,index,ctypes.addressof(text)))
+    return index if index == next_index else -1
 
 
 def invalid_choices(backend, bindings, values):

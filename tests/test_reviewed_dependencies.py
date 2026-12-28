@@ -8,10 +8,26 @@ from packages.openjiuwen_legacy_mcp import desktop_fields, desktop_outcome
 from packages.openjiuwen_legacy_mcp.desktop_adapter import DesktopControlNode as Node
 from packages.openjiuwen_legacy_mcp.desktop_target import WindowRefused
 from test_desktop_hold import agent
+from packages.openjiuwen_legacy_mcp.desktop_dependencies import Field
+
+
+EMPLOYEE = (
+    Field("调入部门", "combo", ("研发中心", "质检部", "生产一部")),
+    Field("姓名"), Field("工作模式", "radio", ("驻场", "混合", "远程")),
+    Field("员工编号"), Field("领用设备", "check"), Field("生效日期"),
+    Field("资产编号", when=("领用设备", "true")), Field("开通门禁", "check"),
+    Field("门禁区域", "combo", ("研发区", "工厂区", "全园区"), ("开通门禁", "true")),
+    Field("调动说明", "memo"), Field("来源", "readonly"),
+)
+TRANSFER = (
+    Field("单据编号"), Field("支付渠道", "combo", ("银行", "电子券", "线下")), Field("对方单位"),
+    Field("银行流水", when=("支付渠道", "银行")), Field("券编号", when=("支付渠道", "电子券")),
+    Field("金额"),
+)
 
 
 def test_missing_or_unrelated_never_inherits_permission():
-    layout = deps.TRANSFER
+    layout = TRANSFER
     base = {"单据编号":"X", "支付渠道":"银行", "对方单位":"样例", "金额":"24.00"}
     for extra in ({},{"银行流水":""},{"券编号":"wrong"},{"银行流水":"1","附加费":"2"},
                   {"银行流水":"1","券编号":"3"},{"银行流水":"1","支付渠道":"BANK"}):
@@ -24,11 +40,11 @@ def test_missing_or_unrelated_never_inherits_permission():
 def test_two_separate_approved_reveals(first,second):
     old = {"调入部门":"","姓名":"","工作模式":"驻场","员工编号":"","领用设备":"false",
            "生效日期":"","开通门禁":"false","调动说明":"","来源":"调配中心"}
-    one = deps.next_values(deps.EMPLOYEE,old,first,"true")
+    one = deps.next_values(EMPLOYEE,old,first,"true")
     assert len(one) == len(old)+1
-    two = deps.next_values(deps.EMPLOYEE,one,second,"true")
+    two = deps.next_values(EMPLOYEE,one,second,"true")
     assert two == old | {"开通门禁":"true","领用设备":"true","资产编号":"","门禁区域":""}
-    assert deps.next_values(deps.EMPLOYEE,two,"工作模式","混合")==two | {"工作模式":"混合"}
+    assert deps.next_values(EMPLOYEE,two,"工作模式","混合")==two | {"工作模式":"混合"}
     assert old["工作模式"]=="驻场" and "资产编号" not in old
 
 
@@ -37,13 +53,13 @@ def test_invalid_future_combo_is_rejected_before_reveal(value):
     request = {"调入部门":"生产一部","姓名":"样例","工作模式":"混合","员工编号":"004","领用设备":True,
                "生效日期":"2026-12-23","开通门禁":True,"调动说明":"练习","资产编号":"LT","门禁区域":value}
     with pytest.raises(WindowRefused):
-        deps.validate_request(deps.EMPLOYEE,request)
+        deps.validate_request(EMPLOYEE,request)
 
 
 def test_hiding_provided_or_old_inputs_is_not_allowed():
     old = {"单据编号":"","支付渠道":"银行","对方单位":"","金额":"","银行流水":"0001"}
     with pytest.raises(WindowRefused):
-        deps.next_values(deps.TRANSFER,old,"支付渠道","电子券")
+        deps.next_values(TRANSFER,old,"支付渠道","电子券")
 
 
 def test_only_approved_environments_can_rebind():
@@ -145,6 +161,9 @@ async def test_whole_document_is_rechecked_before_each_effect(agent,monkeypatch,
     window=agent.backend
     monkeypatch.setattr(window,"inspect_controls",ui.inspect)
     monkeypatch.setattr(window,"_send_message",ui.send,raising=False)
+    # The synthetic window has no Windows lease. Its changing catalog is the
+    # provider input, while plan binding and option drift checks stay real.
+    monkeypatch.setattr(deps,"_catalog",lambda _form, _node:tuple(ui.options))
     monkeypatch.setattr(desktop_fields,"set_combo",ui.change)
     monkeypatch.setattr(desktop_fields,"combo_index",
                         lambda _,n,s:ui.options.index(s) if s in ui.options else -1)

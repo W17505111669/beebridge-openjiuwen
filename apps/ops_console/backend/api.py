@@ -348,6 +348,11 @@ _ROUTER_MODULES: tuple[Any, ...] = (telemetry, approvals, desktop, desktop_bindi
 for _router_mod in _ROUTER_MODULES:
     app.include_router(_router_mod.router)
 
+if os.getenv("BEEBRIDGE_WINDOWS_VISION") == "1":
+    import sys
+    from apps.ops_console.backend.routers.windows_vision import installed_router
+    app.include_router(installed_router(sys.modules[__name__]))
+
 # Only a read-only availability hint is served on the general console.
 @app.get("/api/nocode", dependencies=[Depends(require_console_auth)])
 async def nocode_availability():

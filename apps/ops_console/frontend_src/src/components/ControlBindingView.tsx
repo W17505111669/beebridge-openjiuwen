@@ -13,6 +13,8 @@ import type { DesktopAppProfile, Lang } from "../types";
 import { BindingMap } from "./BindingMap";
 import { BindingComparison, BindingForm, BindingHistory } from "./BindingForms";
 import { WorkspaceDialog } from "./WorkspaceDialog";
+import { WindowsVisionReview } from "./WindowsVisionReview";
+import { validVisionInstance } from "../lib/windowsVision";
 import "./controlBinding.css";
 
 type Props = {lang: Lang; profile?: DesktopAppProfile; disabled?: boolean; onOpen?: () => void};
@@ -235,6 +237,10 @@ function ControlBindingView({lang, profile, title, close}: Props & {title: strin
             <BindingHistory lang={lang} items={items} check={check}/>
           </> : snapshot && review && <>
             {showMap && <>
+              {target && !busy && !historyOnly && !historyError && validVisionInstance(snapshot.vision_instance) &&
+                <WindowsVisionReview lang={lang} mapping={snapshot.controls}
+                  target={{mode:"B2",profile_id:target.profile_id,title_regex:target.title_regex,
+                    fingerprint:snapshot.fingerprint,vision_instance:snapshot.vision_instance}}/>}
               {!!snapshot.reasons.length && <div className="cb-warning">
                 {snapshot.reasons.map((reason,i) => <p key={i}>{bindingReason(reason,lang)}</p>)}
               </div>}

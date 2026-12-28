@@ -114,6 +114,67 @@ def _fields(desk):
     return {f["label"]: f for f in desk.driver.scan()["controls"]}
 
 
+@pytest.mark.parametrize("source",["rich","value","document"])
+def test_external_capture_rejects_unlisted_prefilled_child_before_paint(desk,source):
+    ui=desk.driver._ui
+    root=ui.auto.ControlFromHandle(1)
+    child=Node("DocumentControl" if source=="document" else "EditControl","Address",(130,300,460,330),
+               4 if source=="rich" else 0,"extra")
+    root.add(child)
+    if source=="rich":
+        original=ui.gui.GetWindowRect
+        ui.gui.GetWindowRect=lambda h: (130,300,460,330) if h==4 else original(h)
+        ui.gui.EnumChildWindows=lambda h,cb,data:[cb(i,data) for i in (2,3,4)]
+        ui.gui.GetClassName=lambda h:"RichEdit20W" if h==4 else "WindowsForms10.Window.8.app.0.host"
+        ui._send=lambda *args:0
+        ui._read=lambda hwnd:"Example Road"
+    if source=="value":
+        child.patterns[native._VALUE]=SimpleNamespace(Value="Example Road")
+    desk.driver.scan()
+    ui.paint=lambda *args:pytest.fail("inadmissible content must stop before rendering")
+    with pytest.raises(ValueError):
+        desk.driver.capture_blank()
+
+
+def test_nonempty_title_is_admitted_only_if_it_matches_and_is_masked(desk):
+    from io import BytesIO
+    from PIL import Image
+    ui=desk.driver._ui
+    bar=Node("TitleBarControl","",(100,50,600,90))
+    ui.auto.ControlFromHandle(1).add(bar)
+    bar.patterns[native._VALUE]=SimpleNamespace(Value="Example")
+    def paint(*args):
+        output=BytesIO()
+        Image.new("RGB",(500,400),"blue").save(output,"PNG")
+        return output.getvalue()
+    ui.paint=paint
+    desk.driver.scan()
+    png=desk.driver.capture_blank()
+    masked=Image.open(BytesIO(png))
+    assert masked.getpixel((90,39))!=(0,0,255) and masked.getpixel((90,66))==(0,0,255)
+    bar.patterns[native._VALUE].Value="Another target"
+    with pytest.raises(ValueError):
+        desk.driver.capture_blank()
+
+
+def test_external_blank_grid_can_have_an_aggregate_header_but_not_a_data_value(desk):
+    from test_win_register_grid import _register
+    _register(desk)
+    desk.rows[-1].patterns[native._LEGACY].Value="(null);(null)"
+    top=desk.grid.children[0]
+    top.patterns[native._LEGACY]=SimpleNamespace(Role=28,Value="Item;Quantity")
+    desk.driver._ui.paint=lambda *args:b"verified synthetic image"
+    desk.driver.scan()
+    assert desk.driver.capture_blank()==b"verified synthetic image"
+    top.patterns[native._LEGACY].Value=top.Name
+    desk.driver.scan()
+    assert desk.driver.capture_blank()==b"verified synthetic image"
+    top.patterns[native._LEGACY].Value="Item;Hidden data"
+    desk.driver.scan()
+    with pytest.raises(ValueError):
+        desk.driver.capture_blank()
+
+
 def test_fixed_empty_details_are_independent_controls_with_cell_metadata_and_geometry(desk):
     screen = desk.driver.scan()
     assert not screen["tables"]

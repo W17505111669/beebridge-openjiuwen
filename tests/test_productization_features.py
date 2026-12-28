@@ -191,7 +191,8 @@ def test_settings_test_llm_connectivity_and_secret_scrubbing(
         },
     )
     assert ok_res.status_code == 200
-    assert ok_res.json()["ok"] is True
+    # A 200 response without a model answer cannot pass a capability probe.
+    assert ok_res.json()["ok"] is False
     assert secret_key not in ok_res.text
 
     _FakeAsyncClient.next_status = 401

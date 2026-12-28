@@ -3,10 +3,12 @@ export type Target={id:string;label:string;kind:"text"|"select"|"check"|"button"
 export type Box=[x:number,y:number,w:number,h:number];
 type Cell={row:number;column:number;header:string};
 export type Control=Target & {value:string;enabled:boolean;box?:Box;cell?:Cell};
-export type Table={id:string;label:string;headers:string[];rows:string[][];complete:boolean};
-export type Step=Target & {name:string;role:"field"|"open"|"save";cell?:Cell};
+export type Table={id:string;label:string;headers:string[];rows:string[][];complete:boolean;source?:string};
+export type Step=Target & {name:string;role:"field"|"open"|"save";cell?:Cell;cua?:true};
+type CuaTrace={action_id:string;control:string;tools:("click"|"type_text")[];verified:boolean};
 export type VisionMode="ocr"|"model"|"locate";
 export type Assist={
+  diagnostic?:unknown;
   image:string;source:VisionMode|"unavailable";note:string;
   model?:string;caption?:string;modelCalled?:boolean;elapsedMs?:number;
   boxes:{text:string;x:number;y:number;w:number;h:number}[];
@@ -17,13 +19,23 @@ export type Values=Record<string,string>;
 export type Decision={reference:string;values:Values;status:string;reason:string};
 export type Preview={token:string;rows:Decision[];expires:number};
 export type Result=Decision & {
+  verification_scope?:string;unread?:string[];
   verified:boolean;readback:Values;action_id:string;audit_sha256:string;run_id:string;
 };
 type Mapping={table:string;columns:number[];reference:number};
 type Evidence={proof:string;mode:"rows"|"record";lines:number};
 export type Proposal=Mapping & Evidence;
 type Adapter=Evidence & {verified:boolean;checks:number};
+type Completion={
+  can_save:boolean;blockers:string[];missing:string[];omitted:number;mismatches:string[];verified:number;
+  save_id:string;lookup_id:string;columns:number[];sources:string[];
+};
 export type Session={
+  diagnostic?:unknown;
+  private_input?:boolean;cua_trace?:CuaTrace[];
+  completion?:Completion;
+  ledger_route?:{label:string;checked:boolean;table_count:number};
+  teaching_save?:{dispatched:boolean;observed:boolean;persisted:boolean;checks:number;reason:string};
   rev:string;app:string;version:string;stage:"teach"|"map"|"ready"|"blocked";title:string;
   steps:Step[];controls:Control[];tables:Table[];fields:Field[];table:string;history:Result[];note:string;
   proposal?:Proposal;adapter?:Adapter;
@@ -33,9 +45,10 @@ export type Edit={index:number;name:string};
 export type Command=
   | {action:"open";app:string;confirmed:true}
   | {action:"assist";mode:VisionMode;confirmed:true}
+  | {action:"lookup";id:string;confirmed:true;follow?:true}
   | {action:"scan"|"recheck"}
   | {action:"reset";confirmed:true}
-  | {action:"record";id:string;role:Step["role"];name:string;value:string;confirmed:true;blank?:true}
+  | {action:"record";id:string;role:Step["role"];name:string;value:string;confirmed:true;blank?:true;cua?:true}
   | {action:"edit";steps:Edit[]}
   | ({action:"publish";proposal?:string;confirmed:true} & Mapping)
   | {action:"preview";rows:Values[]}
@@ -49,6 +62,58 @@ export function isCell(cell?:Cell):cell is Cell {
 
 export function emptyCell(c:Control) {
   return isCell(c.cell) && c.value==="" && c.kind==="text";
+}
+
+// Only native session evidence can identify an action. Visual matches are advisory.
+export function teachingButton(state:Session,id?:string) {
+  if (typeof id!=="string" || !id.trim())return;
+  const matches=state.controls.filter(c=>c.id===id);
+  if (matches.length===1 && matches[0].kind==="button")return matches[0];
+}
+
+export function lookupControl(state:Session) {
+  if (state.private_input!==true || state.stage!=="teach" || state.steps.length || state.ledger_route ||
+      typeof state.rev!=="string" || !state.rev.trim())return;
+  const button=teachingButton(state,state.completion?.lookup_id);
+  if (button?.enabled===true && button.id!==state.completion?.save_id)return button;
+}
+
+export function mayRecordButton(state:Session,c:Control,role:"open"|"save") {
+  const {completion}=state;
+  if (state.stage!=="teach" || c.enabled!==true || c.kind!=="button" || (role!=="open" && role!=="save"))return false;
+  if (completion===undefined)return true;
+  if (!completion || c.id===completion.lookup_id)return false;
+  if (role==="open")return c.id!==completion.save_id;
+  return completion.can_save===true && c.id===completion.save_id && teachingButton(state,c.id)?.enabled===true;
+}
+
+// Filter obvious message areas and sensitive captions. The host applies the full policy on a fresh scan.
+const messageArea=/\b(?:messages?|status|notification|feedback|alerts?|output)\b|消息|提示栏|通知|状态栏|输出区/iu;
+const sensitive=/\p{C}|收款|支付|付款|银行|金额|密码|登录|授权|审批|账号|账户|验证码|密钥|password|credential|bank|payee|approval|payment|secret|account|passcode|token|otp|amount|currency|api.?key|passphrase|security.?code|\bpin\b/iu;
+export function canUseCua(state:Session,c:Control) {
+  const label=typeof c.label==="string" && c.label.normalize("NFKC").trim();
+  return state.private_input===true && state.stage==="teach" && typeof state.rev==="string" && !!state.rev.trim() &&
+    c.enabled===true && c.kind==="text" && c.value==="" && c.cell===undefined &&
+    typeof c.id==="string" && !!c.id.trim() && !!label && !messageArea.test(label) && !sensitive.test(label) &&
+    state.controls.includes(c) && state.controls.filter(v=>v.id===c.id).length===1 &&
+    !state.steps.some(s=>s.id===c.id) && state.steps.length<11 && state.steps.filter(s=>s.role==="field").length<10;
+}
+
+export function validCuaText(name:string,value:string) {
+  const clean=(s:string,max:number)=>typeof s==="string" && !!s && s===s.trim() && [...s].length<=max &&
+    !/^[=+@-]|[\p{C}\p{Z}]/u.test(s.replaceAll(" ",""));
+  return clean(name,40) && clean(value,120);
+}
+
+// A completed control input does not verify a save or replace a receipt.
+export function lastCuaTrace(state:Session) {
+  const trace=Array.isArray(state.cua_trace) && state.cua_trace.at(-1);
+  if (!trace || typeof trace.action_id!=="string" || !trace.action_id.trim() ||
+      typeof trace.control!=="string" || !trace.control.trim() || typeof trace.verified!=="boolean")return;
+  const {tools,verified}=trace;
+  if (!Array.isArray(tools) || tools.length>2 || (tools.length>0 && tools[0]!=="click") ||
+      (tools.length===2 && tools[1]!=="type_text") || (verified && tools.length!==2))return;
+  return {verified,click:tools.length>0?1:0,type_text:tools.length===2?1:0};
 }
 
 function validEvidence(value:Evidence) {
@@ -173,10 +238,36 @@ function adapterAgrees(s:Session) {
   });
 }
 
+function notDispatched(row:Result) {
+  return row.status==="STOPPED" && row.reason==="STOPPED" && row.verified===false &&
+    row.action_id==="" && row.run_id==="" && row.audit_sha256==="" &&
+    row.readback && typeof row.readback==="object" && !Array.isArray(row.readback) &&
+    Object.keys(row.readback).length===0;
+}
+
 export function unresolved(s:Session,results:Result[]=[]) {
   return s.stage==="blocked" || (s.stage==="ready" && !adapterAgrees(s)) ||
     s.history.some(r=>safeStatus(s.fields,r)!=="VERIFIED") ||
-    results.some(r=>!["VERIFIED","DUPLICATE","EXISTING"].includes(safeStatus(s.fields,r)));
+    results.some(r=>!notDispatched(r) && !["VERIFIED","DUPLICATE","EXISTING"].includes(safeStatus(s.fields,r)));
+}
+
+// A transport failure says nothing about the worker. An authenticated status
+// read can retire the original revision even when ledger checks remain blocked.
+export function executionComplete(rev:string,proof?:{catalog:Catalog}|{reply:Reply}) {
+  if (!proof) return false;
+  if ("catalog" in proof) {
+    const {catalog}=proof;
+    if (catalog?.enabled!==true || !Array.isArray(catalog.apps)) return false;
+    if (catalog.state===null) return true;
+  }
+  const next="catalog" in proof ? proof.catalog.state : proof.reply.state;
+  if (typeof next?.rev!=="string" || !next.rev.trim() || next.rev===rev ||
+      typeof next.app!=="string" || !next.app || !["teach","map","ready","blocked"].includes(next.stage) ||
+      ![next.history,next.steps,next.fields,next.controls,next.tables].every(Array.isArray)) return false;
+  if ("catalog" in proof) return true;
+  const {results}=proof.reply;
+  return next.stage==="ready" && Array.isArray(results) && results.length>0 && !unresolved(next) &&
+    results.every(row=>["VERIFIED","STOPPED","DUPLICATE","EXISTING"].includes(safeStatus(next.fields,row)));
 }
 
 export function maySubmit(s:Session,p:Preview,rows:Values[]) {
@@ -249,10 +340,13 @@ function csvCell(value:string) {
 }
 
 export function resultsCSV(fields:Field[],results:Result[]) {
+  const limited=results.some(r=>r.verification_scope==="BUSINESS_FIELDS_ONLY");
   return "\uFEFF"+[
     ["reference","status","reason","run_id","action_id","audit_sha256",
+      ...(limited?["verification_scope","unread_columns"]:[]),
       ...fields.flatMap(f=>["input."+f.name,"readback."+f.name])],
     ...results.map(r=>[r.reference,safeStatus(fields,r),r.reason,r.run_id,r.action_id,r.audit_sha256,
+      ...(limited?[r.verification_scope??"",r.unread?.join(" | ")??""]:[]),
       ...fields.flatMap(f=>[r.values?.[f.name]??"",r.readback?.[f.name]??""])])
   ].map(row=>row.map(csvCell).join(",")).join("\r\n");
 }

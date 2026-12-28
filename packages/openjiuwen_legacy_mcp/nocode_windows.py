@@ -12,6 +12,7 @@ import win32file as wf
 from contextlib import contextmanager
 import pywintypes
 from .nocode_grid import NATIVE_POLICY, accessibility_config
+from . import desktop_diagnostics as diagnostics
 
 
 def require(value):
@@ -47,7 +48,11 @@ def check_token(proc):
             buf=c.create_string_buffer(16384)
             ok(adv.GetTokenInformation(h,kind,buf,len(buf),c.byref(D())))
             proof[key]=D.from_buffer(buf).value
-        require(proof=={"container":1,"capabilities":0}),proof
+        verified = proof == {"container":1,"capabilities":0}
+        diagnostics.record(permission_verified=verified)
+        if not verified:
+            diagnostics.stopped("ADMISSION_FAILED")
+        require(verified)
         return proof
     finally:kernel.CloseHandle(h)
 
@@ -81,10 +86,16 @@ def launch(folder,tag,desktop,path,expected):
     require(desktop.startswith("BeeStudio_") and len(desktop)==42)
     require(folder.resolve()==folder and path.resolve(strict=True)==path and path.suffix.lower()==".exe")
     name=profilename(desktop,tag)
-    require(sha256(path.read_bytes()).hexdigest()==expected)
+    version = sha256(path.read_bytes()).hexdigest()
+    if version != expected:
+        diagnostics.stopped("ADMISSION_FAILED")
+    require(version == expected)
+    diagnostics.record(program_version_sha256=version)
     sid=P()
     hr=envlib.CreateAppContainerProfile(W(name),W(name),W("BeeBridge offline workspace"),None,0,c.byref(sid))
-    if hr:raise OSError("Cannot create isolated profile")
+    if hr:
+        diagnostics.stopped("ADMISSION_FAILED")
+        raise OSError("Cannot create isolated profile")
     try:
         string=W()
         ok(adv.ConvertSidToStringSidW(sid,c.byref(string)))
@@ -180,7 +191,14 @@ def _start(folder,desktop,label,sid,dest,work,exe,expected,config):
     try:
         ok(kernel.UpdateProcThreadAttribute(attrs,0,SIZE(0x20009),c.byref(caps),SIZE(c.sizeof(caps)),None,None))
         flags=0x80000|0x400|0x4 # extended startup, Unicode environment, suspended until confinement verified
-        ok(kernel.CreateProcessW(W(str(exe)),cmd,None,None,0,flags,block,W(str(work)),c.byref(si),c.byref(pi)))
+        started = time.monotonic()
+        created = kernel.CreateProcessW(W(str(exe)),cmd,None,None,0,flags,block,W(str(work)),c.byref(si),c.byref(pi))
+        if not created:
+            failure = c.WinError(c.get_last_error())
+            diagnostics.record(process_created=False, process_create_ms=round((time.monotonic()-started)*1000))
+            diagnostics.stopped("PROCESS_CREATE_FAILED")
+            raise failure
+        diagnostics.record(process_created=True, process_create_ms=round((time.monotonic()-started)*1000))
         hp=pywintypes.HANDLE(pi.proc)
         ht=pywintypes.HANDLE(pi.thread)
         try:

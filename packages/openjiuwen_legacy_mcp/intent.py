@@ -9,7 +9,7 @@ def identity(tenant: str, target: str, action: str, business_id: str) -> tuple[s
     key = tuple(x.strip() for x in (tenant, target, action, business_id))
     if not all(key):
         raise ValueError("缺少账套、目标、动作或业务单号")
-    if key[1].startswith("desktop:") and key[2].startswith("EXECUTE"):
+    if key[1].startswith("desktop:") and (key[2].startswith("EXECUTE") or key[2]=="OPEN_FORM"):
         # Windows profile names are case-insensitive. Never fold the document or continuation ID.
         return key[0], key[1].casefold(), key[2], key[3]
     return key

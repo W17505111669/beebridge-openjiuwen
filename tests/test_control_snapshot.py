@@ -173,34 +173,43 @@ def test_orientation_and_ambiguity_are_shared_without_values(agent, monkeypatch)
         form(agent, nodes)
 
 
-@pytest.mark.parametrize("condition", ["ok", "binary", "option", "parent", "duplicate", "not_list", "selection"])
+@pytest.mark.parametrize("condition", [
+    "ok", "parent", "duplicate", "not_list", "empty", "hidden", "disabled", "no_business_editor",
+])
 def test_scene_has_only_a_monitored_role(agent, monkeypatch, condition):
-    from packages.openjiuwen_legacy_mcp.control_snapshot import annotate_reviewed, describe_controls
+    from packages.openjiuwen_legacy_mcp.control_snapshot import annotate_selectors, describe_controls
+
     nodes = scene()
+    nodes[1].screen_bbox = (200, 60, 180, 24)
+    nodes[3].screen_bbox = (200, 110, 180, 24)
     if condition == "parent":
         nodes[0].parent_id = "777"
     if condition == "duplicate":
         nodes.append(replace(nodes[1], control_id="9"))
     if condition == "not_list":
         nodes[1].win_style = 2
-    if condition == "selection":
-        nodes[1].text = "付款金额"
-    options = SCENES[:-1] + ("付款账户",) if condition == "option" else SCENES
-    annotate_reviewed(nodes, 1, "bad" if condition == "binary" else BUILD, lambda n: options)
+    if condition == "empty":
+        nodes[1].text = ""
+    if condition == "hidden":
+        nodes[1].visible = False
+    if condition == "disabled":
+        nodes[1].enabled = False
+    if condition == "no_business_editor":
+        nodes[3].read_only = True
+    annotate_selectors(nodes, 1)
     if condition != "ok":
-        with pytest.raises(WindowRefused):
-            form(agent, nodes)
+        assert nodes[1].evidence_role != "environment"
         return
     monkeypatch.setattr(agent.backend, "inspect_controls", lambda _: nodes)
-    profile = adapter.inspect_desktop_window_to_profile("Demo", backend=agent.backend,
-        ocr_words=[{"text": "测這场景", "rel_bbox": [.73, .156, .07, .03]}])
+    profile = adapter.inspect_desktop_window_to_profile("Demo", backend=agent.backend)
+    label = "窗口切换选项（只读）"
     assert [(c.control_name, c.action) for c in profile.controls] == [
-        ("测试场景", "read_text"), ("供应商", "set_text")]
+        (label, "read_text"), ("供应商", "set_text")]
     row = describe_controls(nodes)[1]
-    assert row["role"] == "environment" and row["read_only"] and row["label"] == "测试场景"
-    assert not desktop_fields.resolve(agent, nodes, {"测试场景": SCENES[1]})[0]
+    assert row["role"] == "environment" and row["read_only"] and row["label"] == label
+    assert not desktop_fields.resolve(agent, nodes, {label: SCENES[1]})[0]
     actual = form(agent, nodes)
-    assert actual.labels["3"] == "测试场景" and actual.matches(nodes)
+    assert actual.labels["3"] == label and actual.matches(nodes)
     nodes[1].text = SCENES[1]
     assert not actual.matches(nodes)
 
@@ -218,30 +227,29 @@ def contract():
 
 
 @pytest.mark.parametrize("change", [
-    "ok", "before_edit", "unapproved_build", "unspecified_status", "new_handle", "wrong_static",
+    "ok", "before_edit", "new_caption", "unspecified_status", "new_handle", "wrong_static",
     "other_source", "other_footer", "amount", "extra_input", "different_mode", "payment",
 ])
 def test_exact_editing_indicator_does_not_exempt_other_changes(agent, change):
-    from packages.openjiuwen_legacy_mcp.control_snapshot import annotate_reviewed
     nodes = contract()
+    if change == "payment":
+        nodes[2].text = "待提交   ·   终审通过后才会保存到本地账本"
+    doc = form(agent, nodes)
     if change == "wrong_static":
         nodes[2].native_id = "951"
     if change == "other_source":
         nodes[1].native_id = "1002"
     if change == "other_footer":
         nodes[3].parent_id = "32"
-    if change == "payment":
-        nodes[2].text = "待提交   ·   终审通过后才会保存到本地账本"
-    annotate_reviewed(nodes, 1, "bad" if change == "unapproved_build" else BUILD,
-                      lambda _: ("送货上门", "客户自提"))
-    doc = form(agent, nodes)
+    if change == "new_caption":
+        nodes[4].text = "删除"
     mode = "客户自提" if change == "different_mode" else "送货上门"
     edits = {"交付方式": mode}
     bindings, _ = desktop_fields.resolve(agent, nodes, edits)
     doc.project(bindings, edits, SimpleNamespace(page="基本信息", policy_values={}))
     if change != "before_edit":
         doc.edit(nodes[1], mode)
-        nodes[1].text = mode
+        nodes[1].text = "送货上门" if change == "different_mode" else mode
     nodes[2].text = "正在编辑，修改尚未保存"
     if change == "payment":
         nodes[2].text = "正在录入   ·   修改后需重新复核"

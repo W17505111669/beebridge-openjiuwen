@@ -488,7 +488,7 @@ export default function App() {
                 setSelectedKind(k);
                 setSelectedProfileId(pid);
               }}
-              onOpenApprovals={()=>approvals()}
+              onOpenApprovals={approvals}
               onOpenOrders={()=>openOrders()}
               onOpenOnboarding={(k) => setOnboardingKind(k)}
               onOpenSettings={() => setNav("settings")}

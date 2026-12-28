@@ -20,6 +20,13 @@ def norm(s):
     return " ".join(unicodedata.normalize("NFKC", s).casefold().split())
 
 
+def reference_label(label):
+    # Entity identifiers only. An arbitrary alias, price or quantity cannot match.
+    return bool(re.fullmatch(
+        r"(?:member|employee|staff|person|customer|student|record|ticket|order|item|product|asset|supplier)"
+        r" (?:number|id|code)|(?:会员|员工|学生|客户|记录|物料|订单|资产)编号",norm(label)))
+
+
 def risk(s):
     name = norm(s)
     # Stock quantity and unit price go through the amount policy below,
@@ -38,8 +45,25 @@ def valid(s, length=120):
             and not risk(s) and s[0] not in "=+@-")
 
 
+def translated_save(caption):
+    return bool(re.fullmatch(
+        r"(?:ذخیره|ثبت)(?: در (?:فهرست|دفترچه|لیست|سوابق|دفتر)(?: (?:تلفن|مخاطبین|آدرس))?)?"
+        r"|حفظ|تسجيل|שמור", caption))
+
+
 def button(label, role):
     caption = norm(label).strip(" &+…:：.›»✓✔💾")
+    if role=="page":
+        return caption in {"next page","下一页","下页"} and not risk(label)
+    if role=="lookup":
+        return not risk(label) and bool(re.fullmatch(
+            r"(?:view|show|list|browse|refresh) (?:all )?(?:records?|entries|history|register|ledger|details|list)"
+            r"|(?:查看|显示|刷新)(?:全部)?(?:记录|列表|明细|台账|历史)",caption))
+    if role not in ("save","open"):
+        return False
+    # Whole translated save phrases. No joining verbs or arbitrary suffixes.
+    if role=="save" and translated_save(caption):
+        return True
     # Whole, single verbs only. Translated prose or conjunctions still
     # require a human. The operator separately declares the action type.
     if role=="open" and caption in {
@@ -81,6 +105,9 @@ def identify(c, role, name, value):
     kind = c["kind"]
     if role=="field":
         need(kind in {"text","select","check"} and valid(name,40) and valid(value))
+        if kind=="text" and (c.get("contact_only") or re.fullmatch(
+                r"(?:(?:txt|textbox|label|lbl)[ _-]?)?e[- ]?mail(?:[ _]?address)?[ *:：]*(?:\[\d+\])?",norm(c["label"]))):
+            need(bool(re.fullmatch(r"[a-zA-Z0-9._-]{1,48}@example\.invalid",value)),"POLICY")
         need(norm(name) not in {"__proto__","prototype","constructor"})
         if kind=="select":
             need(c["options"].count(value)==1)
@@ -89,6 +116,9 @@ def identify(c, role, name, value):
     else:
         need(role in ("open","save") and kind=="button" and value==name=="" and button(c["label"],role),"POLICY")
     result=dict(id=c["id"], label=c["label"], kind=kind, options=c["options"], role=role,name=name)
+    if c.get("contact_only"):
+        need(c["contact_only"] is True and role=="field" and kind=="text","POLICY")
+        result["contact_only"]=True
     if "cell" in c:
         cell=c["cell"]
         need(kind=="text" and type(cell) is dict and set(cell)=={"row","column","header"} and
@@ -111,7 +141,17 @@ def validate(steps, sample, limit, tool):
     prices=[]
     for s in steps:
         value=sample[s["name"]] if s["role"]=="field" else ""
-        need(identify({**s,"enabled":True},s["role"],s["name"],value)=={k:v for k,v in s.items() if k!="shape"})
+        if "cua" in s:
+            need(s["cua"] is True and s["role"]=="field" and s["kind"]=="text" and
+                 "cell" not in s and tool.startswith("desktop.auto."),"POLICY")
+        if "commit_cua" in s:
+            need(s["commit_cua"] is True and s["role"]=="save" and s["kind"]=="button"
+                 and tool.startswith("desktop.auto."),"POLICY")
+        if "identifier_column" in s:
+            need(s.get("cua") is True and reference_label(s["label"]) and
+                 norm(s["identifier_column"])==norm(s["label"])==norm(s["name"])
+                 and type(value) is str and re.fullmatch(r"[0-9]{1,12}",value),"POLICY")
+        need(identify({**s,"enabled":True},s["role"],s["name"],value)=={k:v for k,v in s.items() if k not in ("shape","cua","commit_cua","identifier_column")})
         if not value:
             continue
         # Target captions still count after a user renames a field.
@@ -127,7 +167,8 @@ def validate(steps, sample, limit, tool):
             number=Decimal(value)
             # Treat an unlabelled number conservatively. A user alias cannot
             # lower the amount attributed to an original control.
-            amount+=number
+            if "identifier_column" not in s or monetary or count:
+                amount+=number
             if monetary:prices.append(number)
             if count:quantities.append(number)
     if prices and quantities:

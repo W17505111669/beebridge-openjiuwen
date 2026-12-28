@@ -1,9 +1,18 @@
 """Versioned desktop accessibility policy. No Windows imports or code loading."""
 import re
 import struct
+import unicodedata
 
 
-NATIVE_POLICY = "win-uia-grid-v1"
+NATIVE_POLICY = "win-uia-grid-v2"
+
+
+def declared_units(text):
+    """Shared non-converting grammar for caption association and ledger binding."""
+    text=" ".join(unicodedata.normalize("NFKC",text).casefold().split())
+    return set(re.findall(
+        r"(?<![a-z])(?:mg|kg|g|lb|lbs|oz|ml|cl|l|m|mm|km|cm|hr|usd|eur|jpy|gbp|cny|rmb|cad|aud|inr|hkd)(?![a-z])"
+        r"|[$€£¥₹%]|(?:毫克|千克|公斤|克|毫升|升|千米|厘米|毫米|米|美元|欧元|日元|人民币|元)(?=[)）\] :：]|$)",text))
 
 # Microsoft Learn, "What's new in accessibility in .NET Framework", through 4.8.
 # No user input, assembly binding, runtime activation or external configuration.

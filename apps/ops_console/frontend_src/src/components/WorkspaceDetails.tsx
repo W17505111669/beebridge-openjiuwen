@@ -1,13 +1,15 @@
 import React from "react";
 import { ROLE_LABELS, tr } from "../lib/i18n";
-import type { AppKind, DesktopAppProfile, FeedItem, Lang, OverviewData, TargetSystemProfile } from "../types";
+import { discoveryTarget, exactTitle } from "../lib/desktop";
+import type { AppKind, DesktopAppProfile, DesktopWindowInfo, FeedItem, Lang, OverviewData, TargetSystemProfile } from "../types";
 
-export function desktopRescanRequest(profile: DesktopAppProfile | null) {
+export function desktopRescanRequest(profile: DesktopAppProfile | null, selected?: DesktopWindowInfo) {
   if (!profile?.profile_id?.trim() || !profile.executable_name?.trim() || !profile.window_title_regex?.trim()) return null;
+  if (selected && (!selected.window_pin || !selected.title.trim() ||
+      selected.process_name.toLowerCase() !== profile.executable_name.toLowerCase())) return null;
   return {
     profile_id: profile.profile_id,
-    executable_name: profile.executable_name,
-    title_regex: profile.window_title_regex,
+    ...discoveryTarget(selected ? exactTitle(selected.title) : profile.window_title_regex, profile.executable_name, selected),
     save_profile: true,
     capture_preview: true,
   };

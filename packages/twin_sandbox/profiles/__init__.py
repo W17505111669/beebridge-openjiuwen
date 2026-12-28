@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import logging
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, List, Optional
 
 from packages.openjiuwen_legacy_mcp.intent import canonical_profile
 from packages.openjiuwen_legacy_mcp.schemas import DesktopAppProfile, TargetSystemProfile
+from packages.openjiuwen_legacy_mcp.storage_utils import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -199,6 +200,7 @@ def load_desktop_profile(
     extra_dir: Optional[Path] = None,
 ) -> DesktopAppProfile:
     """加载内置或运行时 Windows 桌面应用声明式 Profile（位于 profiles/desktop/）。"""
+    validate_desktop_profile_id(profile_id)
     if profile_id in _DESKTOP_CACHE:
         return _DESKTOP_CACHE[profile_id]
     search_dirs = [_DESKTOP_PROFILES_DIR]
@@ -211,12 +213,14 @@ def load_desktop_profile(
             path = directory / fname
             if path.exists():
                 prof = DesktopAppProfile.model_validate_json(path.read_text(encoding="utf-8"))
+                validate_desktop_profile_id(prof.profile_id)
                 _DESKTOP_CACHE[prof.profile_id] = prof
                 return prof
         for cand in sorted(directory.glob("*.json")):
             prof = DesktopAppProfile.model_validate_json(cand.read_text(encoding="utf-8"))
-            _DESKTOP_CACHE[prof.profile_id] = prof
             if prof.profile_id == profile_id:
+                validate_desktop_profile_id(prof.profile_id)
+                _DESKTOP_CACHE[prof.profile_id] = prof
                 return prof
     raise FileNotFoundError(f"DesktopAppProfile not found for {profile_id!r}")
 
@@ -233,12 +237,21 @@ def list_desktop_profiles(extra_dir: Optional[Path] = None) -> List[DesktopAppPr
         for path in sorted(directory.glob("*.json")):
             try:
                 prof = DesktopAppProfile.model_validate_json(path.read_text(encoding="utf-8"))
+                validate_desktop_profile_id(prof.profile_id)
                 merged[prof.profile_id] = prof
                 _DESKTOP_CACHE[prof.profile_id] = prof
             except Exception as exc:
                 logger.debug("Skipping invalid Desktop profile %s: %s", path, exc)
                 continue
     return sorted(merged.values(), key=lambda p: p.profile_id)
+
+
+def validate_desktop_profile_id(value: str) -> None:
+    """Accept one portable Windows filename stem, including existing Unicode names."""
+    if (not isinstance(value, str) or not value or len(value) > 200 or value != value.strip()
+            or value.startswith(".") or value.endswith(".") or not value.isprintable()
+            or any(c in '<>:"/\\|?*' for c in value) or PureWindowsPath(value + ".json").is_reserved()):
+        raise ValueError("Invalid desktop profile ID")
 
 
 def register_desktop_profile(
@@ -252,16 +265,20 @@ def register_desktop_profile(
         if isinstance(profile, DesktopAppProfile)
         else DesktopAppProfile.model_validate(profile)
     )
-    _DESKTOP_CACHE[prof.profile_id] = prof
+    validate_desktop_profile_id(prof.profile_id)
     if persist_dir is not None:
-        persist_dir.mkdir(parents=True, exist_ok=True)
-        fname = prof.profile_id.replace("-", "_") + ".json"
-        (persist_dir / fname).write_text(prof.model_dump_json(indent=2), encoding="utf-8")
+        directory = persist_dir.absolute()
+        dest = directory / (prof.profile_id.replace("-", "_") + ".json")
+        if directory.resolve() != directory or dest.resolve() != dest:
+            raise ValueError("Invalid desktop profile destination")
+        atomic_write_text(dest, prof.model_dump_json(indent=2))
+    _DESKTOP_CACHE[prof.profile_id] = prof
     return prof
 
 
 def delete_desktop_profile(profile_id: str, *, persist_dir: Path) -> bool:
     """删除运行期持久化的自定义桌面 Profile（保护内置模板不可删）。"""
+    validate_desktop_profile_id(profile_id)
     if profile_id in _BUILTIN_DESKTOP_PROFILE_IDS:
         raise ValueError(f"Built-in desktop profile {profile_id!r} cannot be deleted")
     removed = False

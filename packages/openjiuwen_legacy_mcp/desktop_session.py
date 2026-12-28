@@ -11,7 +11,7 @@ import re
 
 from filelock import FileLock, Timeout
 
-from . import desktop_identity, intent, operation_store
+from . import desktop_identity, desktop_review, intent, operation_store
 from .desktop_target import WindowRefused
 
 
@@ -60,19 +60,26 @@ def application(backend, pid, title, declaration):
         # application name across processes. Never use a window title, HWND or PID as its key.
         return "adapter:" + type(backend).__module__ + "." + type(backend).__qualname__
     executable = identify(pid).casefold() if pid else ""
+    from .desktop_flow import registered_root
+    title = registered_root(backend, pid, title, declaration)
     if (not executable or not declaration or declaration.executable_name.casefold() != executable
             or not re.search(declaration.window_title_regex, title)):
         raise WindowRefused("REVIEW_REQUIRED", "桌面程序、窗口与已登记的应用配置不一致，请核对后再执行。")
     return "program:" + executable
 
 
-def _frozen(rows, key, root):
+def _frozen(rows, key, root, *, candidate=None):
     """Never clear uncertain sends on exit. Only a proven navigation may lead to a new effect."""
     transitions = {}
     for existing, row in rows:
         if existing == key or existing[:2] != key[:2]:
             continue
         if row["state"] not in {"UNVERIFIED", "SENDING", "AUTHORIZED", "RESERVED"}:
+            continue
+        if (existing[2]=="OPEN_FORM" and key[2]=="EXECUTE" and row["state"]=="UNVERIFIED"
+                and candidate and not candidate.get("input_only") and candidate.get("fields")):
+            # The command was restricted to opening an empty form. An independent
+            # blank editor and stable register can now admit a fill, not another New.
             continue
         status = json.loads(row["result"]).get("status")
         if status in _TRANSITIONS and row["state"] == "UNVERIFIED":
@@ -117,16 +124,20 @@ def require_generic_access(directory, application_id, executable=None):
         raise WindowRefused("REVIEW_REQUIRED","无法核实桌面仅填范围，已停止写入。") from exc
 
 
-def bind(db, key, application_id, root, *, fill_only=False):
+def bind(db, key, application_id, root, *, fill_only=False, candidate=None, preview=False, new_form=False):
     """Pin one canonical profile per program and account. Keep UI work outside this transaction."""
     if not fill_only:
         require_generic_access(db.parent, application_id)
     account, target = key[:2]
     owner = intent.digest([account, application_id])
-    with operation_store.transaction(db, initialize=True) as con:
-        con.execute("""CREATE TABLE IF NOT EXISTS desktop_targets (
-            owner TEXT PRIMARY KEY, target TEXT NOT NULL UNIQUE)""")
-        bindings = dict(con.execute("SELECT owner,target FROM desktop_targets"))
+    if preview and not db.exists() and not db.with_name(db.name+".identity").exists():
+        return
+    with operation_store.transaction(db, initialize=not preview) as con:
+        if not preview:
+            con.execute("""CREATE TABLE IF NOT EXISTS desktop_targets (
+                owner TEXT PRIMARY KEY, target TEXT NOT NULL UNIQUE)""")
+        exists = con.execute("SELECT 1 FROM sqlite_master WHERE name='desktop_targets'").fetchone()
+        bindings = dict(con.execute("SELECT owner,target FROM desktop_targets")) if exists else {}
         if (bindings.get(owner, target) != target
                 or (owner not in bindings and target in bindings.values())):
             raise WindowRefused("REVIEW_REQUIRED", "应用别名与已登记目标不一致，请核对账套和程序。")
@@ -135,8 +146,28 @@ def bind(db, key, application_id, root, *, fill_only=False):
                WHERE k LIKE '["local","desktop:%'""")]
         if any(k[1] not in bindings.values() for k, _ in rows):
             raise WindowRefused("REVIEW_REQUIRED", "存在尚未绑定应用的旧桌面登记，请先人工核对。")
-        if prior := _frozen(rows, key, root):
+        for existing,row in rows:
+            if existing[:2]!=key[:2] or row["state"] not in {"AWAITING_SAVE","FILLED_ONLY"}:
+                continue
+            pending=json.loads(row["result"])
+            if new_form and key[2]=="OPEN_FORM" and not pending.get("save_attempted"):
+                continue
+            if row["state"]=="FILLED_ONLY":
+                if (existing==key or pending.get("status")!="FILLED_ONLY" or not pending.get("form_key")
+                        or not candidate or not candidate.get("form_key") or pending["form_key"]==candidate["form_key"]):
+                    raise WindowRefused("REVIEW_REQUIRED","请先人工核对已填写的原单。新单须使用不同的内容、单号和空白表单。")
+                continue
+            if existing==key or not candidate or not desktop_review.may_fill_next(pending,candidate):
+                exc=WindowRefused("REVIEW_REQUIRED","存在待确认的仅填记录。请打开原动作重新查账，勿重复填写。")
+                exc.review_action_id=row["action_id"]
+                exc.save_attempted=bool(pending.get("save_attempted"))
+                raise exc
+        if prior := _frozen(rows, key, root, candidate=candidate):
             raise WindowRefused("REVIEW_REQUIRED",
                                 f"桌面目标已暂停，请人工核对原动作 {prior['action_id']}（{prior['state']}）。")
+        if preview:
+            if any(existing==key for existing,_ in rows):
+                raise WindowRefused("REVIEW_REQUIRED","单号已有执行记录，请先核对原任务。")
+            return
         if owner not in bindings:
             con.execute("INSERT INTO desktop_targets(owner,target) VALUES(?,?)", (owner, target))

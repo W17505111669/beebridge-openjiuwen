@@ -12,7 +12,6 @@ from PIL import Image
 from . import desktop_fields as fields, desktop_money as money, desktop_outcome, desktop_tabs as tabs, intent
 from .desktop_adapter import _DESKTOP_INPUT_CLASSES, _pair_neighbor_label, control_kind
 from .desktop_target import WindowRefused
-from .control_snapshot import CONTRACT_IDLE, CONTRACT_EDITING
 
 
 active = ContextVar("desktop_document", default=None)
@@ -66,6 +65,12 @@ def _read(backend, hwnd, controls, grid, read_uia):
         if node.evidence_role == "unverified":
             _refuse("控件身份、标签或选项与可核验证据不一致。")
         attributes = shape[cid] = asdict(node)
+        if node.evidence_role == "tabular":
+            if not (node.visible and node.read_only and control_kind(node.class_name) == "edit"
+                    and node.win_style & 4 and "\t" in node.text):
+                _refuse()
+            # Keep the entire independent register frozen until the save boundary.
+            continue
         if indicator is not None and cid == str(indicator) and node.class_name.lower() == "static":
             # The inventory editor separately checks its row, item, status and value.
             attributes.pop("text")
@@ -73,8 +78,15 @@ def _read(backend, hwnd, controls, grid, read_uia):
             if not node.visible:
                 _refuse("存在无法核验的隐藏输入框。")
             label = _pair_neighbor_label(node, controls)
+            if not label and node.win_style & 4 and control_kind(node.class_name) == "edit":
+                from .desktop_candidates import message_area
+                if message_area(node.text):
+                    # Frozen value in the form, never a destination or an
+                    # exemption from the full-record check.
+                    label = "消息区（保持原值）"
             if not label or not label.strip():
-                _refuse("无法确认全部输入框的字段用途。")
+                kind = control_kind(node.class_name)
+                _refuse(f"无法确认{kind}控件的用途，请检查未命名输入框或下拉框（控件 {cid}）。")
             labels[cid] = label
             value = live[cid] if cid in uia else attributes.pop("text")
             values[cid] = value.replace("\r\n", "\n")
@@ -106,13 +118,43 @@ def _validate_amounts(values):
             _refuse("存在空白或无法读取的金额或数量，请先核对。")
 
 
+def _draft_progress(before, after, attempted):
+    """Accept a single passive footer entering edit mode, never a changed data label."""
+    if not attempted or before.keys() != after.keys():
+        return False
+    changed = [k for k in before if before[k] != after[k]]
+    if len(changed) != 1:
+        return False
+    key, = changed
+    old, new = before[key], after[key]
+    if (control_kind(old["class_name"]) != "static" or not old["visible"] or old["evidence_role"]
+            or old | {"text": new["text"]} != new):
+        return False
+    # A status line must span the edited fields, below their parent-local bounds.
+    x, y, w, _ = old["rel_bbox"]
+    for cid in attempted:
+        field = before[cid]
+        left, top, width, height = field["rel_bbox"]
+        if (control_kind(field["class_name"]) != "edit" or field["parent_id"] != old["parent_id"]
+                or top + height > y or not x <= left + width / 2 <= x + w):
+            return False
+    # Only a draft marker and a reminder that review is still required. No
+    # amounts, identifiers, completion notices, choices or error messages.
+    start = re.fullmatch(r"(待提交|待录入|待复核|待审核|草稿)\s*[·•]\s*([\u4e00-\u9fff]{2,32})", old["text"])
+    if not start or re.search(r"金额|数量|账户|单价|付款|支付|银行|失败|拒绝|错误|已通过", start[2]):
+        return False
+    return bool(re.fullmatch(
+        r"正在(?:录入|编辑|复核|审核)\s*[·•]\s*(?:修改后|提交后)?仍?需(?:要)?(?:重新|手动|人工)?(?:复核|审核|确认|核对)",
+        new["text"]))
+
+
 class Form:
     """Only edits already issued by this Runner may change the expected observation."""
 
     def __init__(self, agent, hwnd, controls, menus, grid, read_uia):
         self.backend, self.hwnd = agent.backend, hwnd
-        plan = getattr(agent, "plan_context", None) or {}
-        self.planned_pickup = plan.get("action") == "contract_base" and plan.get("pickup") is True
+        self.deltas = getattr(agent, "deltas", [])
+        self.team = getattr(agent, "team", None)
         self.menus = dict(menus)
         self.grid, self.read_uia = grid, read_uia
         self.shape, self.expected, self.labels = _read(self.backend, hwnd, controls, grid, read_uia)
@@ -121,18 +163,31 @@ class Form:
         self.keys = {}
         self.attempted = set()
         self.action_started = False
+        self.review_plan = None
+        self.review_verified = False
+        self.save_control = ""
+        self.notice = None
         self.page = ""
-        self.editing_indicator = None
+        self.parent_evidence=None
         names = {fields.normalized(s) for s in self.labels.values()}
         # A shared native column header is paired with "1行单价", "2行单价", etc.
         names |= {re.sub(r"^\d+行", "", name) for name in names}
         for node in controls:
             if control_kind(node.class_name) in {"static", "label", "tlabel"}:
                 label = node.text.strip().rstrip(":：*＊")
-                if _amount_label(label) and fields.normalized(label) not in names:
+                parts=re.split(r"[:：]",label,maxsplit=1)
+                if len(parts)==2 and _amount_label(parts[0]):
+                    from .desktop_flow import parent_risk_values
+                    parent = parent_risk_values()
+                    value = money.amount(parts[1])
+                    name = money._field(parts[0])[2]
+                    if (not parent or value is None or name not in parent[1]
+                            or money.amount(parent[1][name])!=value or fields.normalized(parts[0]) in names
+                            or (self.parent_evidence and self.parent_evidence!=parent)):
+                        _refuse("摘要金额无法与同单号父窗口的独立字段核实。")
+                    self.parent_evidence=parent
+                elif _amount_label(label) and fields.normalized(label) not in names:
                     _refuse("风险字段缺少可核验的输入控件。")
-                if re.search(r"[:：]", label) and _amount_label(re.split(r"[:：]", label)[0]):
-                    _refuse("金额标签内的值无法独立核验。")
 
     def project(self, bindings, edits, tab):
         """Use the actual field's name and its final value. Preserve repeated charges."""
@@ -158,13 +213,21 @@ class Form:
                 if key in policy and str(value) != policy[key]:
                     _refuse("标签页和当前窗口的金额读数不一致。")
                 policy[key] = value
+        if self.parent_evidence:
+            for key,value in self.parent_evidence[1].items():
+                if any(money._field(k)[2]==key for k in policy):
+                    _refuse("父子窗金额字段重复，无法唯一核对。")
+                policy[key]=value
         _validate_amounts(policy)
         return policy
 
     def binding(self):
         grid = self.grid
         inventory = (grid.native.key, grid.native.count, grid.before, grid.target, grid.cells) if grid else None
-        return intent.digest([self.shape, self.original, self.approved, self.labels, self.menus, inventory])
+        data = [self.shape, self.original, self.approved, self.labels, self.menus, inventory]
+        if self.parent_evidence:
+            data.append(self.parent_evidence)
+        return intent.digest(data)
 
     def document_number(self):
         """Include labeled UIA values. A supplied reference cannot outrank the actual document."""
@@ -206,35 +269,62 @@ class Form:
         return intent.digest([rows, tab.fields_digest if tab else None, inventory])
 
     def matches(self, controls):
+        if self.parent_evidence:
+            from .desktop_flow import parent_risk_values
+            if self.parent_evidence!=parent_risk_values():
+                return False
         inspect = getattr(self.backend, "inspect_menu_tree", None)
         if (inspect(self.hwnd) if inspect else {}) != self.menus:
             return False
         fresh = _read(self.backend, self.hwnd, controls, self.grid, self.read_uia)
+        if self.save_control and self.attempted:
+            old=self.shape.get(self.save_control)
+            changed=fresh[0].get(self.save_control)
+            if old and changed and not old["enabled"] and changed["enabled"]:
+                # Only this exact pre-bound save may become enabled after input.
+                expected=dict(old,enabled=True,win_style=old["win_style"] & ~0x08000000)
+                if changed==expected:
+                    self.shape[self.save_control]=changed
         from .legacy_observation import query_transition
         if query_transition(self,fresh):
             self.shape=fresh[0]
             return True
-        if self.editing_indicator:
-            cid = self.editing_indicator
-            changed = self.shape | {cid: self.shape[cid] | {"text": CONTRACT_EDITING}}
-            if fresh == (changed, self.expected, self.labels):
-                self.shape = changed
-                self.editing_indicator = None
-                return True
-        return fresh == (self.shape, self.expected, self.labels)
+        if (not self.action_started and self.attempted and fresh[1:]==(self.expected,self.labels)
+                and fresh[0].keys()==self.shape.keys()):
+            changed = [cid for cid in self.shape if self.shape[cid]!=fresh[0][cid]]
+            if len(changed)==1:
+                cid = changed[0]
+                old, now = self.shape[cid], fresh[0][cid]
+                if (control_kind(old["class_name"])=="static" and old.get("text") in ("尚未保存","未保存","Unsaved")
+                        and now.get("text") in ("正在编辑，修改尚未保存","正在编辑，尚未保存","Editing, unsaved")
+                        and old["visible"] and not old["evidence_role"] and old|{"text":now["text"]}==now):
+                    self.shape = fresh[0]
+                    return True
+        if (not self.action_started and fresh[1:] == (self.expected, self.labels)
+                and _draft_progress(self.shape, fresh[0], self.attempted)):
+            self.shape = fresh[0]
+            return True
+        if fresh == (self.shape, self.expected, self.labels):
+            return True
+        from .desktop_delta import classify
+        delta = classify(self.shape, fresh[0], self.expected, self.attempted)
+        delta["safe"] = bool(delta["safe"] and not self.action_started and not self.review_plan
+                             and fresh[1:] == (self.expected, self.labels))
+        if len(self.deltas) < 10 and (not self.deltas or self.deltas[-1] != delta):
+            self.deltas.append(delta)
+            if self.team and self.team.vision and not delta["safe"]:
+                from .desktop_delta import diagram
+                self.team.picture = diagram(self.shape, fresh[0])
+        if delta["safe"]:
+            self.shape = fresh[0]
+            return True
+        return False
 
     def edit(self, node, value, *, restore=False):
         cid = node.control_id
         value = str(value).replace("\r\n", "\n")
         if cid not in self.approved or (self.original if restore else self.approved).get(cid) != value:
             _refuse()
-        self.editing_indicator = None
-        if (not restore and self.page == "基本信息" and self.shape[cid]["evidence_role"] == "delivery_mode"
-                and self.expected[cid] == "" and
-                (value == "送货上门" or (self.planned_pickup and value == "客户自提"))):
-            self.editing_indicator = next((key for key, item in self.shape.items()
-                                           if item["evidence_role"] == "contract_status"
-                                           and item["text"] == CONTRACT_IDLE), None)
         self.expected[cid] = value
         self.attempted.add(cid)
 

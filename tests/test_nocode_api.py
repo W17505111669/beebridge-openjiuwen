@@ -42,12 +42,14 @@ def test_sheet_and_preview(site):
     state=client.get(url).json()["state"]
     book=Workbook()
     book.active.append(["Code","City"])
-    book.active.append(["QA-A","Test"])
+    book.active.append(["QA-B","Test"])
     file=BytesIO()
     book.save(file)
     r=client.post(url+"/sheet",data=dict(rev=state["rev"]),files=dict(file=("input.xlsx",file.getvalue())))
-    assert r.json()["sheet"]==[["Code","City"],["QA-A","Test"]]
-    p=client.post(url+"/command",json=dict(action="preview",rev=r.json()["state"]["rev"],rows=[{"Code":"QA-A","City":"Test"}])).json()
+    assert r.json()["sheet"]==[["Code","City"],["QA-B","Test"]]
+    demo=client.post(url+"/command",json=dict(action="preview",rev=r.json()["state"]["rev"],rows=[{"Code":"QA-A","City":"Test"}])).json()
+    assert not demo["preview"]["token"] and not c.target.events
+    p=client.post(url+"/command",json=dict(action="preview",rev=demo["state"]["rev"],rows=[{"Code":"QA-B","City":"Test"}])).json()
     assert p["preview"]["token"] and not c.target.events
     body=dict(action="execute",rev=p["state"]["rev"],token=p["preview"]["token"],confirmed=True)
     assert client.post(url+"/command",json=body).json()["results"][0]["verified"]

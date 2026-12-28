@@ -120,6 +120,81 @@ test("same-batch duplicates can only verify the single READY row with matching v
   assert.deepEqual(results.map(r=>r.status),["VERIFIED","DUPLICATE"]);
 });
 
+test("retrying a lost stop targets the same revision while execute stays in flight and cannot replay",async t=>{
+  let finish;
+  const calls=[];
+  t.mock.method(globalThis,"fetch",async (path,opts)=>{
+    assert.equal(path,"/api/nocode/command");
+    const payload=JSON.parse(opts.body);
+    calls.push(payload);
+    if(payload.action==="preview") return Response.json({state,preview});
+    if(payload.action==="execute") return new Promise(resolve=>{
+      finish=()=>resolve(Response.json({state:{...state,history:[result]},results:[result]}));
+    });
+    if(calls.length===3)throw Error("response lost");
+    return Response.json({stop_requested:true});
+  });
+  await api.noCodeCommand(state,{action:"preview",rows:[values]});
+  const execution=api.noCodeExecute(state,preview,true);
+  await assert.rejects(api.noCodeStop(state.rev),/response lost/);
+  await assert.rejects(api.noCodeExecute(state,preview,true));
+  await api.noCodeStop(state.rev);
+  assert.deepEqual(calls.at(-1),{action:"stop",rev:state.rev,confirmed:true});
+  assert.deepEqual(calls.at(-2),calls.at(-1));
+  await assert.rejects(api.noCodeExecute(state,preview,true));
+  finish();
+  assert.equal((await execution).results[0].status,"VERIFIED");
+  assert.deepEqual(calls.map(c=>c.action),["preview","execute","stop","stop"]);
+});
+
+test("a lost execute keeps stop on its original revision through a failed and an unchanged status load",async t=>{
+  const {executionComplete}=await lib();
+  const catalog={enabled:true,apps:[],state};
+  let loads=0;
+  const calls=[];
+  t.mock.method(globalThis,"fetch",async (path,opts)=>{
+    if(path==="/api/nocode"){
+      if(++loads===1) throw Error("status lost");
+      return Response.json(loads===2 ? catalog : {...catalog,state:{...state,rev:"r2"}});
+    }
+    const body=JSON.parse(opts.body);
+    calls.push(body);
+    if(body.action==="preview")return Response.json({state,preview});
+    if(body.action==="execute")throw Error("execute lost");
+    return Response.json({stop_requested:true});
+  });
+  const quote=await api.noCodeCommand(state,{action:"preview",rows:[values]});
+  const rev=quote.state.rev;
+  await assert.rejects(api.noCodeExecute(quote.state,quote.preview,true),/execute lost/);
+  await assert.rejects(api.noCode(),/status lost/);
+  assert.equal(executionComplete(rev),false);
+  assert.equal(executionComplete(rev,{catalog:await api.noCode()}),false);
+  await api.noCodeStop(rev);
+  assert.deepEqual(calls.at(-1),{action:"stop",rev:"r1",confirmed:true});
+  assert.equal(executionComplete(rev,{catalog:await api.noCode()}),true);
+  await assert.rejects(api.noCodeExecute(quote.state,quote.preview,true));
+  assert.deepEqual(calls.map(c=>c.action),["preview","execute","stop"]);
+});
+
+test("ambiguous results and disabled or malformed status do not retire stop",async()=>{
+  const {executionComplete}=await lib();
+  const next={...state,rev:"r2"};
+  const catalog={enabled:true,apps:[],state:next};
+  for(const response of [{...catalog,enabled:false},{...catalog,state:{...state,rev:""}},
+    {...catalog,state:undefined},{...catalog,state:{rev:"r2"}},{state:next,results:[result]}])
+    assert.equal(executionComplete(state.rev,{catalog:response}),false);
+  for(const reply of [{state:next,results:[]},{state:next,results:[{...result,status:"UNVERIFIED"}]},
+    {state:{...next,stage:"blocked"},results:[result]}])assert.equal(executionComplete(state.rev,{reply}),false);
+  assert.equal(executionComplete(state.rev,{reply:{state:next,results:[result]}}),true);
+  assert.equal(executionComplete(state.rev,{catalog:{...catalog,state:null}}),true);
+  assert.equal(executionComplete(state.rev,{catalog:{...catalog,state:{...next,stage:"blocked"}}}),true);
+});
+
+test("malformed stop receipt stays unconfirmed",async t=>{
+  t.mock.method(globalThis,"fetch",async()=>Response.json({stop_requested:"true"}));
+  await assert.rejects(api.noCodeStop(state.rev));
+});
+
 test("exact, evidenced one-row readback is required in both the current batch and restored history",async()=>{
   const {safeStatus}=await lib();
   assert.equal(safeStatus(fields,result),"VERIFIED");
@@ -206,6 +281,215 @@ async function html(part,props) {
   const ui=await server.ssrLoadModule("/src/components/NoCode.tsx");
   return renderToStaticMarkup(createElement(ui[part],{lang:"zh",state,...props}));
 }
+
+const isolated={...teachScreen,private_input:true};
+const lookup={id:"view",kind:"button",label:"View records",enabled:true,options:[],value:""};
+const completion={can_save:false,blockers:["NO_INPUT","MISSING_FIELDS","INCOMPLETE_LEDGER"],
+  missing:["f0"],omitted:0,mismatches:[],verified:0,save_id:"save",lookup_id:"view",columns:[],sources:[]};
+const fresh={...isolated,version:"",table:"",tables:[],controls:[...isolated.controls,lookup],completion};
+const ledger_route={label:"View records",checked:true,table_count:1};
+const filled={...fresh,steps:[fields[0]],fields:[fields[0]],ledger_route,
+  controls:[{...fresh.controls[0],value:"001"},...fresh.controls.slice(1)],
+  completion:{...completion,missing:[],verified:1,columns:[3],sources:["tabular"],can_save:true,blockers:[]}};
+
+test("private teaching identifies missing and mismatched fields, disabled saves and list coverage",async()=>{
+  const screen={...filled,controls:filled.controls.map(c=>c.id==="save"?{...c,enabled:false}:c),
+    completion:{...filled.completion,can_save:false,verified:0,omitted:2,missing:["f1"],mismatches:["f0"],
+      blockers:["MISSING_FIELDS","MISMATCH","DISABLED","COVERAGE","secret-diagnostic"]}};
+  for(const lang of ["zh","en"]){
+    const render=state=>html("Teaching",{lang,state});
+    const shown=await render(screen);
+    assert.match(shown,/data-testid="nc-completion"/);
+    assert.match(shown,lang==="zh"?/已核对 0.*未示范 1.*项目.*未识别 2.*不一致 1.*编号/:
+      /Verified 0.*Unrecorded 1.*项目.*Omitted 2.*Mismatch.*1.*编号/);
+    assert.match(shown,lang==="zh"?/保存按钮已禁用.*台账列数 3.*制表符.*列数不足/:
+      /Save button disabled.*List columns 3.*Tab-separated.*Too few columns/);
+    assert.doesNotMatch(shown,/secret-diagnostic|MISSING_FIELDS|DISABLED/);
+    assert.match(await render(filled),lang==="zh"?/唯一保存按钮可用/:/Single save button enabled/);
+    assert.match(await render({...fresh,completion:{...completion,save_id:"",blockers:["AMBIGUOUS_SAVE"]}}),
+      lang==="zh"?/无法确定唯一保存按钮/:/No unique save button/);
+    for(const change of [{stage:"ready"},{private_input:false},{completion:undefined}])
+      assert.doesNotMatch(await render({...fresh,...change}),/nc-completion/);
+  }
+});
+
+test("only the locally permitted save can be selected and dispatched as a teaching save",async t=>{
+  const calls=[];
+  t.mock.method(globalThis,"fetch",async(_,opts)=>{
+    calls.push(JSON.parse(opts.body));
+    return Response.json({state:mapping});
+  });
+  const save={action:"record",id:"save",role:"save",name:"",value:"",confirmed:true};
+  for(const [report,allowed] of [[filled.completion,true],[completion,false],[{...filled.completion,can_save:1},false],
+    [{...filled.completion,save_id:"other"},false],[null,false],[undefined,true]]){
+    const screen={...filled,completion:report};
+    const form=await html("RecordStep",{state:screen,control:screen.controls[2]});
+    assert.equal(/value="save" disabled/.test(form),!allowed);
+    if(allowed)await api.noCodeCommand(screen,save);
+    else await assert.rejects(api.noCodeCommand(screen,save));
+  }
+  await assert.rejects(api.noCodeCommand(filled,{...save,role:"open"}));
+  await assert.rejects(api.noCodeCommand(filled,{...save,role:"other"}));
+  assert.deepEqual(calls,[{...save,rev:"r1"},{...save,rev:"r1"}]);
+});
+
+test("business-only register discloses the missing ID before saving",async()=>{
+  const {resultsCSV}=await lib();
+  const screen={...filled,completion:{...filled.completion,sources:["business_columns"]}};
+  assert.match(await html("Teaching",{state:screen,lang:"zh"}),/系统 ID.*首笔/);
+  assert.match(await html("Teaching",{state:screen,lang:"en"}),/system ID.*first record/);
+  assert.match(resultsCSV([], [{reference:"X",verification_scope:"BUSINESS_FIELDS_ONLY",unread:["ID"],values:{},readback:{}}]),/BUSINESS_FIELDS_ONLY.*ID/);
+});
+
+test("read-only lookup requires a clean private session, a unique enabled target and explicit consent",async t=>{
+  const calls=[];
+  t.mock.method(globalThis,"fetch",async(path,opts)=>{
+    calls.push([path,JSON.parse(opts.body)]);
+    return Response.json({state:{...fresh,rev:"r2",ledger_route}});
+  });
+  const op={action:"lookup",id:"view",confirmed:true};
+  for(const lang of ["zh","en"]){
+    const page=await html("Teaching",{lang,state:fresh});
+    assert.match(page,/data-testid="nc-lookup-consent"/);
+    assert.doesNotMatch(page,/nc-lookup-consent"[^>]+checked/);
+    assert.match(page,/data-testid="nc-lookup"[^>]+disabled/);
+    assert.match(page,lang==="zh"?/空白测试.*View records.*只读.*重开.*复用/:/clean test.*View records.*read-only.*reopen.*reuse/i);
+    const lookupOnly=await html("Teaching",{lang,state:{...fresh,controls:[lookup]}});
+    assert.doesNotMatch(lookupOnly,/未识别到可用项目|No usable item found/);
+  }
+  for(const change of [{private_input:1},{steps:[fields[0]]},{stage:"map"},{ledger_route},{rev:""},
+      {completion:{...completion,lookup_id:""}},{controls:[...fresh.controls,lookup]},
+      {controls:[{...lookup,enabled:false}]},{controls:[{...lookup,kind:"text"}]}]){
+    const screen={...fresh,...change};
+    assert.doesNotMatch(await html("Teaching",{state:screen}),/nc-lookup/);
+    await assert.rejects(api.noCodeCommand(screen,op));
+  }
+  await assert.rejects(api.noCodeCommand(fresh,{...op,confirmed:1}));
+  await assert.rejects(api.noCodeCommand(fresh,{...op,id:"save"}));
+  await assert.rejects(api.noCodeCommand(fresh,{...op,action:"record",role:"open",name:"",value:""}));
+  await api.noCodeCommand(fresh,{...op,x:1,y:2,role:"save",value:"ignore"});
+  assert.deepEqual(calls,[["/api/nocode/command",{...op,rev:"r1"}]]);
+});
+
+test("route and teaching save evidence remain separate from business receipts after teaching",async()=>{
+  const saved={dispatched:true,observed:true,persisted:true,checks:2,reason:"VERIFIED"};
+  for(const lang of ["en","zh"]){
+    const render=teaching_save=>html("NoCodeSession",{lang,state:{...mapping,ledger_route,teaching_save,private_input:true}});
+    const shown=await render(saved);
+    assert.match(shown,/nc-ledger-route.*View records/);
+    assert.match(shown,lang==="zh"?/示范保存.*已发出.*原页已匹配.*重开核对 2.*已确认写入.*业务回执/:
+      /Teaching save.*Dispatched.*Sample matched on original page.*Reopen checks 2.*Persistence verified.*business receipt/);
+    assert.doesNotMatch(shown,/nc-lookup|nc-adapter|nc-completion/);
+    for(const change of [{dispatched:false},{checks:1},{checks:0},{persisted:false},{reason:"unsafe-raw-message"}]){
+      const incomplete=await render({...saved,...change});
+      assert.doesNotMatch(incomplete,/Persistence verified|已确认写入|unsafe-raw-message/);
+      assert.match(incomplete,lang==="zh"?/写入待核实/:/Persistence unverified/);
+    }
+    assert.match(await render({...saved,observed:false,persisted:false,reason:"NO_DELTA"}),
+      lang==="zh"?/台账没有新增记录/:/No new list entry/);
+    assert.match(await render({...saved,checks:1,persisted:false,reason:"READBACK_PENDING"}),
+      lang==="zh"?/写入待核实.*发布时再次核对/:/Persistence unverified.*Recheck on publish/);
+  }
+});
+
+test("a separate list can confirm the teaching save on two reopens without an immediate on-page match",async()=>{
+  const teaching_save={dispatched:true,observed:false,persisted:true,checks:2,reason:"VERIFIED"};
+  const screen={...state,ledger_route,teaching_save,private_input:true};
+  for(const lang of ["zh","en"]){
+    const shown=await html("NoCodeSession",{lang,state:screen});
+    assert.match(shown,lang==="zh"?/原页未匹配.*已确认写入/:/No match on original page.*Persistence verified/);
+    assert.match(shown,/nc-adapter" data-state="published"/);
+    assert.doesNotMatch(shown,/nc-adapter" data-state="verified"/);
+  }
+});
+
+const recordText={action:"record",id:"f0",role:"field",name:"编号",value:"样例 7",confirmed:true};
+const ineligible=[
+  teachScreen,{...isolated,private_input:1},{...isolated,stage:"map"},
+  {...isolated,steps:[fields[0]]},{...isolated,controls:[...isolated.controls,isolated.controls[0]]},
+  ...[{enabled:1},{kind:"select"},{kind:"button"},{value:" "},{value:null},{cell:null},{label:"Messages"},
+    {label:"Ｐａｓｓｗｏｒｄ"},{label:"验证码"},{label:"Secret token"},{label:"Ref\u202EId"},
+    {cell:{row:1,column:1,header:"Ref"}}].map(change=>({...isolated,controls:[{...isolated.controls[0],...change}]})),
+];
+test("private control consent starts unchecked and is limited to one available empty text field",async()=>{
+  for(const lang of ["en","zh"]) {
+    const form=await html("RecordStep",{lang,state:isolated,control:isolated.controls[0]});
+    assert.match(form,/data-testid="nc-cua-consent"/);
+    assert.doesNotMatch(form,/nc-cua-consent"[^>]*checked/);
+    assert.match(form,lang==="zh"?/重演/:/replay/i);
+    for(const state of ineligible)
+      assert.doesNotMatch(await html("RecordStep",{lang,state,control:state.controls[0]}),/nc-cua-consent/);
+  }
+});
+test("private record sends only the method flag to the local command endpoint after explicit consent",async t=>{
+  const requests=[];
+  t.mock.method(globalThis,"fetch",async(path,opts)=>{
+    requests.push([path,JSON.parse(opts.body),opts.redirect,opts.mode]);
+    return Response.json({state:isolated});
+  });
+  const approved={...recordText,cua:true};
+  for(const screen of ineligible)await assert.rejects(api.noCodeCommand(screen,approved));
+  await assert.rejects(api.noCodeCommand(ineligible.at(-1),{...approved,blank:true}));
+  for(const change of [{cua:1},{cua:false},{cua:null},{cua:"true"},{id:"save"},{role:"open"},{blank:true},
+    {confirmed:1},{value:""},{value:"x\ny"},{value:"x".repeat(121)},{value:{key:"Enter"}},{name:"@x"}])
+    await assert.rejects(api.noCodeCommand(isolated,{...approved,...change}));
+  await assert.rejects(api.noCodeCommand(isolated,{action:"scan",cua:true}));
+  await api.noCodeCommand(isolated,recordText);
+  await api.noCodeCommand(isolated,{...approved,tools:["click"],key:"Enter",x:1,y:2,url:"https://example.invalid"});
+  assert.deepEqual(requests,[
+    ["/api/nocode/command",{...recordText,rev:"r1"},"error","same-origin"],
+    ["/api/nocode/command",{...approved,rev:"r1"},"error","same-origin"],
+  ]);
+});
+test("last CUA evidence survives closing visual help and never renders raw trace strings",async()=>{
+  const trace={action_id:"hidden-id",control:"hidden-control",tools:["click","type_text"],verified:true};
+  const steps=[{...fields[0],cua:true}];
+  for(const lang of ["en","zh"]){
+    const render=last=>html("NoCodeSession",{lang,state:{...isolated,steps,cua_trace:[trace,last]}});
+    const ok=await render(trace);
+    assert.match(ok,/nc-cua-step/);
+    assert.match(ok,/data-testid="nc-cua-trace" data-state="verified"/);
+    assert.match(ok,/click 1.*type_text 1/);
+    assert.doesNotMatch(ok,/hidden-id|hidden-control/);
+    const stopped=await render({...trace,tools:["click"],verified:false});
+    assert.match(stopped,/data-testid="nc-cua-trace" data-state="stopped"/);
+    assert.match(stopped,/click 1.*type_text 0/);
+    for(const invalid of [null,{...trace,verified:"true"},{...trace,tools:["click"]},
+      {...trace,tools:["type_text","click"]},{...trace,tools:["untrusted-tool"]}])
+      assert.doesNotMatch(await render(invalid),/data-state="verified"|untrusted-tool/);
+  }
+});
+
+test("published sessions identify only explicitly recorded CUA steps even before the first run",async()=>{
+  const steps=[{...fields[0],cua:true},{...fields[1],cua:"true"},fields[2]];
+  for(const lang of ["zh","en"]){
+    const session=await html("NoCodeSession",{lang,state:{...state,steps}});
+    assert.match(session,/data-testid="nc-cua-step"[^>]*>[^<]*#1[^<]*单号/);
+    assert.equal(session.match(/nc-cua-step/g)?.length,1);
+    assert.doesNotMatch(session,/nc-cua-trace/);
+  }
+});
+
+test("bilingual stop permits manual retry only while running and unconfirmed",async()=>{
+  for(const lang of ["zh","en"]){
+    const ready=await html("ExecutionStop",{lang,running:true});
+    assert.match(ready,/data-testid="nc-stop"/);
+    assert.doesNotMatch(ready,/disabled/);
+    const retry=await html("ExecutionStop",{lang,running:true,status:"unconfirmed"});
+    assert.match(retry,lang==="zh" ? /重试停止/ : /Retry stop/);
+    assert.doesNotMatch(retry,/disabled|Resume|恢复执行/);
+    const lost=await html("ExecutionStop",{lang,running:true,uncertain:true,status:"unconfirmed"});
+    assert.match(lost,lang==="zh" ? /后台可能仍在执行/ : /may still be running/);
+    assert.match(lost,/data-testid="nc-stop"/);
+    assert.doesNotMatch(lost,/disabled|Resume|恢复执行/);
+    assert.doesNotMatch(await html("ExecutionStop",{lang,running:false,status:"unconfirmed"}),/<button/);
+    for(const status of ["requesting","requested"]){
+      const stopped=await html("ExecutionStop",{lang,running:true,status});
+      assert.match(stopped,/disabled/);
+      assert.doesNotMatch(stopped,/Resume|恢复执行/);
+    }
+  }
+});
 
 test("private catalog has a direct entry, disabled host provides bilingual startup guidance",async()=>{
   const {AppsCatalogView}=await server.ssrLoadModule("/src/components/AppsCatalogView.tsx");
@@ -632,5 +916,11 @@ test("mapping is explicit and a blocked app offers only readback, while a batch 
     assert.doesNotMatch(pending,/data-testid="nc-(next|preview|execute)"/);
     const stoppedBatch=await html("NoCodeSession",{lang,results:[{...result,status:"STOPPED"}]});
     assert.doesNotMatch(stoppedBatch,/data-testid="nc-(next|preview|execute)"/);
+    const cleanStop={...result,reason:"STOPPED",status:"STOPPED",verified:false,readback:{},
+      run_id:"",action_id:"",audit_sha256:""};
+    const halted=await html("NoCodeSession",{lang,results:[cleanStop]});
+    assert.match(halted,/data-testid="nc-next"/);
+    const uncertainStop=await html("NoCodeSession",{lang,results:[{...cleanStop,action_id:"in-flight"}]});
+    assert.doesNotMatch(uncertainStop,/data-testid="nc-next"/);
   }
 });

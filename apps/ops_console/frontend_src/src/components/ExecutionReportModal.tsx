@@ -16,11 +16,18 @@ import {
 } from "lucide-react";
 import { tr } from "../lib/i18n";
 import { fieldObservations } from "../lib/binding";
+import { closedReviewWarning, desktopReviewId, reviewClosed, type ReviewResult } from "../lib/desktopReview";
+import { DesktopSaveReview } from "./DesktopSaveReview";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 import { api } from "../lib/api";
 import type { AppKind, AuditEvidence, FieldReadbackItem, Lang, StepTimelineItem, RunHistoryItem } from "../types";
 
 export interface ExecutionReportData extends AuditEvidence {
+  review_action_id?: string;
+  review_unread?: string[];
+  reviewResult?: ReviewResult;
+  dry_run_dialog_cancel?: boolean;
+  save_attempted?: boolean;
   active_page?: string;
   next_window?: string;
   workflow_steps?: RunHistoryItem["workflow_steps"];
@@ -58,6 +65,7 @@ export interface ExecutionReportData extends AuditEvidence {
 }
 
 interface ExecutionReportModalProps {
+  onReview?: (result:ReviewResult) => void;
   lang: Lang;
   report: ExecutionReportData | null;
   developerMode: boolean;
@@ -77,6 +85,11 @@ function postingVerified(report: ExecutionReportData) {
     report.business_state === "VERIFIED" && report.evidence_level === "LEDGER" &&
     (facts?.business_state === undefined || facts.business_state === "VERIFIED") &&
     (facts?.evidence_level === undefined || facts.evidence_level === "LEDGER");
+}
+
+function confirmedDesktopSave(report: ExecutionReportData) {
+  return report.status === "SAVED" && report.save_verified === true && !report.audit_blocked &&
+    !!desktopReviewId(report.app_type, report.review_action_id);
 }
 
 function saveVerified(report: ExecutionReportData) {
@@ -125,6 +138,11 @@ export function AuditFacts({ report, lang }: { report: ExecutionReportData; lang
   const missing = tr(lang, "未记录", "Not recorded");
   const proof = rollbackProof(report);
   const business = {
+    AWAITING_SAVE: report.save_attempted ? tr(lang, "已尝试保存，待核账", "Save attempted. Check ledger.")
+      : report.reviewResult ? tr(lang, "保存结果待核实", "Save unverified")
+      : tr(lang, "待手动保存", "Awaiting manual save"),
+    SAVED: confirmedDesktopSave(report) ? tr(lang, "已确认保存", "Save confirmed") : tr(lang, "保存待核实", "Save unverified"),
+    NOT_SAVED: tr(lang, "已确认未保存", "Confirmed unsaved"),
     VERIFIED: postingVerified(report) ? tr(lang, "已核实入账", "Posting verified")
       : report.evidence_level === "RECEIPT_ONLY" ? tr(lang, "仅有回执，入账待核实", "Receipt only, posting unverified")
       : tr(lang, "入账待核实", "Posting unverified"),
@@ -145,7 +163,12 @@ export function AuditFacts({ report, lang }: { report: ExecutionReportData; lang
     FAILED: tr(lang, "未通过", "Failed"),
   } as Record<string, string>;
   const pending = report.audit_status === "PENDING";
-  const audit = report.audit_blocked ? tr(lang, "本次未执行，受审计冻结影响", "This run was blocked by an audit freeze")
+  const review = desktopReviewId(report.app_type, report.review_action_id);
+  const businessState = review && ["SAVED", "NOT_SAVED", "AWAITING_SAVE"].includes(report.status)
+    ? report.status : report.business_state;
+  const audit = review && report.audit_blocked ? tr(lang, "本次未执行", "This run did not execute")
+    : review && pending ? tr(lang, "待补存", "Pending recovery")
+    : report.audit_blocked ? tr(lang, "本次未执行，受审计冻结影响", "This run was blocked by an audit freeze")
     : pending ? tr(lang, "待补存，写入已冻结", "Pending recovery, writes frozen")
     : report.audit_status === "SEALED" ? tr(lang, "已存证", "Sealed") : missing;
   const coordinates = report.evidence_v2?.coordinate_verified;
@@ -160,8 +183,9 @@ export function AuditFacts({ report, lang }: { report: ExecutionReportData; lang
     <dl className="ws-audit-facts mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs leading-5 text-slate-600">
       {report.evidence_level && <div><dt className="inline">{tr(lang, "证据", "Evidence")} </dt>
         <dd className="inline font-medium">{level[report.evidence_level] ?? report.evidence_level}</dd></div>}
-      <div><dt className="inline">{tr(lang, "业务", "Business")} </dt>
-        <dd className="inline font-medium">{business[report.business_state || ""] || missing}</dd></div>
+      <div><dt className="inline">{closedReviewWarning(report.reviewResult)
+        ? tr(lang, "历史业务结果", "Recorded outcome") : tr(lang, "业务", "Business")} </dt>
+        <dd className="inline font-medium">{business[businessState || ""] || missing}</dd></div>
       <div><dt className="inline">{tr(lang, "网页孪生", "Web twin")} </dt>
         <dd className="inline font-medium">{twin[report.twin_state || ""] || missing}</dd></div>
       {typeof coordinates === "boolean" && <div><dt className="inline">{tr(lang, "桌面坐标", "Desktop coordinates")} </dt>
@@ -179,11 +203,52 @@ export function getStatusMeta(report: ExecutionReportData, lang: Lang): {
   const s = (report.status || "").toUpperCase();
   if (s === "COMPLETED" && report.app_type !== "web") {
     return saveVerified(report)
-      ? { tone: report.audit_status === "PENDING" ? "warn" : "success", label: tr(lang, "已核实保存结果", "Save verified") }
+      ? { tone: report.audit_status === "PENDING" ? "warn" : "success", label: tr(lang, "已核实软件保存回执，需另行核账", "Save verified by receipt. Check the ledger separately.") }
       : { tone: "warn", label: tr(lang, "执行结束，保存结果待核实，请勿重复提交", "Execution ended. Save unverified. Check before retrying.") };
   }
   if (report.app_type === "desktop") {
+    if (closedReviewWarning(report.reviewResult)) {
+      return {tone:"warn",label:tr(lang,"原任务已结束，本次查账无法印证历史结果","Task closed. This check cannot confirm the recorded outcome.")};
+    }
+    if (report.dry_run_dialog_cancel && (s === "INPUT_UNVERIFIED" || s === "REVIEW_REQUIRED")) {
+      const why = [report.summary, ...(report.suggestions || [])].join(" ");
+      if (s === "INPUT_UNVERIFIED") {
+        const reason = [
+          [/独立台账|独立列表/, "缺少独立台账，可选核对回执并在原软件查账", "No independent ledger. Check receipt and verify separately"],
+          [/审批/, "请先处理本单审批", "Review the approval request"],
+          [/窗口|弹窗/, "请核对当前窗口和弹窗，重新识别后预检", "Check the window and rescan"],
+          [/选项|下拉/, "请重新读取并核对下拉选项", "Refresh and check choices"],
+          [/保存按钮/, "未确定唯一的保存按钮，请核对目标", "Check the save button"],
+          [/筛选条件/, "请检查已有内容、遗漏字段和搜索条件", "Check existing values, coverage and filters"],
+        ] as const;
+        const match = reason.find(([pattern])=>pattern.test(why));
+        if (match) return {tone:"warn",label:tr(lang,match[1]+"。本次预检未写入。",match[2]+". No writes.")};
+      }
+      return {tone:"warn",label:s === "INPUT_UNVERIFIED"
+        ? tr(lang,"预检未通过，字段未核实。本次未点击、未写入。","Preflight blocked. Check the fields. No clicks, no writes.")
+        : tr(lang,"预检未通过，需核对原单。本次未点击、未写入。","Preflight blocked. Check the original record. No clicks, no writes.")};
+    }
     switch (s) {
+      case "FILLED_ONLY":
+        return {tone:"warn",label:tr(lang,"字段回读一致，需在原软件核对保存结果","Fields match. Verify saving in the original application.")};
+      case "AWAITING_SAVE":
+        if (report.save_attempted) return {tone:"warn", label:tr(lang,
+          "已尝试保存，请勿重复保存。请核对台账。", "Save attempted. Do not save again. Check the ledger.")};
+        if (report.reviewResult) return {tone:"warn", label:tr(lang,
+          "保存结果待确认，请核对原单。", "Save outcome pending. Review the original record.")};
+        return {tone:"warn", label:tr(lang,"已填写并回读，待手动保存或放弃草稿","Fields filled and checked. Awaiting manual save or discard.")};
+      case "SAVED":
+        return confirmedDesktopSave(report)
+          ? {tone:report.audit_status === "PENDING" ? "warn" : "success", label:tr(lang,"已确认保存","Save confirmed")}
+          : {tone:"warn", label:tr(lang,"保存待核实","Save unverified")};
+      case "NOT_SAVED":
+        return {tone:"warn", label:tr(lang,"已确认未保存，任务已结束","Confirmed unsaved. Task closed.")};
+      case "REVIEW_REQUIRED":
+        if (desktopReviewId(report.app_type, report.review_action_id)) {
+          if (reviewClosed(report.reviewResult)) return {tone:"warn", label:tr(lang,"本次未执行，上次填写的任务已结束","This run did not execute. The previous task is closed.")};
+          return {tone:"warn", label:tr(lang,"本次未执行，请核对上次填写的保存结果","This run did not execute. Check the previous fill.")};
+        }
+        break;
       case "UNVERIFIED":
         return {tone:"warn", label:tr(lang,"UNVERIFIED · 保存待核实。请按原单号独立核账，勿重试。",
           "UNVERIFIED · Check the original record independently. Do not retry.")};
@@ -205,6 +270,8 @@ export function getStatusMeta(report: ExecutionReportData, lang: Lang): {
         return { tone: "warn", label: tr(lang, "仅预检，未点击、未写入", "Preflight only. No clicks or writes.") };
       case "AWAITING_CONFIRMATION":
         return { tone: "warn", label: tr(lang, "等待目标弹窗确认，请勿重复提交", "Awaiting confirmation in the target dialog. Do not resubmit.") };
+      case "APPROVAL_REQUIRED":
+        return {tone:"warn",label:tr(lang,"预检完成，执行前需要人工审批","Preflight complete. Approval required before execution.")};
       case "PENDING_APPROVAL":
         return { tone: "warn", label: tr(lang, "已暂停，待人工审批", "Paused for approval") };
       case "FAILED":
@@ -306,6 +373,7 @@ function ApprovalHistory({ report, lang }: { report: ExecutionReportData; lang: 
 }
 
 export const ExecutionReportModal: React.FC<ExecutionReportModalProps> = ({
+  onReview,
   lang,
   report,
   developerMode,
@@ -321,9 +389,12 @@ export const ExecutionReportModal: React.FC<ExecutionReportModalProps> = ({
   if (!report) return null;
 
   const statusMeta = getStatusMeta(report, lang);
+  const reviewId = desktopReviewId(report.app_type, report.review_action_id);
   const proof = rollbackProof(report);
   const readbacks = report.field_readbacks || [];
   const timeline = report.step_timeline || [];
+  const agents = timeline.filter(e=>e.step==="desktop_agent");
+  const differences = timeline.filter(e=>e.step==="desktop_delta" || e.step==="agent_evidence");
   const observations = fieldObservations(report.field_observations);
   const steps = report.workflow_steps ?? [];
   const finalObservations = fieldObservations(steps[steps.length-1]?.field_observations);
@@ -422,6 +493,23 @@ export const ExecutionReportModal: React.FC<ExecutionReportModalProps> = ({
               </div>
             </div>
 
+            {reviewId && <DesktopSaveReview lang={lang} actionId={reviewId}
+              initial={report.reviewResult} onReview={onReview} unread={report.review_unread}
+              saveAttempted={report.save_attempted === true}
+              linked={report.status === "REVIEW_REQUIRED" || report.dry_run_dialog_cancel}
+              closed={report.status === "SAVED" || report.status === "NOT_SAVED" || reviewClosed(report.reviewResult)}
+              key={JSON.stringify([reviewId, report.run_id, report.business_id, report.status])}/>}
+            {agents.length>0 && <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3 text-xs">
+              <strong>{tr(lang,"模型有效回答 ","Valid replies ")}{agents.filter(e=>e.status==="LLM").length} / {agents.length}</strong>
+              <ol>{agents.map((event,i)=><li key={i} className="flex gap-3 border-b py-2 last:border-0">
+                <b>{event.intent}</b><span className="grow">{event.detail}</span>
+                <span>{event.model} · {event.ms} ms{event.tokens!=null ? " · "+event.tokens+" tok" : ""}</span>
+              </li>)}</ol>
+            </div>}
+            {differences.length>0 && <section className="mt-3 text-xs leading-6">
+              <strong>{tr(lang,"复查依据与处理结果","Evidence and recovery")}</strong>
+              {differences.map((e,i)=><p key={i}>{e.intent && <b>{e.intent} · </b>}{e.detail}</p>)}
+            </section>}
             <AuditFacts report={report} lang={lang} />
             <RollbackDetails report={report} lang={lang} />
 
@@ -429,7 +517,9 @@ export const ExecutionReportModal: React.FC<ExecutionReportModalProps> = ({
               report.run_id || report.button_clicked || report.menu_command_executed || report.amount != null ||
               report.root_run_id || report.decision || report.vendor) && (
               <div className="mt-2.5 space-y-1 text-xs text-slate-700">
-                {report.summary && (!isRollback(report) || proof) && <p className="leading-relaxed">{report.summary}</p>}
+                {report.summary && (!isRollback(report) || proof) && <p className="leading-relaxed">
+                  {closedReviewWarning(report.reviewResult) && tr(lang,"历史摘要 · ","Original summary · ")}{report.summary}
+                </p>}
                 {report.vendor && <p>{tr(lang, "供应商", "Vendor")} <strong>{report.vendor}</strong></p>}
                 {typeof report.amount === "number" && <p>{tr(lang, "金额", "Amount")} <strong>
                   {report.amount.toLocaleString(lang === "zh" ? "zh-CN" : "en-US", {minimumFractionDigits: 2, maximumFractionDigits: 20})}
@@ -504,7 +594,7 @@ export const ExecutionReportModal: React.FC<ExecutionReportModalProps> = ({
             )}
             {report.status === "INPUT_UNVERIFIED" && Boolean(report.suggestions?.length) && (
               <p className="mt-2 break-all text-xs text-amber-900">
-                {tr(lang, "请核对字段", "Review fields")} {report.suggestions?.join(" · ")}
+                {tr(lang, "停止原因与处理建议", "Why it stopped and what to check")} {report.suggestions?.join(" · ")}
               </p>
             )}
             {/* Audit Hash (collapsible in non-developer mode) */}
@@ -686,7 +776,9 @@ export const ExecutionReportModal: React.FC<ExecutionReportModalProps> = ({
               </div>
             ) : (
               <div className="px-4 py-6 text-center text-xs text-slate-400">
-                {observedInput ? tr(lang, "逐项变化见上方输入记录。请在原窗口核对实际值。",
+                {report.dry_run_dialog_cancel || report.status === "DRY_RUN" ? tr(lang,
+                  "预检没有写入字段。", "Preflight did not write fields.") :
+                  observedInput ? tr(lang, "逐项变化见上方输入记录。请在原窗口核对实际值。",
                   "See the input observations above. Check actual values in the original window.") : tr(
                   lang,
                   "本次任务没有逐字段回读值。无法据此判断窗口是否有变化。",
@@ -781,7 +873,16 @@ export const ExecutionReportModal: React.FC<ExecutionReportModalProps> = ({
                             </span>
                           </div>
                         </div>
-                        {step.detail && (
+                        {step.step === "verify_target" && st === "UNVERIFIED" && report.save_attempted ? (
+                          <p className="mt-1 text-xs text-slate-600">{tr(lang,
+                            "这是保存前的字段回读。保存结果请查看上方的独立查账记录。",
+                            "This field check preceded the save. See the independent ledger result above.")}</p>
+                        ) : step.step === "fill_review" && st === "AWAITING_SAVE" &&
+                            (report.reviewResult || report.status === "SAVED" || report.status === "NOT_SAVED") ? (
+                          <p className="mt-1 text-xs text-slate-600">{tr(lang,
+                            "填表时尚未核实保存结果。最新查账结果见上方。",
+                            "Save was pending at fill time. See the latest ledger check above.")}</p>
+                        ) : step.detail && (
                           <p className="mt-1 break-words text-xs text-slate-600">{step.detail}</p>
                         )}
                       </div>

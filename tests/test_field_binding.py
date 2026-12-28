@@ -20,6 +20,7 @@ def test_versioned_mapping_survives_restart_but_not_drift(tmp_path):
     assert not b.present(s)["version"]
     version = b.save(s, s.fingerprint, "", {"A":"发运编号", "B":"姓名"})["version"]
     reopened = sample(instance="two")
+    assert b.present(s)["vision_instance"] != b.present(reopened)["vision_instance"]
     assert Bindings(tmp_path).present(reopened)["version"] == version
     with pytest.raises(Refused, match="BINDING_CONFLICT"):
         b.save(s, s.fingerprint, "", {"A":"原单号", "B":"姓名"})

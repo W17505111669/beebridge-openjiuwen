@@ -5,6 +5,7 @@ import json
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from packages.openjiuwen_legacy_mcp.desktop_diagnostics import Observation
 
 from packages.swarm_agents.nocode_sheet import sheet, MAX_SIZE
 
@@ -33,11 +34,33 @@ def failure(exc):
 class Owner:
     def __init__(self,make):
         self.make=make
+        self._apartment=None
+
+    def _start(self):
+        studio=self.make()
+        if getattr(getattr(studio,"provider",None),"desktop",None):
+            try:
+                import uiautomation
+                # Keep one balanced COM reference on this worker. Nested scan
+                # scopes must never tear down UIA between read-only requests.
+                self._apartment=uiautomation.UIAutomationInitializerInThread()
+            except BaseException:
+                studio.close()
+                raise
+        return studio
+
+    def _stop(self):
+        try:
+            self.studio.close()
+        finally:
+            if self._apartment is not None:
+                self._apartment.Uninitialize()
+                self._apartment=None
 
     def __enter__(self):
         self.pool=ThreadPoolExecutor(1,thread_name_prefix="office-nocode")
         try:
-            self.studio=self.pool.submit(self.make).result()
+            self.studio=self.pool.submit(self._start).result()
         except BaseException:
             self.pool.shutdown()
             raise
@@ -45,17 +68,39 @@ class Owner:
 
     def __exit__(self,*exc):
         try:
-            self.pool.submit(self.studio.close).result()
+            self.pool.submit(self._stop).result()
         finally:
             self.pool.shutdown()
 
-    async def call(self,fn,*args):
+    async def call(self,fn,*args,observation_action=None):
+        trace = Observation() if observation_action in ("open", "assist", "vision_frame") else None
         try:
-            task=asyncio.get_running_loop().run_in_executor(self.pool,fn,*args)
-            return await asyncio.shield(task)
+            work = (trace.run, fn, *args) if trace else (fn, *args)
+            task=asyncio.get_running_loop().run_in_executor(self.pool,*work)
+            result = await asyncio.shield(task)
         except Exception as exc:
+            error = failure(exc)
+            if trace:
+                if observation_action == "open" and type(exc) is ValueError and exc.args == ("NO_DESKTOP",):
+                    trace.reason = "DESKTOP_UNAVAILABLE"
+                diagnostic = trace.payload("A", open_only=observation_action == "open")
+                if diagnostic:
+                    error.detail["diagnostic"] = diagnostic
+                    log.warning("Desktop observation stopped (%s, %s)", diagnostic["correlation_id"], diagnostic["reason"])
+                    raise error from None
             log.warning("No-code request stopped (%s)",type(exc).__name__)
-            raise failure(exc) from None
+            raise error from None
+        if trace and observation_action == "assist" and result.get("assist", {}).get("source") == "unavailable":
+            diagnostic = trace.payload("A")
+            if diagnostic:
+                result["assist"]["diagnostic"] = diagnostic
+                log.info("Desktop observation stopped (%s, %s)", diagnostic["correlation_id"], diagnostic["reason"])
+        if trace and observation_action == "open" and result.get("state", {}).get("stage") == "blocked":
+            diagnostic = trace.payload("A", open_only=True)
+            if diagnostic:
+                result["state"]["diagnostic"] = diagnostic
+                log.warning("Desktop observation stopped (%s, %s)", diagnostic["correlation_id"], diagnostic["reason"])
+        return result
 
 
 def unique(pairs):
@@ -93,7 +138,14 @@ def create_router(api,owner=None):
             if type(data) is not dict:raise ValueError("Object required")
         except (ValueError,TypeError,RecursionError):
             raise HTTPException(422,"Invalid command") from None
-        return await owner.call(owner.studio.command,data)
+        if data.get("action")=="stop":
+            if set(data)!={"action","rev","confirmed"} or data["confirmed"] is not True:
+                raise HTTPException(422,"Invalid command")
+            try:
+                return owner.studio.request_stop(data["rev"])
+            except ValueError as exc:
+                raise failure(exc) from None
+        return await owner.call(owner.studio.command,data,observation_action=data.get("action"))
 
     @router.post("/sheet")
     async def workbook(request:Request):

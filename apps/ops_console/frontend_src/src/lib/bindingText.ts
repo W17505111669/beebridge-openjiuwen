@@ -1,6 +1,7 @@
 import type { Lang } from "../types";
 import { tr } from "./i18n";
 import { ApiError } from "./api";
+import { diagnosticText } from "./desktopDiagnostic";
 
 const messages: Record<string, [string, string]> = {
   UNSUPPORTED: ["尚未证实填写不会自动保存，或缺少独立查账方式。仅可标定。",
@@ -36,6 +37,7 @@ export function bindingReason(code: string, lang: Lang) {
 
 export function bindingError(error: unknown, lang: Lang) {
   if (error instanceof ApiError) {
+    if (error.diagnostic) return diagnosticText(error.diagnostic,lang);
     if (error.errorCode) return bindingReason(error.errorCode, lang);
     return tr(lang, "请求未完成", "Request failed") + " · HTTP " + error.status;
   }

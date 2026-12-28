@@ -102,6 +102,7 @@ class Bindings:
             controls.append(dict(c, field=alias or c["label"], required=key in s.editable,
                                  previous_field=aliases.get(key, "")))
         return dict(window_title=s.title, application=s.application, controls=controls, document_key=s.document_key,
+                    vision_instance=intent.digest(["visual-instance-v1",s.instance,s.fingerprint]),
                     fingerprint=s.fingerprint, version=version, eligible=not reasons, reasons=reasons)
 
     def save(self, s, fingerprint, version, mapping):

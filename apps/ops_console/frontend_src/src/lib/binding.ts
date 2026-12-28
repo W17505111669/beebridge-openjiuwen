@@ -9,6 +9,7 @@ export type BindingControl = {
   role: "input" | "readonly" | "environment" | "unknown" | "action";
 };
 export type BindingSnapshot = {
+  vision_instance?: string;
   window_title: string; application: string; fingerprint: string; version: string;
   document_key: string; eligible: boolean; reasons: string[]; controls: BindingControl[];
 };

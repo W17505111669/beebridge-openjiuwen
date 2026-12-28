@@ -26,6 +26,7 @@ import httpx
 
 from packages.openjiuwen_legacy_mcp.audit_facts import evidence, projection
 from packages.openjiuwen_legacy_mcp import desktop_choices, desktop_identity, desktop_fields, desktop_outcome, desktop_uia
+from packages.openjiuwen_legacy_mcp import desktop_actions, desktop_api, desktop_register, desktop_review
 from packages.openjiuwen_legacy_mcp import desktop_dependencies
 from packages.openjiuwen_legacy_mcp import desktop_transition
 from packages.openjiuwen_legacy_mcp.user_settings import load_user_settings
@@ -35,6 +36,7 @@ from packages.openjiuwen_legacy_mcp.desktop_adapter import (
     is_input_candidate,
     _NON_INTERACTIVE_DESKTOP_CLASSES,
     DesktopControlNode,
+    DesktopSnapshot,
     DesktopSnapshotTwin,
     Win32DesktopBackend,
     _detect_canvas_regions,
@@ -273,6 +275,7 @@ class AutoDesktopRunResult:
     active_page: str = ""
     next_window: str = ""
     approval_context: Dict[str, Any] = field(default_factory=dict)
+    approval_preview: str = ""
     fields_updated: Dict[str, str] = field(default_factory=dict)
     readback_verified: Dict[str, bool] = field(default_factory=dict)
     menu_command_executed: str = ""
@@ -291,6 +294,9 @@ class AutoDesktopRunResult:
     step_timeline: List[Dict[str, Any]] = field(default_factory=list)
     suggestions: List[str] = field(default_factory=list)
     field_observations: List[Dict[str, Any]] = field(default_factory=list)
+    review_action_id: str = ""
+    review_unread: List[str] = field(default_factory=list)
+    save_attempted: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
@@ -349,6 +355,10 @@ class DesktopAutoAgent:
         self.checkpointer = None
         self.continuation_document = ""
         self.standalone_steps = False
+        self.auto_save = False
+        self.dismiss_save_notice = False
+        self.save_with_receipt = False
+        self.approval_request = ""
         self.plan_context = None
         self.approval: tuple[PersistentInterruptCheckpointer, InterruptRecord] | None = None
         self.skills_root = Path(skills_root) if skills_root else Path("packages/swarm_agents/skills")
@@ -440,9 +450,17 @@ class DesktopAutoAgent:
         if desktop_fields.protected(node):
             return False
         desktop_target.guard(self.backend, hwnd, int(node.control_id) if node.control_id.isdigit() else None)
-        if form := desktop_form.active.get():
-            form.edit(node, value)
         cls_low = control_kind(node.class_name)
+        form = desktop_form.active.get()
+        bound_edit = (form and form.review_plan and cls_low == "edit" and node.control_id.isdigit()
+                      and int(node.control_id) in form.review_plan["ids"] and form.original.get(node.control_id) == ""
+                      and hasattr(self.backend, "focus_editor") and hasattr(self.backend, "_send_message"))
+        if bound_edit:
+            self.backend.focus_editor(hwnd, int(node.control_id))
+            self.check_write()  # focus may run application validation or replace the form
+            desktop_target.guard(self.backend, hwnd, int(node.control_id))
+        if form:
+            form.edit(node, value)
         if cls_low == "combobox":
             return desktop_fields.set_combo(self.backend, node, value)
         if cls_low.startswith("uia:"):
@@ -466,7 +484,10 @@ class DesktopAutoAgent:
             if cls_low == "edit" and node.win_style & 4:
                 text = text.replace("\r\n", "\n").replace("\n", "\r\n")
             buf = ctypes.create_unicode_buffer(text)
-            send_msg(wintypes.HWND(int(node.control_id)), 0x000C, 0, ctypes.addressof(buf))
+            # WM_SETTEXT may leave a multiline edit out of its data binding.
+            # EM_REPLACESEL on a proven blank editor emits normal change notifications.
+            send_msg(wintypes.HWND(int(node.control_id)), 0x00C2 if bound_edit else 0x000C,
+                     int(bool(bound_edit)), ctypes.addressof(buf))
             time.sleep(0.10)
             return None
         if hasattr(self.backend, "_user32"):
@@ -579,6 +600,16 @@ class DesktopAutoAgent:
             if uia_ok is False:
                 break
 
+        form = desktop_form.active.get()
+        if (form and form.review_plan and len(updated) > 1 and len(updated) == len(bindings)
+                and not uia_verified and hasattr(self.backend, "focus_editor")):
+            # Leave the last edit through another already-authorized text field.
+            # Do not tab to an unknown control or invoke the submit button.
+            first = int(ids[next(iter(updated))])
+            if first in form.review_plan["ids"]:
+                self.check_write()
+                self.backend.focus_editor(hwnd, first)
+                self.check_write()
         if updated:
             win32_keys = [k for k in updated if k not in uia_verified]
             by_id: Dict[str, str] = {}
@@ -656,7 +687,13 @@ class DesktopAutoAgent:
         timeout_s: float = 12.0,
     ) -> List[Dict[str, str]]:
         """可选 LLM 辅助多步桌面动作规划器（仅在确定性匹配未命中且配置真实 LLM 时触发，严格 12s 超时）。"""
-        has_llm, base_url, api_key, model = _has_live_llm_env()
+        if hasattr(self, "desktop_model"):
+            if not self.desktop_model:
+                return []
+            url, model, api_key = self.desktop_model
+            has_llm, base_url = True, url.removesuffix("/chat/completions")
+        else:
+            has_llm, base_url, api_key, model = _has_live_llm_env()
         if not has_llm:
             return []
 
@@ -726,10 +763,12 @@ class DesktopAutoAgent:
         }
 
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_s, connect=min(5.0, timeout_s))) as client:
+            from .desktop_models import inference_options
+            payload.update(inference_options(base_url+"/chat/completions",model))
+            async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_s, connect=min(5.0, timeout_s)), trust_env=False) as client:
                 resp = await client.post(
                     f"{base_url}/chat/completions",
-                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
                     json=payload,
                 )
                 resp.raise_for_status()
@@ -765,26 +804,23 @@ class DesktopAutoAgent:
             action = step["action"]
             target = step["target"]
             resolved_label = ""
-            if action == "menu":
-                sc, path, _ = self._find_best_menu_command(target, menu_commands)
-                if sc >= 0.50:
-                    resolved_label = path
+            if action == "menu" and target in menu_commands:
+                resolved_label = target
             elif action == "click":
-                sc, node = self._find_best_button_node(target, controls)
-                if sc >= 0.45 and node is not None:
-                    resolved_label = node.text.replace("&", "").strip()
+                hits = [n for n in controls if n.visible and n.enabled
+                        and control_kind(n.class_name) in _DESKTOP_BUTTON_CLASSES
+                        and n.text.replace("&", "").strip() == target]
+                if len(hits) == 1:
+                    resolved_label = target
             elif action == "set_text":
-                sc, node, lbl = self._find_best_input_node(target, controls)
-                if sc >= 0.40 and node is not None:
-                    resolved_label = lbl or target
-
-            # First step must ground cleanly to an existing discovered control/menu to block hallucinations
+                names = [name for _, name, enabled in self._collect_input_candidates(controls)
+                         if enabled and name == target]
+                if len(names) == 1:
+                    resolved_label = target
+            # Subsequent unresolved labels are rejected by the ordinary
+            # pre-write hold, which reports the field without sending anything.
             if idx == 0 and not resolved_label:
-                logger.warning(
-                    "LLM desktop plan rejected: first step %s(%r) does not match any discovered control/menu",
-                    action,
-                    target,
-                )
+                logger.warning("Desktop suggestion rejected: step %d lacks a unique native target", idx + 1)
                 return []
             validated.append({**step, "resolved_label": resolved_label})
         return validated
@@ -829,20 +865,11 @@ class DesktopAutoAgent:
     ) -> Tuple[DesktopAppProfile, int, float]:
         """零人工配置：秒级扫描任意运行中桌面窗口的控件标签（Win32+UIA+OCR）与完整菜单树。"""
         t0 = time.perf_counter()
-        ocr_words: List[Dict[str, Any]] = []
-        try:
-            hwnd, _, _ = self.backend.find_window(title_regex)
-            raw_png_bytes, _ = self.backend.capture_window_png(hwnd)
-            if raw_png_bytes:
-                ocr_words = extract_ocr_words_from_png(raw_png_bytes)
-        except Exception as exc:
-            logger.debug("Optional OCR capture skipped during auto_discover: %s", exc)
         profile = inspect_desktop_window_to_profile(
             title_regex,
             profile_id=profile_id,
             executable_name=executable_name,
             backend=self.backend,
-            ocr_words=ocr_words,
         )
         profile.disabled_controls_skipped = int(getattr(self.backend, "last_disabled_skipped", profile.disabled_controls_skipped))
         discovery_ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -861,6 +888,7 @@ class DesktopAutoAgent:
         dry_run_dialog_cancel: bool = False, save_profile: bool = False,
     ) -> AutoDesktopRunResult:
         self.audit_ledger.check_write()
+        self.deltas = []
         started = time.perf_counter()
         rec = self.approval[1] if self.approval else None
         db = self.audit_ledger.ledger_path.parent / "web_requests.db"
@@ -879,8 +907,15 @@ class DesktopAutoAgent:
                    for text in (title_regex,profile_id,goal,*inputs.keys(),*inputs.values())):
                 raise desktop_target.WindowRefused("INPUT_UNVERIFIED","目标、字段或输入包含空字符，已停止写入。")
             with desktop_session.exclusive(db.parent, step=desktop_flow.bound_step.get() is not None):
-                lease = desktop_target.WindowLease.capture(self.backend, title_regex)
                 expected = desktop_flow.bound_step.get()
+                if hasattr(self.backend, "window_binding"):
+                    registered = desktop_session.registered_profile(
+                        self.profiles_dir or db.parent / "desktop_profiles", profile_id)
+                    self.backend.window_binding = registered.window_binding if registered else ""
+                    self.backend.observe_disabled_buttons = self.auto_save or self.save_with_receipt
+                    if expected:
+                        self.backend.window_binding=getattr(expected[0].backend,"window_binding","")
+                lease = desktop_target.WindowLease.capture(self.backend, title_regex)
                 if expected:
                     window, page = expected
                     if not lease or (window.pid,window.hwnd,window.title)!=(lease.pid,lease.hwnd,lease.title):
@@ -898,6 +933,11 @@ class DesktopAutoAgent:
                             title_regex=title_regex, profile_id=profile_id, goal=goal, params=params,
                             approved=approved, dry_run_dialog_cancel=dry_run_dialog_cancel, save_profile=save_profile,
                         )
+                        form = desktop_form.active.get()
+                        if (self.auto_save and form and form.review_verified and not form.action_started
+                                and not dry_run_dialog_cancel and result.status=="UNVERIFIED"
+                                and len(execution.actions)==1 and result.audit.get("audit_status")=="SEALED"):
+                            desktop_actions.dispatch_save(self,form,form.review_profile,lease,result)
                     if not result.idempotent_replay:
                         result.action_id = execution.action_id
                         result.root_run_id = execution.root_run_id
@@ -917,6 +957,9 @@ class DesktopAutoAgent:
                                     "write_phase": "PRE_SUBMIT", "intent": result.approval_context,
                                     "continuation": execution.current.key[2].partition("EXECUTE_AFTER_")[2],
                                     "standalone_steps": self.standalone_steps,
+                                    "save_with_receipt": self.save_with_receipt,
+                                    "auto_save": self.auto_save,
+                                    "dismiss_save_notice": self.dismiss_save_notice,
                                     **({"workflow_plan":self.plan_context} if self.plan_context else {}),
                                     "needs_input": masked != (params or {}), "business_id": result.business_id,
                                     "app_type": "desktop", "profile_id": result.profile_id, "title_regex": title_regex,
@@ -926,6 +969,41 @@ class DesktopAutoAgent:
                             )
                             result.interrupt_id = rec.interrupt_id
                         execution.finish(result.to_dict())
+                        form = desktop_form.active.get()
+                        if (form and form.review_verified and form.review_plan and len(execution.actions) == 1
+                                and not goal and not result.menu_command_executed and result.status=="UNVERIFIED"
+                                and ((not form.action_started and not result.button_clicked) or result.save_attempted)):
+                            try:
+                                desktop_review.register(db, self.audit_ledger, execution.action_id, form.review_plan,
+                                                        attempted=result.save_attempted)
+                            except Exception as exc:
+                                logger.warning("Could not seal desktop fill review (%s)", type(exc).__name__)
+                            else:
+                                if form.review_plan.get("input_only"):
+                                    result.status="FILLED_ONLY"
+                                    result.message="字段已完整回读，但没有可独立核对的台账。请在原软件核实保存结果。"
+                                    result.step_timeline.append({"step":"fill_review","status":result.status,
+                                                                 "detail":result.message})
+                                    return result
+                                result.status = "AWAITING_SAVE"
+                                result.review_action_id = execution.action_id
+                                result.review_unread = form.review_plan["unread"]
+                                result.message = (f"{len(result.field_observations)} 项字段已读回，内容一致。"
+                                                  "请在原软件保存或取消，然后打开报告重新查账。")
+                                if result.save_attempted:
+                                    result.message="已尝试保存，尚未核实结果。请仅重新查账，勿再次保存。"
+                                    try:
+                                        receipt=desktop_actions.settle(db,self.audit_ledger,execution.action_id,
+                                                                       lease,form.review_profile)
+                                        if receipt and receipt["status"]=="SAVED":
+                                            result.status="SAVED"
+                                            result.message="已自动保存并从独立列表核对本笔全部填写字段。"
+                                            result.audit.update(evidence_level="DESKTOP_READBACK",business_state="SAVED",
+                                                                review_audit=receipt["review_audit"])
+                                    except Exception as exc:
+                                        logger.warning("Automatic reconciliation pending (%s)",type(exc).__name__)
+                                result.step_timeline.append({"step":"fill_review","status":result.status,
+                                                             "detail":result.message})
                     return result
                 finally:
                     desktop_form.active.reset(form_token)
@@ -938,9 +1016,55 @@ class DesktopAutoAgent:
                 status=exc.status, profile_id=profile_id or "desktop-auto",
                 window_title=lease.title if lease else "", total_ms=round((time.perf_counter()-started)*1000,2),
                 discovery_ms=0, controls_discovered=0, menus_discovered=0,
-                business_id=desktop_outcome.business_id(params or {}), message=str(exc),
+                business_id=(execution.current.key[3] if execution.actions else
+                             desktop_outcome.business_id(params or {})), message=str(exc),
+                review_action_id=getattr(exc,"review_action_id",""),
+                save_attempted=getattr(exc,"save_attempted",False),
                 suggestions=list(exc.titles), step_timeline=[{"step":"window_check","status":"blocked","detail":str(exc)}],
             )
+
+    def _create_via_api(self, connection, form, execution, business_id, steps, started, discovery_ms):
+        """A single create under the same reservation as native entry. Never edit or click on this path."""
+        profile = form.review_profile
+        plan = form.review_plan
+        lease = desktop_target.active.get()
+        fresh = desktop_api.connect(execution.db.parent, profile.profile_id, lease)
+        if not fresh or fresh.signature != plan["api_source"]:
+            raise desktop_target.WindowRefused("REVIEW_REQUIRED", "接口能力发生变化，未提交。")
+        view = fresh.observe(lease, profile)
+        if (desktop_review._binding(plan, view) != "SAME" or not view.editable or any(view.values)
+                or desktop_review.compare(plan, view) != "ABSENT"):
+            raise desktop_target.WindowRefused("REVIEW_REQUIRED", "接口列表或编辑状态已变化，未提交。")
+        self.check_write()
+        facts = evidence(execution.run_id, profile.profile_id, "UNVERIFIED", app_type="desktop",
+                         refs={"business_id":business_id, "fill_review":plan, "channel":"API"})
+        facts["action_id"] = execution.action_id
+        bundle = self.audit_ledger.seal(AuditBundle(
+            run_id=execution.run_id, idempotency_key="DSK-" + execution.run_id,
+            tool_name="desktop.auto." + profile.profile_id, tier_used="BusinessAPI",
+            outcome="UNVERIFIED", evidence_v2=facts, twin_verified=False, reconciliation_rate=None))
+        if not bundle.bundle_sha256:
+            raise desktop_target.WindowRefused("REVIEW_REQUIRED", "无法封存接口提交凭据，未发送。")
+
+        def sending():
+            self.check_write()
+            form.action_started = True
+
+        try:
+            connection.create(lease, plan, form, business_id, sending)
+        except Exception:
+            if not form.action_started:
+                raise
+            # The independent register is the only way to settle a possible send.
+            logger.warning("API acknowledgement unavailable; reconciling the original action")
+        form.review_verified = True
+        steps.append({"step":"automatic_save","status":"attempted","channel":"API"})
+        return AutoDesktopRunResult(
+            run_id=execution.run_id, status="UNVERIFIED", business_id=business_id, profile_id=profile.profile_id,
+            window_title=lease.title, discovery_ms=discovery_ms, total_ms=round((time.perf_counter()-started)*1000,2),
+            controls_discovered=len(form.shape), menus_discovered=len(form.menus), tier_used="BusinessAPI",
+            audit_sha256=bundle.bundle_sha256, audit=projection(bundle), step_timeline=steps, save_attempted=True,
+            message="已尝试通过登记接口创建，结果待核实。请勿重复提交。")
 
     async def _observe_execution(self, *, execution, title_regex, profile_id, **kwargs):
         """Preserve partial inputs while the original interaction lease and form are still active."""
@@ -983,6 +1107,7 @@ class DesktopAutoAgent:
                     and rows and all(r.get("attempted") is True and r.get("verified") is True for r in rows)
                     and {r["field"] for r in rows}==set(result.fields_updated)==set(result.readback_verified)
                     and all(v is True for v in result.readback_verified.values())):
+                form.review_verified = bool(form.review_plan and len(rows) == form.review_plan["fields"])
                 result.message = (f"{len(rows)} 项字段已读回，内容一致。未点击按钮或菜单。"
                                   "保存与业务结果未核实，请在原窗口核对，勿重复执行。")
             else:
@@ -1012,6 +1137,16 @@ class DesktopAutoAgent:
         previous_profile = desktop_session.registered_profile(directory, profile_id)
         if previous_profile and previous_profile.profile_id.casefold() != profile_id.casefold():
             profile_id = previous_profile.profile_id
+        lease = desktop_target.active.get()
+        connection = None
+        if previous_profile and desktop_flow.bound_step.get() is None:
+            connection = desktop_api.connect(execution.db.parent, previous_profile.profile_id, lease)
+            if connection:
+                self.backend.desktop_connection = connection
+                step_timeline.append({"step":"business_api","status":"connected",
+                                      "read":connection.can_read,"create":connection.can_create})
+            elif hasattr(self.backend, "desktop_connection"):
+                self.backend.desktop_connection = None
         # Step 1: Auto-discover window, neighbor-paired Win32/UIA controls, and Win32 menu tree
         profile, ctrl_count, discovery_ms = self.auto_discover(
             title_regex,
@@ -1042,6 +1177,12 @@ class DesktopAutoAgent:
         best_menu = self._find_best_menu_command(goal, profile.menu_commands)
         best_btn = self._find_best_button_node(goal, controls)
         chosen_label = best_menu[1] if best_menu[0] >= best_btn[0] else (best_btn[1].text if best_btn[1] else "")
+        if self.save_with_receipt:
+            if (not self.standalone_steps or self.auto_save or (approved and not self.approval) or self.plan_context
+                    or self.continuation or desktop_flow.bound_step.get() or not requested
+                    or best_btn[0] < .35 or best_menu[0] >= best_btn[0]
+                    or desktop_actions.receipt_target(previous_profile, controls, goal) is not best_btn[1]):
+                raise desktop_target.WindowRefused("INPUT_UNVERIFIED", "保存回执模式需要明确的业务字段和唯一保存按钮。")
         # A request for "Next" cannot exempt "Save & Next", a canvas or an unresolved model plan.
         tab_action = None if goal else ""  # Only an explicitly empty goal is fill-only.
         if desktop_tabs.navigation(goal) and max(best_menu[0], best_btn[0]) >= .35:
@@ -1072,6 +1213,46 @@ class DesktopAutoAgent:
                 business_id=business_id, active_page=tab.page if tab else "", message=message,
                 suggestions=reasons, step_timeline=step_timeline+[{"step":"scope_check","status":"blocked","detail":message}])
 
+        team = getattr(self, "team", None)
+        if team:
+            from .desktop_recovery import Observation
+            mode = ("ledger" if self.auto_save else "receipt" if self.save_with_receipt
+                    else "action" if goal else "fill")
+
+            def scan_team():
+                desktop_target.guard(self.backend, hwnd, rescan=True)
+                live_hwnd,live_title,live_rect=self.backend.find_window(title_regex)
+                if live_hwnd!=hwnd or live_title!=win_title or self._window_pid(hwnd)!=pid:
+                    raise desktop_target.WindowRefused("WINDOW_CHANGED","窗口身份变化，请重新选窗。")
+                scan = self._inspect_controls_for_hwnd(hwnd,live_rect)[0]
+                return grid.filter_controls(scan) if grid else scan
+
+            inspect = Observation(self,profile,controls,eff_params,lease,connection,scan_team,
+                                  aliases=not (tab or grid or approved or self.continuation or self.plan_context
+                                               or self.approval or connection or desktop_flow.bound_step.get()))
+            facts = dict(inspect.describe(),mode=mode,preflight=dry_run_dialog_cancel)
+
+            if getattr(team,"pending_snapshot",None) is not None:
+                if controls!=team.pending_snapshot or previous_profile!=team.pending_profile:
+                    return scope_hold(["重新识别时界面再次改变，未发出操作。"])
+                team.pending_snapshot=None
+                await team.note("leader","investigate","重新识别与两次稳定快照一致，开始核对原任务。")
+            reason = await team.prepare(facts, inspect)
+            if reason:
+                # The sole restart is strictly before claim/approval/dispatch, never after an effect.
+                if (team.reobserve and inspect.refresh is not None and lease and not execution.actions
+                        and not (grid or tab or approved or self.approval or self.continuation or self.plan_context
+                                 or desktop_flow.bound_step.get() or save_profile or desktop_form.active.get())):
+                    lease.check()
+                    team.pending_snapshot=inspect.refresh
+                    team.pending_profile=previous_profile
+                    return await self._execute(execution=execution,title_regex=title_regex,profile_id=profile_id,
+                        goal=goal,params=params,approved=False,dry_run_dialog_cancel=dry_run_dialog_cancel,save_profile=False)
+                return scope_hold([team.stop_reason or reason])
+            if inspect.repaired:
+                requested = dict(eff_params)
+                policy_values = dict(eff_params)
+                business_id = (desktop_outcome.business_id(eff_params) or document or business_id).strip()
         from .legacy_observation import permits
         if not permits(controls,goal,requested):
             return scope_hold(["当前窗口只允许已核对的文本字段试填，不支持执行按钮或菜单。"])
@@ -1085,7 +1266,19 @@ class DesktopAutoAgent:
                         !=ref.get("skill_version")
                     or desktop_flow.window_stamp(lease,ref["template"])!=ref.get("stamp")):
                 return scope_hold(["已确认的窗口、策略或唯一按钮已变化。"])
-        if dry_run_dialog_cancel:
+        standalone = (self.standalone_steps and desktop_flow.bound_step.get() is None
+                      and goal == "" and not self.plan_context and not self.continuation)
+        single_fill = standalone and not self.approval
+        if self.auto_save and (not standalone or not requested or tab or grid or (approved and not self.approval)):
+            return scope_hold(["自动保存只支持普通单笔空白表单，目标栏请留空。"])
+        if single_fill and "business_ref" in (params or {}) and (
+                not isinstance(reference,str) or not reference.strip() or len(reference.strip())>160):
+            return scope_hold(["业务引用为空或格式无效，请移除该参数以自动生成。"])
+        shared_preview = (self.standalone_steps and desktop_flow.bound_step.get() is None
+                          and not self.plan_context and not self.approval and not self.continuation)
+        if dry_run_dialog_cancel and shared_preview and goal and max(best_btn[0],best_menu[0]) < .35:
+            return scope_hold(["无法在预检中确定唯一操作，请重新选择按钮或菜单。"])
+        if dry_run_dialog_cancel and not shared_preview:
             # All routes, including pre-approved calls, stop before any target mutation.
             planned, unresolved = desktop_fields.resolve(self, controls, eff_params)
             notes = scope_issues + list(unresolved) + desktop_fields.invalid_choices(self.backend, planned, eff_params)
@@ -1132,56 +1325,32 @@ class DesktopAutoAgent:
         if intent.gate(policy.evaluate(tool), bound=False) == "DENY":
             return scope_hold(["当前策略拒绝此操作。"])
 
-        # Step 3: Freeze Snapshot Shadow Twin (strict 0 outbound desktop actions)
-        png_bytes, _ = self.backend.capture_window_png(hwnd)
-        twin_frame = self.twin.capture_frozen_twin(
-            profile_id=profile.profile_id,
-            window_title=win_title,
-            window_rect=win_rect,
-            png_bytes=png_bytes,
-            controls=controls,
-        )
-        step_timeline.append(
-            {
-                "step": "snapshot_twin",
-                "status": "ok",
-                "som_marks": len(twin_frame.som_marks),
-                "outbound_actions": twin_frame.outbound_desktop_actions,
-            }
-        )
-
-        # Validate unmatched goal BEFORE any desktop mutation (Canvas 3/3 Twin -> optional LLM planner -> NO_MATCH)
-        verified_canvas_bbox: Optional[Tuple[float, float, float, float]] = None
-        llm_plan: List[Dict[str, str]] = []
+        # Native fields and API records do not need a picture. Check model
+        # suggestions against the same controls before considering a registered canvas.
+        png_bytes = b""
+        twin_frame = DesktopSnapshot(rid, profile.profile_id, win_title, win_rect, b"", b"", [], controls)
+        step_timeline.append({"step":"snapshot_twin","status":"structured","outbound_actions":0})
+        verified_canvas_bbox = None
+        llm_plan = []
         if goal.strip() and best_menu[0] < 0.35 and best_btn[0] < 0.35:
+            raw_plan = await self._plan_actions_with_llm(
+                window_title=win_title, goal=goal, controls=controls, menu_commands=profile.menu_commands)
+            llm_plan = self._validate_llm_plan(raw_plan, controls, profile.menu_commands)
+            if llm_plan:
+                step_timeline.append({"step":"llm_plan","status":"grounded","steps_planned":len(llm_plan),
+                                      "plan":[{"action":s["action"],"target":s["resolved_label"]} for s in llm_plan]})
             has_submit_intent = any(tok in _expand_tokens(goal) for tok in _SUBMIT_GOAL_TOKENS)
-            if has_submit_intent:
+            registered_canvas = previous_profile and any(
+                c.action == "click_canvas" and c.field_key == previous_profile.submit_control_key
+                and c.control_name == goal for c in previous_profile.controls)
+            if not raw_plan and has_submit_intent and (registered_canvas or not hasattr(self.backend, "_get_process_name")):
+                png_bytes, _ = self.backend.capture_window_png(hwnd)
+                twin_frame = self.twin.capture_frozen_twin(profile_id=profile.profile_id, window_title=win_title,
+                                                         window_rect=win_rect, png_bytes=png_bytes, controls=controls)
                 candidates = _detect_canvas_regions(png_bytes, controls)
-                if len(candidates) == 1:
-                    ok_3, _ = self.twin.verify_patch_3_of_3(target_bbox=candidates[0])
-                    if ok_3:
-                        verified_canvas_bbox = candidates[0]
-
-            if verified_canvas_bbox is None:
-                raw_plan = await self._plan_actions_with_llm(
-                    window_title=win_title,
-                    goal=goal,
-                    controls=controls,
-                    menu_commands=profile.menu_commands,
-                )
-                llm_plan = self._validate_llm_plan(raw_plan, controls, profile.menu_commands)
-                if llm_plan:
-                    step_timeline.append(
-                        {
-                            "step": "llm_plan",
-                            "status": "ok",
-                            "steps_planned": len(llm_plan),
-                            "plan": [
-                                {"action": s["action"], "target": s["resolved_label"] or s["target"]}
-                                for s in llm_plan
-                            ],
-                        }
-                    )
+                if len(candidates) == 1 and self.twin.verify_patch_3_of_3(target_bbox=candidates[0])[0]:
+                    verified_canvas_bbox = candidates[0]
+                    step_timeline.append({"step":"visual_confirmation","status":"ok"})
 
             if verified_canvas_bbox is None and not llm_plan:
                 if suggestions:
@@ -1238,6 +1407,12 @@ class DesktopAutoAgent:
             eff_params.update(resets)
             step_timeline.append({"step": "restore_blank_choices", "status": "planned", "fields": list(resets)})
         if llm_plan:
+            if self.standalone_steps and any(
+                    step["action"] == "set_text" and
+                    (step["resolved_label"] not in eff_params or
+                     str(eff_params[step["resolved_label"]]) != step["value"])
+                    for step in llm_plan):
+                return scope_hold(["模型建议包含用户没有提供的字段值，已停止。请先核对录入资料。"])
             best_menu, best_btn, blocked = self._merge_suggestion(
                 llm_plan, controls, profile.menu_commands, eff_params, business_id,
             )
@@ -1267,6 +1442,13 @@ class DesktopAutoAgent:
                 return scope_hold(["窗口单号与标签页单号不一致。"])
         if reference and (not isinstance(reference, str) or reference.strip() != business_id):
             return scope_hold(["业务引用与目标单据不一致，请核对业务单号。"])
+        if not business_id and standalone and planned_inputs and not (grid or tab or linked):
+            # The same normalized business values under the same profile get the
+            # same key on preview, execution and retry, including after a restart.
+            canonical_inputs = desktop_fields.policy_values(all_bindings, planned_inputs)
+            business_id = "AUTO-" + intent.digest([profile_key, sorted(
+                (desktop_fields.normalized(k),str(v).replace("\r\n","\n"))
+                for k,v in canonical_inputs.items())])[:24].upper()
         if not business_id:
             return scope_hold(["请补充业务单号或持久业务引用 business_ref。"])
         canonical = desktop_fields.policy_values(all_bindings, policy_values)
@@ -1310,6 +1492,46 @@ class DesktopAutoAgent:
         if self.standalone_steps and continuation and not (transfer and transfer.predecessor):
             return scope_hold(["前序动作未核实，已停止执行。"])
         operation = "EXECUTE" if not continuation else "EXECUTE_AFTER_" + continuation
+        if (verdict in {"ALLOW","PENDING_APPROVAL"} and self.standalone_steps and desktop_flow.bound_step.get() is None
+                and goal == "" and planned_inputs
+                and not (self.plan_context or continuation or transfer or missing_inputs
+                         or grid or tab or linked or llm_plan or verified_canvas_bbox or resets)):
+            if connection and connection.can_read and self.auto_save:
+                form.review_plan = connection.baseline(desktop_target.active.get(), previous_profile,
+                                                       all_bindings, planned_inputs)
+                if connection.can_create:
+                    form.review_plan["api_create"] = True
+            else:
+                form.review_plan = desktop_register.candidate(
+                    desktop_target.active.get(), previous_profile, all_bindings, planned_inputs)
+            if form.review_plan:
+                form.review_plan["form_key"]=desktop_review.form_identity(form)
+            elif not self.auto_save:
+                form.review_plan=desktop_review.only_inputs(form,all_bindings,application_id,previous_profile)
+            form.review_profile = previous_profile
+        if self.auto_save:
+            if previous_profile and previous_profile.high_risk_actions:
+                return scope_hold(["该配置另有限制的高风险动作，不能自动保存。请核对具体操作和审批范围。"])
+            if missing_inputs:
+                return scope_hold(["有字段未能绑定。请核对当前窗口和选项后重新预检。"])
+            if not form.review_plan:
+                return scope_hold(["未找到能核对全部录入值的独立台账，未提交。可选核对回执模式重新预检，保存后需在原软件查账。"])
+            if not desktop_actions.complete(form):
+                return scope_hold(["表单有未覆盖的字段、已有值或筛选条件。请核对原窗口。如只需填写，请取消自动保存后重新预检。"])
+            if not form.review_plan.get("api_create"):
+                try:
+                    save_target=desktop_actions.unique(controls,"save",allow_disabled=True)
+                    form.review_plan["save_button"]=desktop_actions.button_key(save_target)
+                    if self.dismiss_save_notice:
+                        form.review_plan["dismiss_save_notice"] = True
+                    form.save_control=save_target.control_id
+                except desktop_target.WindowRefused as exc:
+                    return scope_hold([str(exc)])
+        api_create = bool(self.auto_save and form.review_plan and form.review_plan.get("api_create"))
+        step_timeline.append({"step":"route","status":"selected",
+                              "write":"API" if api_create else "Windows",
+                              "review":"API" if (form.review_plan or {}).get("api_source") else
+                              "ledger" if (form.review_plan or {}).get("columns") else "receipt" if goal else "fields"})
         scope = intent.scope(
             "desktop:" + profile.profile_id, "EXECUTE", business_id,
             plan=[operation, tool, title_regex, goal, params, pid, hwnd, win_title, document,
@@ -1317,12 +1539,16 @@ class DesktopAutoAgent:
                   verified_canvas_bbox, canvas_signature, form.binding(), application_id,
                   previous_profile.model_dump(mode="json") if previous_profile else None]
                   + ([linked.binding()] if linked else [])
+                  + ([form.review_plan] if form.review_plan else [])
+                  + (["explicit_receipt"] if self.save_with_receipt else [])
+                  + (["automatic_save", self.dismiss_save_notice] if self.auto_save else [])
                   + ([transfer.predecessor] if transfer and transfer.predecessor else [])
                   + ([self.plan_context] if self.plan_context else []),
             skill={**profile.model_dump(mode="json"), "profile_id": profile_key}, threshold=self.high_amount_threshold,
         )
         key = intent.identity("local", "desktop:" + profile.profile_id, operation, business_id)
-        desktop_session.bind(execution.db, key, application_id, execution.root_run_id)
+        desktop_session.bind(execution.db, key, application_id, execution.root_run_id,
+                             candidate=form.review_plan,preview=dry_run_dialog_cancel)
 
         def pending_check(row):
             path = execution.db.parent / "interrupts.json"
@@ -1352,20 +1578,15 @@ class DesktopAutoAgent:
                                               "evidence_level", "approval_id") if k in saved}
             return out
 
-        if self.approval or verdict == "PENDING_APPROVAL":
-            if not self.approval:
-                if saved := claim():
-                    return saved
-                message = reason or "此操作需要审批。"
-                return AutoDesktopRunResult(
-                    run_id=rid, status="PENDING_APPROVAL", business_id=business_id,
-                    approval_context=scope, window_title=win_title, profile_id=profile.profile_id,
-                    discovery_ms=discovery_ms, total_ms=round((time.perf_counter() - t0) * 1000, 2),
-                    controls_discovered=ctrl_count, menus_discovered=len(profile.menu_commands),
-                    tier_used="Tier0_PolicyGate", message=message, discovered_profile=profile.model_dump(),
-                    step_timeline=step_timeline + [{"step": "policy_gate", "status": "blocked", "detail": message}],
-                    suggestions=suggestions,
-                )
+        # A preview digest is only a request for review. It is never a permit.
+        needs_approval = verdict == "PENDING_APPROVAL" and not self.approval
+        fingerprint = intent.digest(["desktop-review-v1", scope])
+        if self.approval_request and (not needs_approval or dry_run_dialog_cancel
+                                      or self.approval_request != fingerprint):
+            return scope_hold(["预检后窗口、资料、动作或门槛已变化。未写入，未申请审批，请重新预检。"])
+        if self.approval and dry_run_dialog_cancel:
+            return scope_hold(["预检不能消耗审批许可。"])
+        if self.approval:
             checkpoint, rec = self.approval
             claimed = await checkpoint.claim_approval(
                 rec.interrupt_id, tool=tool, key=business_id, scope=scope, attempt=rid, root=rec.run_id,
@@ -1421,11 +1642,25 @@ class DesktopAutoAgent:
         if stale:
             return carryover(stale)
 
-        def scope_current() -> bool:
+        # The result message is computed later. Keep the authorization decision
+        # stable for the final post-readback save under this same permit.
+        def scope_current(policy_reason=reason) -> bool:
             enforce_fill_only()
-            desktop_target.guard(self.backend, hwnd, rescan=True)
-            if self.backend.find_window(title_regex) != (hwnd, win_title, win_rect):
-                return False
+            if form.notice is None:
+                desktop_target.guard(self.backend, hwnd, rescan=True)
+                if self.backend.find_window(title_regex) != (hwnd, win_title, win_rect):
+                    return False
+            else:
+                # Only the bound notice may be addressed while the editor is
+                # disabled. Preserve the full permit, policy and form checks.
+                from . import desktop_notice
+                notice, headers = form.notice
+                lease = desktop_target.active.get()
+                if (not self.auto_save or not self.dismiss_save_notice or not form.action_started
+                        or not form.review_plan.get("dismiss_save_notice") or not lease
+                        or self.backend.matching_windows(title_regex) != [(hwnd, win_title, win_rect)]
+                        or desktop_notice.observe(lease, headers) != notice):
+                    return False
             if self._window_pid(hwnd) != pid:
                 return False
             declaration = desktop_session.registered_profile(directory, profile_id)
@@ -1453,9 +1688,10 @@ class DesktopAutoAgent:
             if threshold != self.high_amount_threshold:
                 return False
             if not self.approval:
-                ordinary = PolicyEngine(threshold).evaluate(tool, is_ambiguous=bool(reason))
-                return intent.gate(ordinary, bound=False) == "ALLOW"
-            decision_now = PolicyEngine(threshold).evaluate(tool, is_ambiguous=bool(reason))
+                ordinary = PolicyEngine(threshold).evaluate(tool, is_ambiguous=bool(policy_reason))
+                # A stable pending decision allows only the early return below.
+                return intent.gate(ordinary, bound=False) == ("PENDING_APPROVAL" if needs_approval else "ALLOW")
+            decision_now = PolicyEngine(threshold).evaluate(tool, is_ambiguous=bool(policy_reason))
             return (threshold == self.high_amount_threshold and intent.gate(decision_now, bound=True) == "ALLOW"
                     and bool(checkpoint.current_claim(
                         rec.interrupt_id, tool=tool, key=business_id, scope=scope, attempt=rid, root=rec.run_id,
@@ -1464,6 +1700,43 @@ class DesktopAutoAgent:
         if not scope_current():
             return scope_hold(["执行前审批、单据或字段已变化，请重新检查整单。"])
 
+        if needs_approval:
+            message = reason or "该操作需要人工审批。"
+            if dry_run_dialog_cancel:
+                message += " 预检未写入，也未创建待办。提交审批后，请在审批中心核对原单。"
+            else:
+                if saved := claim():
+                    return saved
+            return AutoDesktopRunResult(
+                run_id=rid, status="APPROVAL_REQUIRED" if dry_run_dialog_cancel else "PENDING_APPROVAL",
+                business_id=business_id, approval_context={} if dry_run_dialog_cancel else scope,
+                approval_preview=fingerprint if dry_run_dialog_cancel else "",
+                window_title=win_title, profile_id=profile.profile_id,
+                discovery_ms=discovery_ms, total_ms=round((time.perf_counter()-t0)*1000,2),
+                controls_discovered=ctrl_count, menus_discovered=len(profile.menu_commands),
+                tier_used="Tier0_PolicyGate",message=message,discovered_profile=profile.model_dump(),
+                step_timeline=step_timeline+[{"step":"policy_gate","status":"approval_required",
+                                              "detail":message}])
+        if dry_run_dialog_cancel:
+            detail = "预检未写入、点击或提交。"
+            if api_create:
+                detail += "已核实登记接口及原台账。实际执行仅通过业务 API 创建一次，不点击软件保存按钮。"
+            elif self.auto_save:
+                detail += "已定位唯一保存按钮，填写并回读后将再次核对按钮状态。"
+                if self.dismiss_save_notice:
+                    detail += "仅允许关闭一次可核实的保存成功通知。"
+            if self.save_with_receipt:
+                detail += f"已定位“{goal}”。实际执行只尝试一次，并检查软件回执。独立账目需另行核对。"
+            if not goal:
+                detail += ("已核对原列表，支持填写后重新查账。" if form.review_plan and not form.review_plan.get("input_only") else
+                           "未能核对原列表，当前不支持填写后确认保存。")
+            return AutoDesktopRunResult(
+                run_id=rid,status="DRY_RUN",window_title=win_title,business_id=business_id,
+                profile_id=profile.profile_id,discovery_ms=discovery_ms,
+                total_ms=round((time.perf_counter()-t0)*1000,2),controls_discovered=ctrl_count,
+                menus_discovered=len(profile.menu_commands),tier_used="Desktop_Preview",
+                message=detail,discovered_profile=profile.model_dump(),
+                step_timeline=step_timeline+[{"step":"preview","status":"skipped","detail":detail}])
         if saved := claim():
             return saved
         execution.snapshot_version = scope["skill_version"]
@@ -1476,6 +1749,8 @@ class DesktopAutoAgent:
 
         desktop_form.active.set(form)
         _write_gate.set(WriteGate(execution.current, recheck))
+        if api_create:
+            return self._create_via_api(connection, form, execution, business_id, step_timeline, t0, discovery_ms)
 
         # Resolve option-driven changes before binding text edits. Native applications
         # can replace every child HWND when changing the payment method or a switch.
@@ -1514,9 +1789,12 @@ class DesktopAutoAgent:
                 result.status = "FAILED"
                 result.message = "缺少联动字段，请人工核对。" + result.message
             return result
+        if team and linked and self.deltas and self.deltas[-1]["kind"]=="dependent_inputs":
+            if not await team.transition(self.deltas[-1],scope_current):
+                return scope_hold(["新字段复查未通过，当前草稿已保留。请在原单核对，不要重复执行。"])
         if draft.journal:
             controls = scan_inputs()
-            if not use_menu and not verified_canvas_bbox and best_btn[0] < .35:
+            if goal and not use_menu and not verified_canvas_bbox and best_btn[0] < .35:
                 return hold([goal])
         for key, binding in draft.bindings.items():
             if not desktop_choices.is_choice(binding):
@@ -1618,6 +1896,10 @@ class DesktopAutoAgent:
             )
             # Preserve confirmation dialogs for a human. Never infer approval from a menu click.
         elif best_btn[0] >= 0.35 and best_btn[1] is not None:
+            if self.save_with_receipt:
+                checked = desktop_actions.receipt_target(previous_profile, scan_inputs(), goal)
+                if desktop_actions.button_key(checked) != desktop_actions.button_key(best_btn[1]):
+                    return scope_hold(["录入后保存按钮已变化。请在原窗口核对，勿重复执行。"])
             button_clicked = self._click_node_async(hwnd, best_btn[1])
             step_timeline.append(
                 {
@@ -1672,12 +1954,17 @@ class DesktopAutoAgent:
                 logger.warning("Could not retain option defaults for this desktop window", exc_info=True)
         step_timeline.append({"step": "verify_target", "status": status, "detail": reason})
         after_png = b""
-        try:
-            after_png, _ = self.backend.capture_window_png(hwnd)
-        except Exception as exc:
-            logger.debug("Post-action desktop screenshot skipped: %s", exc)
+        if png_bytes:
+            try:
+                after_png, _ = self.backend.capture_window_png(hwnd)
+            except Exception as exc:
+                logger.debug("Post-action desktop screenshot skipped: %s", exc)
         final_png = after_png or twin_frame.png_bytes
         refs = {"business_id":business_id} if business_id else {}
+        if (form.review_plan and not form.action_started and status == "UNVERIFIED"
+                and not (menu_executed or button_clicked) and set(fields_updated) == set(planned_inputs)
+                and all(readback_verified.get(k) is True for k in planned_inputs)):
+            refs["fill_review"] = form.review_plan
         if self.plan_context:
             refs["workflow_plan"] = self.plan_context
         if transfer:

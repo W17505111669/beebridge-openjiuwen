@@ -149,6 +149,7 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(description=f"Launch BeeBridge {RELEASE} Local Desktop Ops Console")
     parser.add_argument("--port", help="Preferred local port, 1..65535 (default: OPS_CONSOLE_PORT or 8100)")
+    parser.add_argument("--deepseek", action="store_true", help="Use the official DeepSeek Flash model for the desktop team")
     parser.add_argument("--stop", action="store_true", help="Gracefully stop this installation's console")
     parser.add_argument("--no-open", action="store_true", help="Do not automatically open the desktop window")
     # Start-BeeBridge.bat consumes this option and forwards all arguments.
@@ -204,6 +205,14 @@ def _launch(args: argparse.Namespace, parser: argparse.ArgumentParser, instance:
     except ValueError:
         parser.error("--port / OPS_CONSOLE_PORT 必须是 1..65535 的整数。")
 
+    if args.deepseek:
+        # Opt-in launcher. No inherited model keys or local aliases in this instance.
+        for name in ("LLM_API_KEY", "VLM_API_KEY", "BEEBRIDGE_LOCAL_VISION_MODEL"):
+            os.environ.pop(name, None)
+        os.environ.update(BEEBRIDGE_DESKTOP_FLASH="1", BEEBRIDGE_LOCAL_ONLY="false",
+                          LLM_BASE_URL="https://api.deepseek.com", VLM_BASE_URL="https://api.deepseek.com",
+                          LLM_MODEL_NAME="deepseek-flash", VLM_MODEL_NAME="deepseek-flash",
+                          REDIS_URL="", DB_ORACLE_MODE="false", HF_HUB_OFFLINE="1")
     os.environ.setdefault("BEEBRIDGE_LOCAL_ONLY", "true")
     production = os.getenv("BEEBRIDGE_ENV", "").strip().lower() == "production"
     os.environ.setdefault("BEEBRIDGE_LOCAL_NO_AUTH", "false" if production else "true")

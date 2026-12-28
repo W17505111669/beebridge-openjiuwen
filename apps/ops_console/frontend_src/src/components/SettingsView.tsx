@@ -865,7 +865,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <p className="text-xs text-slate-500">
                 {tr(
                   lang,
-                  "常规表单填报与桌面操作完全在本地 0 Token 运行；仅当网页改版触发自愈或复杂指令规划时调用模型。",
+                  "开启蜂群后，各角色分别请求模型。可在任务报告查看响应、用时和用量。",
                   "Routine automation runs locally at 0 tokens. AI models are only called for visual self-healing or complex planning."
                 )}
               </p>
@@ -1031,8 +1031,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   )}
                   <span>
                     {llmTestResult.ok
-                      ? tr(lang, "文本模型连接成功", "LLM Connection OK")
-                      : tr(lang, "文本模型连接失败", "LLM Connection Failed")}
+                      ? tr(lang, "文本计算与格式验证成功", "LLM Answer OK")
+                      : tr(lang, "文本计算与格式验证失败", "LLM Answer Failed")}
                   </span>
                   {llmTestResult.latency_ms > 0 && (
                     <span className="ml-auto font-mono text-[10px]">
@@ -1159,8 +1159,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   )}
                   <span>
                     {vlmTestResult.ok
-                      ? tr(lang, "视觉模型连接成功", "VLM Connection OK")
-                      : tr(lang, "视觉模型连接失败", "VLM Connection Failed")}
+                      ? tr(lang, "图片读数验证成功", "Image Reading OK")
+                      : tr(lang, "图片读数验证失败", "Image Reading Failed")}
                   </span>
                   {vlmTestResult.latency_ms > 0 && (
                     <span className="ml-auto font-mono text-[10px]">
@@ -1209,7 +1209,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <p className="mt-0.5 text-xs text-slate-500">
                 {tr(
                   lang,
-                  "当表单涉及金额大于或等于该数值时，自动暂停执行并转入「审批中心」列表等待您手动放行。",
+                  "金额达到或超过门槛时，桌面单笔预检会提示提交审批。提交后可在审批中心核对并放行。",
                   "When a task amount reaches or exceeds this value, execution pauses for manual confirmation."
                 )}
               </p>

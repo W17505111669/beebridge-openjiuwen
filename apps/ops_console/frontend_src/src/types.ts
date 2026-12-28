@@ -88,6 +88,7 @@ export interface TargetSystemProfile {
 }
 
 export interface DesktopControlSpec {
+  options?: string[];
   field_key: string;
   control_type:
     | "Edit"
@@ -112,6 +113,7 @@ export interface DesktopAppProfile {
   profile_id: string;
   display_name: string;
   window_title_regex: string;
+  window_binding?: string;
   executable_name: string;
   controls: DesktopControlSpec[];
   menu_commands: Record<string, number>;
@@ -127,6 +129,7 @@ export interface DesktopAppProfile {
 }
 
 export interface DesktopWindowInfo {
+  window_pin?: string;
   hwnd: number;
   title: string;
   class_name: string;
@@ -195,6 +198,9 @@ export interface FieldReadbackItem {
 }
 
 export interface StepTimelineItem {
+  model?: string;
+  role?: string;
+  tokens?: number | null;
   step_id?: number;
   step?: string;
   intent?: string;
@@ -207,6 +213,7 @@ export interface StepTimelineItem {
 }
 
 export interface DesktopStepResult {
+  review_action_id?: string;
   field_observations?: ReturnType<typeof import("./lib/binding").fieldObservations>;
   status: string;
   run_id?: string;
@@ -239,6 +246,11 @@ export interface AuditEvidence {
 }
 
 export interface RunHistoryItem extends AuditEvidence {
+  review_action_id?: string;
+  review_unread?: string[];
+  reviewResult?: import("./lib/desktopReview").ReviewResult;
+  dry_run_dialog_cancel?: boolean;
+  save_attempted?: boolean;
   field_observations?: DesktopStepResult["field_observations"];
   active_page?: string;
   next_window?: string;

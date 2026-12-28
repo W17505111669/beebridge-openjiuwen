@@ -23,6 +23,7 @@ from apps.ops_console.backend.api import (
 )
 from packages.openjiuwen_legacy_mcp import tier1_compiled as _tier1
 from packages.openjiuwen_legacy_mcp.config import is_local_only
+from packages.openjiuwen_legacy_mcp.desktop_models import flash_mode, flash_key, inference_options, probe_state
 from packages.openjiuwen_legacy_mcp.sanitizer import sanitize_text
 from packages.openjiuwen_legacy_mcp.user_settings import (
     LLM_PROVIDER_PRESETS,
@@ -59,6 +60,8 @@ def _api() -> Any:
 
 
 def _resolve_active_secret(vault: Any, ref_key: str, env_var: str) -> str:
+    if flash_mode() and ref_key in {"llm_api_key","vlm_api_key"}:
+        return flash_key(_api().RUNTIME_DIR)
     vault_val = read_vault_secret_text(vault, ref_key)
     if vault_val and vault_val not in _PLACEHOLDER_KEYS:
         return vault_val
@@ -170,6 +173,11 @@ async def update_settings_api(req: UpdateSettingsRequest) -> Dict[str, Any]:
     """更新用户运行时配置；非空 API Key 经 Fernet Vault 加密落盘，永不写入明文 JSON。"""
     current = await asyncio.to_thread(load_user_settings, _api().RUNTIME_DIR)
     merged = current.model_dump()
+    # The UI sends a delta relative to GET /settings, including defaults that
+    # came from the launcher. Start with the same effective config on PUT.
+    if flash_mode():
+        _overlay_env_model_settings(merged)
+        merged["llm_provider"]="deepseek"
     patch = req.model_dump(exclude_none=True, exclude={"llm_api_key", "vlm_api_key"})
     merged.update(patch)
     try:
@@ -181,6 +189,17 @@ async def update_settings_api(req: UpdateSettingsRequest) -> Dict[str, Any]:
         ) from exc
 
     vault = _api().get_profile_vault()
+    if flash_mode():
+        if updated.llm_provider!="deepseek" or any(url.rstrip("/")!="https://api.deepseek.com" for url in (updated.llm_base_url,updated.vlm_base_url)) or any(
+                model!="deepseek-flash" for model in (updated.llm_model_name,updated.vlm_model_name)):
+            raise HTTPException(422, detail="此启动方式仅支持 DeepSeek 官方地址和 deepseek-flash。")
+        keys = {v.strip() for v in (req.llm_api_key,req.vlm_api_key) if v and v.strip()}
+        if len(keys)>1:
+            raise HTTPException(422,detail="图文共用同一个密钥，请只填写文本模型密钥。")
+        if keys:
+            await asyncio.to_thread(flash_key,_api().RUNTIME_DIR,keys.pop())
+        saved = await asyncio.to_thread(save_user_settings, _api().RUNTIME_DIR, updated)
+        return await _build_settings_response(saved)
     if req.llm_api_key is not None and req.llm_api_key.strip():
         await asyncio.to_thread(vault.put_secret, "llm_api_key", req.llm_api_key.strip())
     if req.vlm_api_key is not None and req.vlm_api_key.strip():
@@ -193,10 +212,8 @@ async def update_settings_api(req: UpdateSettingsRequest) -> Dict[str, Any]:
 
 @router.post("/api/settings/test-llm", dependencies=[Depends(require_console_auth)])
 async def test_llm_connectivity_api(req: TestLLMRequest) -> Dict[str, Any]:
-    """测试 OpenAI 兼容 LLM/VLM 连通性与鉴权，返回人类可读中英文诊断（永不回显密钥）。"""
-    if is_local_only():
-        return {"ok": False, "target": req.target, "latency_ms": 0.0, "status_code": 0,
-                "message": "本地模式不连接模型。需要时请配置 BEEBRIDGE_LOCAL_ONLY=false 并重启。"}
+    """Validate model output against a fresh synthetic challenge."""
+    from packages.openjiuwen_legacy_mcp.desktop_models import challenge, endpoint
     settings = await asyncio.to_thread(load_user_settings, _api().RUNTIME_DIR)
     vault = _api().get_profile_vault()
     preset = LLM_PROVIDER_PRESETS.get(settings.llm_provider, {})
@@ -238,59 +255,27 @@ async def test_llm_connectivity_api(req: TestLLMRequest) -> Dict[str, Any]:
             _resolve_active_secret, vault, "llm_api_key", "LLM_API_KEY"
         )
 
-    if not raw_base:
-        return {
-            "ok": False,
-            "target": req.target,
-            "latency_ms": 0.0,
-            "status_code": 0,
-            "message": "未配置模型 Base URL，请先选择服务商预设或填写端点地址 (Base URL is not configured).",
-        }
-
+    from types import SimpleNamespace
+    values = SimpleNamespace(**{req.target+"_base_url":raw_base, req.target+"_model_name":model_name})
     try:
-        base_url = validate_endpoint_url(raw_base, "base_url")
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail={"error_code": "INVALID_ENDPOINT_URL", "message": str(exc)},
-        ) from exc
-
-    if not model_name:
-        return {
-            "ok": False,
-            "target": req.target,
-            "latency_ms": 0.0,
-            "status_code": 0,
-            "message": "未配置模型名称，请填写 Model Name（例如 deepseek-chat / qwen-plus / qwen3-vl-plus）。",
-        }
-
-    host = (urlparse(base_url).hostname or "").strip().lower()
-    if not api_key or api_key in _PLACEHOLDER_KEYS:
-        if host in {"127.0.0.1", "localhost"}:
-            api_key = "ollama"
-        else:
-            return {
-                "ok": False,
-                "target": req.target,
-                "latency_ms": 0.0,
-                "status_code": 0,
-                "message": "未配置有效 API Key，请先输入密钥后再测试连接 (API key is not configured).",
-            }
-
-    payload: Dict[str, Any] = {
-        "model": model_name,
-        "messages": [{"role": "user", "content": "ping"}],
-        "max_tokens": 4,
-        "temperature": 0.0,
-    }
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-    secrets_to_scrub = [api_key] if api_key != "ollama" else []
-
-    use_env_proxy = host not in {"127.0.0.1", "localhost", "::1"}
+        config = endpoint(values, api_key, True, req.target, fallback=not req.base_url.strip())
+    except ValueError:
+        config = None
+    if not config:
+        return dict(ok=False, target=req.target, status_code=0, latency_ms=0,
+                    message="仅本机模式需指定本机模型地址和名称。" if is_local_only()
+                    else "请核对模型地址、名称和密钥。远程服务需要 HTTPS。")
+    url, model_name, token = config
+    content, verify = challenge(req.target)
+    probe_state(req.target,config,False)
+    payload = dict(model=model_name, messages=[{"role":"user","content":content}], max_tokens=96, temperature=0)
+    payload.update(inference_options(url,model_name))
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    secrets_to_scrub = [api_key] if api_key else []
     t0 = time.perf_counter()
     try:
-        async with httpx.AsyncClient(timeout=10.0, trust_env=use_env_proxy) as client:
-            resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
+        async with httpx.AsyncClient(timeout=45.0, trust_env=False, follow_redirects=False) as client:
+            resp = await client.post(url, headers=headers, json=payload)
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     except httpx.TimeoutException:
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -299,7 +284,7 @@ async def test_llm_connectivity_api(req: TestLLMRequest) -> Dict[str, Any]:
             "target": req.target,
             "latency_ms": latency_ms,
             "status_code": 0,
-            "message": "请求超时 (10s)：无法在限定时间内连接模型服务，请检查网络代理或 Base URL / Request timed out.",
+            "message": "模型 45 秒内未响应，请检查服务是否启动或仍在加载。",
         }
     except httpx.HTTPError as exc:
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -314,20 +299,18 @@ async def test_llm_connectivity_api(req: TestLLMRequest) -> Dict[str, Any]:
 
     status_code = int(resp.status_code)
     if 200 <= status_code < 300:
-        resolved_model = model_name
+        label = "图片读数" if req.target == "vlm" else "计算及 JSON 输出"
         try:
-            body_json = resp.json()
-            if isinstance(body_json, dict) and body_json.get("model"):
-                resolved_model = str(body_json["model"])
-        except ValueError as exc:
-            logger.debug("Non-JSON response on 2xx test-llm probe: %s", exc)
-        return {
-            "ok": True,
-            "target": req.target,
-            "latency_ms": latency_ms,
-            "status_code": status_code,
-            "message": f"连接成功！模型 {resolved_model} 响应正常 ({latency_ms}ms) / Connected successfully.",
-        }
+            item = resp.json()["choices"][0]
+            msg = item["message"]
+            ok = (not msg.get("tool_calls") and item.get("finish_reason") != "length"
+                  and verify(msg["content"].strip()))
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError):
+            ok = False
+        probe_state(req.target,config,ok)
+        detail = "通过" if ok else "未通过，服务有响应但答案错误或不完整"
+        return dict(ok=ok, target=req.target, latency_ms=latency_ms, status_code=status_code,
+                    message=f"{model_name} · {label}{detail}（{latency_ms} ms）")
     if status_code in {401, 403}:
         return {
             "ok": False,

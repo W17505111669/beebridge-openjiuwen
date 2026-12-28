@@ -80,6 +80,9 @@ class Journal:
             need(store.verified_web(proof) and row["evidence_ref"]==b.bundle_sha256 and
                  proof==dict(status="POSTED",run_id=b.run_id,action_id=row["action_id"],**projection(b)),"PENDING")
             r=b.evidence_v2["evidence_refs"]
+            if plan.get("business_columns_only"):
+                need(r.get("verification_scope")=="BUSINESS_FIELDS_ONLY" and
+                     r.get("unread")==plan["unread"],"PENDING")
             need(r["scope"]==row["permit_scope"] and r["version"]==version and r["root"]==row["root_run_id"] and
                  r["ref"]==b.idempotency_key and r["app"]==self.app["id"],"PENDING")
             groups.setdefault(r["root"],[]).append((r,b,row))
@@ -110,6 +113,8 @@ class Journal:
                 prev=row["action_id"]
             complete[end["ref"]]=dict(run_id=root,action_id=prev,audit_sha256=bundle.bundle_sha256,
                                       value_digest=end["value_digest"])
+            if plan.get("business_columns_only"):
+                complete[end["ref"]].update(verification_scope="BUSINESS_FIELDS_ONLY",unread=plan["unread"])
         return complete
 
     def effect(self, runs, ref, version, values, step, threshold, validate, fn, *, teaching=False, reservation=""):
@@ -148,6 +153,8 @@ class Journal:
             if plan.get("cold_checks")==2:
                 refs.update(reads=2,lines=plan.get("lines",1),ledger_before=intent.digest(sorted(before)),
                             ledger_after=intent.digest(sorted(after)))
+            if plan.get("business_columns_only"):
+                refs.update(verification_scope="BUSINESS_FIELDS_ONLY",unread=plan["unread"])
             facts=evidence(run.run_id,self.profile,"POSTED",level="LEDGER",app_type=self.kind,refs=refs)
             facts["action_id"]=run.action_id
             b=self.ledger.seal(AuditBundle(run_id=run.run_id,tool_name=self.tool,idempotency_key=ref,

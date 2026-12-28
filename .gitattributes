@@ -1,0 +1,3 @@
+Start-Windows-Vision.cmd text eol=crlf
+Start-BeeBridge-DeepSeek.cmd text eol=crlf
+apps/ops_console/frontend/dist/assets/* linguist-generated=true

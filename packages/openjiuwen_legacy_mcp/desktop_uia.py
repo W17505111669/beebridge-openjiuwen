@@ -5,7 +5,11 @@ import logging
 import re
 import sys
 import time
+from contextvars import ContextVar
 from collections import deque
+
+from .desktop_diagnostics import control_failure_reason
+from .desktop_target import WindowRefused
 from typing import TYPE_CHECKING, Any, Deque, Dict, List, Optional, Tuple
 
 if TYPE_CHECKING:
@@ -95,11 +99,20 @@ def _strip_uia_prefix(automation_id: str) -> str:
     return raw
 
 
+_scanning = ContextVar("desktop_uia_scan", default=False)
+
+
+def _provider_error(exc):
+    if _scanning.get():
+        raise WindowRefused(control_failure_reason(exc), "控件读取失败。") from None
+    logger.debug("UIA property unavailable")
+
+
 def _safe_control_type(ctrl: Any) -> str:
     try:
         return str(getattr(ctrl, "ControlTypeName", "") or "")
     except Exception as exc:
-        logger.debug("UIA ControlTypeName read failed: %s", exc)
+        _provider_error(exc)
         return ""
 
 
@@ -107,7 +120,7 @@ def _safe_control_name(ctrl: Any) -> str:
     try:
         return str(getattr(ctrl, "Name", "") or "").strip()
     except Exception as exc:
-        logger.debug("UIA Name read failed: %s", exc)
+        _provider_error(exc)
         return ""
 
 
@@ -115,7 +128,7 @@ def _safe_automation_id(ctrl: Any) -> str:
     try:
         return str(getattr(ctrl, "AutomationId", "") or "").strip()
     except Exception as exc:
-        logger.debug("UIA AutomationId read failed: %s", exc)
+        _provider_error(exc)
         return ""
 
 
@@ -123,7 +136,7 @@ def _safe_is_offscreen(ctrl: Any) -> bool:
     try:
         return bool(getattr(ctrl, "IsOffscreen", False))
     except Exception as exc:
-        logger.debug("UIA IsOffscreen read failed: %s", exc)
+        _provider_error(exc)
         return False
 
 
@@ -133,7 +146,7 @@ def _safe_is_enabled(ctrl: Any) -> bool:
             if hasattr(ctrl, attr):
                 return bool(getattr(ctrl, attr))
         except Exception as exc:
-            logger.debug("UIA %s read failed: %s", attr, exc)
+            _provider_error(exc)
     return True
 
 
@@ -143,16 +156,19 @@ def _is_read_only(ctrl: Any) -> bool:
         vp = ctrl.GetPattern(auto.PatternId.ValuePattern)
         return vp is not None and bool(vp.IsReadOnly)
     except Exception as exc:
-        logger.debug("UIA ValuePattern.IsReadOnly lookup failed: %s", exc)
+        _provider_error(exc)
         return True
 
 
 def _safe_children(ctrl: Any) -> List[Any]:
     try:
-        children = ctrl.GetChildren()
+        children_fn = getattr(ctrl, "GetChildren", None)
+        if children_fn is None:
+            return []
+        children = children_fn()
         return list(children) if children else []
     except Exception as exc:
-        logger.debug("UIA GetChildren failed: %s", exc)
+        _provider_error(exc)
         return []
 
 
@@ -303,7 +319,7 @@ def _toolbar_peer(ctrl, node, native):
             return None
         return bar_id, str(handle)
     except Exception as exc:
-        logger.debug("Could not confirm native toolbar identity: %s", exc)
+        _provider_error(exc)
         return None
 
 
@@ -329,12 +345,12 @@ def inspect_uia_controls(
     nodes: List[DesktopControlNode] = []
     deadline = time.perf_counter() + max(0.2, float(time_budget_s))
 
+    token = _scanning.set(True)
     try:
         with auto.UIAutomationInitializerInThread():
             root = auto.ControlFromHandle(int(hwnd))
             if root is None:
-                logger.debug("UIA ControlFromHandle(%s) returned None", hwnd)
-                return []
+                raise WindowRefused("CONTROL_SCAN_FAILED", "窗口控件树不可用。")
 
             queue: Deque[Tuple[Any, int, str]] = deque([(root, 0, "")])
             idx = 0
@@ -354,8 +370,7 @@ def inspect_uia_controls(
                         try:
                             rect = ctrl.BoundingRectangle
                         except Exception as exc:
-                            logger.debug("UIA BoundingRectangle read failed: %s", exc)
-                            rect = None
+                            raise WindowRefused(control_failure_reason(exc), "控件范围不可读取。") from None
                         if rect is not None:
                             left = int(getattr(rect, "left", 0))
                             top = int(getattr(rect, "top", 0))
@@ -412,10 +427,16 @@ def inspect_uia_controls(
                         queue.append((child, depth + 1, child_parent))
             if toolbar_evidence is not None and (queue or len(nodes) >= max_nodes or time.perf_counter() >= deadline):
                 toolbar_evidence[1].clear()
+            if time.perf_counter() >= deadline:
+                raise WindowRefused("UIA_TIMEOUT", "控件读取超时。")
     except Exception as exc:
         if toolbar_evidence is not None:
             toolbar_evidence[1].clear()
-        logger.warning("UIA inspect_uia_controls failed for hwnd=%s: %s", hwnd, exc)
+        if isinstance(exc, WindowRefused):
+            raise
+        raise WindowRefused(control_failure_reason(exc), "控件读取失败。") from None
+    finally:
+        _scanning.reset(token)
 
     return nodes
 
@@ -464,6 +485,28 @@ def uia_set_text(
 
             if not _same_control(target, query_name, automation_id, expected_type) or _is_read_only(target):
                 return False
+            if target.ControlTypeName == "ComboBoxControl":
+                from .desktop_combo import uia_options
+                # Only a single, same-process, complete and stable enumeration
+                # can be selected. Never fall through to typing in an editor.
+                pid = root.ProcessId
+                first = uia_options(target, pid)
+                if not first or str_val not in first[1] or first != uia_options(target,pid):
+                    return False
+                if first[0] == str_val:
+                    return True
+                children = target.GetChildren()
+                lists = [c for c in children if c.ControlTypeName=="ListControl"]
+                items = lists[0].GetChildren() if len(lists)==1 else children
+                choices = [c for c in items if c.ControlTypeName=="ListItemControl"]
+                if tuple(c.Name for c in choices)!=first[1]:
+                    return False
+                item = choices[first[1].index(str_val)]
+                if item.ProcessId!=pid or not item.IsEnabled or item.IsPassword:
+                    return False
+                item.GetPattern(auto.PatternId.SelectionItemPattern).Select()
+                time.sleep(.05)
+                return uia_options(target,pid)==(str_val,first[1])
             # Primary path: UIA ValuePattern.SetValue
             try:
                 vp = target.GetPattern(auto.PatternId.ValuePattern)

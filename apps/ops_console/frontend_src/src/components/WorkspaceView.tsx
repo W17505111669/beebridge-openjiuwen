@@ -3,9 +3,12 @@ import { mergeDraft, compatibleDraft, canRefreshNativePost, nativePostNotice } f
 import { runLabel } from "../lib/runLabel";
 import { fieldObservations } from "../lib/binding";
 import { ControlBindingLauncher } from "./ControlBindingView";
+import { DesktopHelp } from "./DesktopHelp";
+import { DesktopApiSetup } from "./DesktopApiSetup";
 import {
-  changedDuplicateKeys, desktopFields, desktopRequest, draftScopeChanged, exactTitle,
-  workflowRequest, type DesktopDraft,
+  changedDuplicateKeys, desktopRequest, draftScopeChanged, exactTitle, selectableWindow, windowIdentity,
+  workflowRequest, importDesktopValues, receiptButton, liveDesktopFields, accessSummary,
+  type DesktopDraft, type LiveChoice, type DesktopAccess,
 } from "../lib/desktop";
 import {
   Camera,
@@ -33,6 +36,9 @@ import {
   X,
 } from "lucide-react";
 import { ApiError, api } from "../lib/api";
+import { diagnosticText } from "../lib/desktopDiagnostic";
+import { closedReviewWarning, desktopReviewId, reviewClosed, reviewUnread, type ReviewResult } from "../lib/desktopReview";
+import { ReviewScope } from "./DesktopSaveReview";
 import { OrderBatchView } from "./OrderBatchView";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 import { desktopRescanRequest, formatLedgerAmount, TargetDetails, RoleActivity, twinObservation } from "./WorkspaceDetails";
@@ -42,6 +48,7 @@ import type {
   AiEnhancementMeta,
   AppKind,
   DesktopAppProfile,
+  DesktopWindowInfo,
   FeedItem,
   FieldReadbackItem,
   FormFieldSpec,
@@ -76,7 +83,7 @@ interface WorkspaceViewProps {
   pendingInterrupts: PendingInterrupt[];
   skillVersion: string;
   onSelectTarget: (kind: AppKind, profileId: string) => void;
-  onOpenApprovals: () => void;
+  onOpenApprovals: (id?:import("../lib/inbox").ApprovalFocus) => void;
   onOpenOrders?: () => void;
   onOpenOnboarding: (kind: AppKind) => void;
   onOpenSettings?: () => void;
@@ -115,7 +122,11 @@ export function buildReportFromResult(
     (nested.fields_updated as Record<string, string> | undefined);
 
   return {
-    run_id: typeof res.run_id === "string" ? res.run_id : undefined,
+    run_id: typeof res.run_id === "string" ? res.run_id : typeof nested.run_id === "string" ? nested.run_id : undefined,
+    review_action_id: desktopReviewId(meta.app_type, res.review_action_id ?? nested.review_action_id),
+    review_unread: reviewUnread(res.review_unread ?? nested.review_unread),
+    dry_run_dialog_cancel: (res.dry_run_dialog_cancel ?? nested.dry_run_dialog_cancel) === true,
+    save_attempted: (res.save_attempted ?? nested.save_attempted) === true,
     business_id: typeof res.business_id === "string" ? res.business_id :
       typeof nested.business_id === "string" ? nested.business_id : undefined,
     root_run_id: typeof res.root_run_id === "string" ? res.root_run_id : undefined,
@@ -153,6 +164,8 @@ export function buildReportFromResult(
         ? res.message
         : typeof nested.summary === "string"
         ? nested.summary
+        : typeof nested.message === "string"
+        ? nested.message
         : undefined,
     healed: Boolean(res.healed ?? nested.healed),
     latency_ms:
@@ -188,6 +201,26 @@ export function buildReportFromResult(
     field_readbacks: fieldReadbacks,
     step_timeline: stepTimeline,
   };
+}
+
+// A blocked retry can link to the original fill. It must never inherit its save status.
+export function withReviewOutcome(report:ExecutionReportData, result:ReviewResult): ExecutionReportData {
+  if (desktopReviewId(report.app_type, report.review_action_id) !== result.action_id) return report;
+  if (closedReviewWarning(result)) return {...report, reviewResult:result};
+  if (result.status !== "SAVED" && result.status !== "NOT_SAVED") {
+    return report.status === "AWAITING_SAVE" ? {...report, reviewResult:result, summary:undefined} : report;
+  }
+  const linked = {...report, reviewResult:result, review_unread:result.unread};
+  if (report.run_id !== result.run_id || report.status === "REVIEW_REQUIRED" ||
+      (report.business_id && report.business_id !== result.business_id)) return linked;
+  const saved = result.status === "SAVED";
+  return {...linked, status:result.status, business_id:result.business_id, business_state:result.status,
+    evidence_level:saved ? "DESKTOP_READBACK" : "NONE", save_verified:saved, summary:undefined};
+}
+
+function pendingDesktopSave(report: ExecutionReportData | null) {
+  return report?.save_attempted === true && !!desktopReviewId(report.app_type, report.review_action_id) &&
+    (report.status === "AWAITING_SAVE" || report.status === "REVIEW_REQUIRED") && !reviewClosed(report.reviewResult);
 }
 
 // Keep a draft while switching tabs or polling the same target. Never carry fields,
@@ -261,15 +294,55 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
   // Desktop execution state
   const [deskGoal, setDeskGoal] = useState("");
   const [deskParams, setDeskParams] = useState<Array<{ key: string; value: string }>>([]);
-  const [deskDryRun, setDeskDryRun] = useState(false);
-  const [deskApproved, setDeskApproved] = useState(false);
+  const [deskDryRun, setDeskDryRun] = useState(true);
+  const [teamEnabled,setTeamEnabled] = useState<boolean | null>(null);
+  const [teamRemote,setTeamRemote] = useState(false);
+  const [teamLayout,setTeamLayout] = useState(false);
+  const [approvalPreview,setApprovalPreview] = useState("");
+  const lastApprovalDraft=useRef("");
+  const [deskAutoSave, setDeskAutoSave] = useState(false);
+  const [dismissNotice, setDismissNotice] = useState(false);
+  const [deskReceipt, setDeskReceipt] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [importNote, setImportNote] = useState("");
+  const importVersion = useRef(0);
   const [stepMode, setStepMode] = useState(false);
   const [stepText, setStepText] = useState("");
-  const [targetTitle, setTargetTitle] = useState("");
+  const [desktopWindows, setDesktopWindows] = useState<DesktopWindowInfo[]>();
+  const [loadingWindows, setLoadingWindows] = useState(false);
+  const [targetWindow, setTargetWindow] = useState<DesktopWindowInfo>();
   const [requireScan, setRequireScan] = useState(false);
-  const scopedDesktop = activeDesktop && targetTitle ?
-    {...activeDesktop, window_title_regex:exactTitle(targetTitle)} : activeDesktop;
-  const rescanRequest = desktopRescanRequest(scopedDesktop);
+  const scopedDesktop = activeDesktop && targetWindow ?
+    {...activeDesktop, window_title_regex:exactTitle(targetWindow.title)} : activeDesktop;
+  const rescanRequest = desktopRescanRequest(activeDesktop, targetWindow);
+  const pickingWindow = desktopWindows !== undefined;
+  const [probeVersion, setProbeVersion] = useState(0);
+  const [live, setLive] = useState<{scope:string; access?:DesktopAccess; choices:LiveChoice[]; local_model?:string;
+    remote_model?:string; text_status?:string; vision_status?:string; error?:string}>();
+  const probeId = activeDesktop?.profile_id;
+  const binding = activeDesktop?.window_binding;
+  const scope = JSON.stringify([probeId,binding,probeVersion,
+    activeDesktop?.controls.map(c => [c.automation_id,c.control_name,c.action])]);
+  const observed = live?.scope === scope && !pickingWindow && !requireScan ? live : undefined;
+  useEffect(() => {
+    if (!probeId || !binding || pickingWindow || requireScan) {
+      setLive(undefined);
+      return;
+    }
+    let keep = true;
+    const timer = setTimeout(() => {
+      api.liveDesktopChoices(probeId,binding).then(res => {
+        if (keep) setLive({...res,scope});
+      }).catch(err => {
+        if (keep) setLive({scope,choices:[],error:err instanceof ApiError ? err.message :
+          tr(lang,"暂时无法读取选项，请核对原窗口。","Cannot read choices. Check the target window.")});
+      });
+    }, 100);
+    return () => { keep=false; clearTimeout(timer); };
+  }, [scope,probeId,binding,pickingWindow,requireScan,lang]);
+  const autoSave = !stepMode && !deskGoal.trim() && deskAutoSave;
+  const receiptName = scopedDesktop ? receiptButton(scopedDesktop) : "";
+  const useReceipt = !!receiptName && !stepMode && !deskGoal.trim() && !autoSave && deskReceipt;
   let workflow: ReturnType<typeof workflowRequest> | undefined;
   let stepError = "";
   if (stepMode && scopedDesktop) {
@@ -311,10 +384,26 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
     null
   );
 
-  const busy = running || rediscovering || rediscoveringDesk || !!uploadingKey || capturing || openingResident || launchingCdp;
+  const busy = running || rediscovering || rediscoveringDesk || loadingWindows || !!uploadingKey || capturing || openingResident || launchingCdp;
+  const pendingSave = pendingDesktopSave(latestReport) ? latestReport : selectedKind === "desktop" &&
+    runs.find(row => row.profile_id === selectedProfileId && pendingDesktopSave(row));
+  const loadingChoices = !!binding && !pickingWindow && !requireScan && !observed;
+  const desktopBlocked = busy || pickingWindow || requireScan || !!pendingSave || loadingChoices;
+  const teamActive = teamEnabled ?? Boolean(observed?.local_model);
+  const modelState = (s?:string) => s==="verified"?tr(lang,"已实测","Verified"):s==="failed"?
+    tr(lang,"验证失败","Failed"):s==="unconfigured"?tr(lang,"未配置","Not configured"):tr(lang,"未验证","Not verified");
+  const teamUnavailable = teamActive && !observed?.local_model && (!observed?.remote_model || !teamRemote);
+  const approvalDraft = JSON.stringify([scope,deskGoal,deskParams,deskFieldValues,deskAutoSave,deskReceipt,
+    dismissNotice,stepMode,receiptName,teamActive,teamRemote,teamLayout,highAmountThreshold]);
+  lastApprovalDraft.current=approvalDraft;
+  useLayoutEffect(()=>{setTeamRemote(false);setTeamEnabled(null);setDeskDryRun(true);},[scope]);
   useLayoutEffect(() => {
-    setDeskApproved(false);
-  }, [deskGoal, deskParams, deskFieldValues, deskDryRun, stepMode, targetTitle]);
+    setApprovalPreview("");
+    if (!deskAutoSave) setDismissNotice(false);
+    if (deskGoal.trim() || stepMode || deskAutoSave || !receiptName) setDeskReceipt(false);
+    if (deskGoal.trim() || stepMode) setDeskAutoSave(false);
+  }, [deskGoal, deskParams, deskFieldValues, deskDryRun, stepMode, targetWindow, deskAutoSave, deskReceipt,
+      receiptName, selectedProfileId, scope, teamActive, teamRemote, teamLayout, dismissNotice, highAmountThreshold]);
   useEffect(() => {
     if (!running && (feedback || feedbackTitle)) {
       feedbackRef.current?.scrollIntoView({block: "nearest"});
@@ -459,14 +548,47 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
     }
   };
 
-  const handleDesktopRediscover = async () => {
-    if (!rescanRequest || busy) return;
-    setDeskApproved(false);
+  const loadDesktopWindows = async () => {
+    if (!activeDesktop) return;
+    setApprovalPreview("");
+    setDeskAutoSave(false);
+    setTargetWindow(undefined);
+    setDesktopWindows([]);
+    setLoadingWindows(true);
+    try {
+      const {windows} = await api.getDesktopWindows();
+      setDesktopWindows(windows.filter(w => w.window_pin && selectableWindow(w, windows) &&
+        w.process_name.toLowerCase() === activeDesktop.executable_name.toLowerCase()));
+    } catch (err) {
+      setFeedbackTone("error");
+      setFeedbackTitle("");
+      setFeedback(formatStructuredError(err));
+    } finally {
+      setLoadingWindows(false);
+    }
+  };
+
+  const handleDesktopRediscover = async (newForm = false) => {
+    if (!rescanRequest || busy || (pickingWindow && !targetWindow)) return;
+    if (newForm && (desktopBlocked || stepMode || deskDryRun)) return;
+    setApprovalPreview("");
+    setDeskAutoSave(false);
     setRediscoveringDesk(true);
     setFeedbackTone("success");
     setFeedbackTitle("");
     setFeedbackHints([]);
+    let ready = "";
     try {
+      if (newForm) {
+        // New is one explicit action. Never chain a fill or save onto this request.
+        setRequireScan(true);
+        const reply = await api.newDesktopForm(rescanRequest.profile_id, rescanRequest.title_regex);
+        if (reply.status !== "READY") throw new Error(reply.message || tr(lang,
+          "未确认表单已打开，请核对原窗口。","Could not verify the new form. Check the original window."));
+        clearDesktopDraft();
+        setLatestReport(null);
+        ready = reply.message || tr(lang, "空白表单已打开。", "Blank form opened.");
+      }
       const res = await api.discoverDesktopApp(rescanRequest);
       onLocalScreenshots(res.screenshot_b64, res.som_screenshot_b64);
       extractCaptureMeta(res as unknown as Record<string, unknown>);
@@ -474,9 +596,13 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
         ai: res.profile?.ai_enhancement,
         skipped: res.profile?.disabled_controls_skipped,
       });
-      if (latestReport?.status === "WINDOW_AMBIGUOUS") setLatestReport(null);
-      setRequireScan(false);
-      setFeedback(
+      if (newForm || latestReport?.status === "WINDOW_AMBIGUOUS") setLatestReport(null);
+      setTargetWindow(undefined);
+      setDesktopWindows(undefined);
+      const diagnostic=diagnosticText(res.preview_diagnostic,lang);
+      if (diagnostic) setFeedbackTone("error");
+      setFeedbackTitle(ready);
+      setFeedback(diagnostic ||
         tr(
           lang,
           `已重新识别：${res.profile?.controls?.length ?? res.controls_discovered} 个可用控件 / ${res.menus_discovered} 项菜单`,
@@ -484,11 +610,17 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
         )
       );
       await onRefresh();
+      setRequireScan(false);
+      setProbeVersion(v => v+1);
     } catch (err) {
       setFeedbackTone("error");
-      setFeedbackTitle("");
+      setFeedbackTitle(ready);
       setFeedbackHints([]);
       setFeedback(formatStructuredError(err));
+      if (err instanceof ApiError && ["WINDOW_AMBIGUOUS","WINDOW_CHANGED"].includes(err.errorCode)) {
+        setRequireScan(true);
+        await loadDesktopWindows();
+      }
     } finally {
       setRediscoveringDesk(false);
     }
@@ -537,6 +669,7 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
 
   const formatStructuredError = (err: unknown): string => {
     if (err instanceof ApiError) {
+      if (err.diagnostic) return diagnosticText(err.diagnostic,lang);
       return `[${err.errorCode || `HTTP ${err.status}`}] ${err.message}`;
     }
     return err instanceof Error ? err.message : String(err);
@@ -617,9 +750,14 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
 
   const previousDesktop = useRef<typeof activeDesktop>(null);
   const clearDesktopDraft = () => {
+    importVersion.current++;
+    setImportText("");
+    setImportNote("");
+    setDeskReceipt(false);
     setDeskParams([]);
     setDeskGoal("");
-    setDeskApproved(false);
+    setApprovalPreview("");
+    setDeskAutoSave(false);
     setDeskFieldValues({});
   };
   useLayoutEffect(() => {
@@ -628,7 +766,8 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
     if (!activeDesktop) return;
     if (prior?.profile_id !== activeDesktop.profile_id) {
       clearDesktopDraft();
-      setTargetTitle("");
+      setTargetWindow(undefined);
+      setDesktopWindows(undefined);
       setStepMode(false);
       setStepText("");
       setRequireScan(false);
@@ -637,13 +776,18 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
     if (draftScopeChanged(prior, activeDesktop) || prior.executable_name !== activeDesktop.executable_name) {
       clearDesktopDraft();
       setRequireScan(false);
-      if (prior.window_title_regex !== activeDesktop.window_title_regex) setTargetTitle("");
+      if (prior.window_title_regex !== activeDesktop.window_title_regex ||
+          prior.window_binding !== activeDesktop.window_binding || prior.executable_name !== activeDesktop.executable_name) {
+        setTargetWindow(undefined);
+        setDesktopWindows(undefined);
+        setStepText("");
+      }
     }
     const stale = changedDuplicateKeys(prior, activeDesktop);
     if (!stale.size) return;
     setDeskFieldValues(values => Object.fromEntries(Object.entries(values).filter(([key]) => !stale.has(key))));
     setDeskParams(rows => rows.filter(row => !stale.has(row.key.trim())));
-    setDeskApproved(false);
+    setApprovalPreview("");
     setFeedbackTone("warn");
     setFeedbackTitle("");
     setFeedback(tr(lang,
@@ -814,9 +958,12 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
     }
   };
 
-  const handleDesktopRun = async (e: React.FormEvent) => {
+  const handleDesktopRun = async (e: React.SyntheticEvent, request = "") => {
     e.preventDefault();
-    if (!activeDesktop || !scopedDesktop || busy || requireScan || (stepMode && !workflow)) return;
+    if (!activeDesktop || !scopedDesktop || desktopBlocked || teamUnavailable || (stepMode && !workflow)) return;
+    const submitting = Boolean(request);
+    if (submitting && (!deskDryRun || stepMode || approvalPreview !== request)) return;
+    const previewOnly = deskDryRun && !submitting;
     setRunning(true);
     setFeedbackTone("success");
     setFeedbackTitle("");
@@ -830,9 +977,12 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
     );
     try {
       setLatestReport(null);
-      setDeskApproved(false);
-      const res = workflow ? await api.runDesktopWorkflow(workflow)
-        : await api.autoRunDesktopApp(desktopRequest(scopedDesktop, deskGoal, deskFieldValues, deskParams, deskDryRun, deskApproved, lang));
+      setApprovalPreview("");
+      const options = {use_team:teamActive,allow_remote_team:teamActive && teamRemote,assist_layout:teamActive && teamLayout};
+      const res = workflow ? await api.runDesktopWorkflow({...workflow,...options})
+        : await api.autoRunDesktopApp({...desktopRequest(scopedDesktop, useReceipt ? receiptName : deskGoal, deskFieldValues, deskParams,
+          previewOnly, false, lang, autoSave, dismissNotice, useReceipt),...options,
+          ...(submitting ? {approval_request:request} : {})});
       if (typeof res.snapshot_b64 === "string" || typeof res.som_screenshot_b64 === "string") {
         onLocalScreenshots(
           typeof res.snapshot_b64 === "string" ? res.snapshot_b64 : undefined,
@@ -840,13 +990,17 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
         );
       }
       extractCaptureMeta(res);
-      const report = buildReportFromResult(res, {
+      const report = buildReportFromResult({...res, dry_run_dialog_cancel:previewOnly}, {
         app_type: "desktop", profile_id: activeDesktop.profile_id,
         app_name: activeDesktop.display_name, goal: workflow ? undefined : deskGoal.trim(),
       });
       setLatestReport(report);
       const {status} = report;
-      if (status === "WINDOW_AMBIGUOUS") setRequireScan(true);
+      if (!deskDryRun && status === "SAVED" && report.save_attempted) clearDesktopDraft();
+      if (status === "WINDOW_AMBIGUOUS") {
+        setRequireScan(true);
+        setDeskAutoSave(false);
+      }
       if (status === "NAVIGATED" || status === "WINDOW_CHANGED" ||
           report.workflow_steps?.some(step => step.status === "NAVIGATED")) {
         clearDesktopDraft();
@@ -861,7 +1015,28 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
         report.active_page && tr(lang, "当前页 ", "Active page ") + report.active_page,
         report.next_window && tr(lang, "后续窗口 ", "Next window ") + report.next_window,
       ].filter(Boolean).join(" · ");
-      if (status === "INPUT_UNVERIFIED") {
+      if (status === "APPROVAL_REQUIRED" && previewOnly) {
+        if (lastApprovalDraft.current===approvalDraft && typeof res.approval_preview==="string" &&
+            /^[a-f0-9]{64}$/.test(res.approval_preview))
+          setApprovalPreview(res.approval_preview);
+        setFeedback([reference,msg].filter(Boolean).join(" · "));
+      } else if ((deskDryRun || submitting) && (status === "INPUT_UNVERIFIED" || status === "REVIEW_REQUIRED")) {
+        setFeedback([reference, msg, report.suggestions?.filter(s => s !== msg).join(" · "), report.review_action_id &&
+          tr(lang, "请打开报告重新查账，核对上次任务。", "Open the report to check the previous task.")].filter(Boolean).join(" · "));
+      } else if (report.save_attempted && (status === "AWAITING_SAVE" || status === "REVIEW_REQUIRED")) {
+        setFeedback([reference, tr(lang,
+          "保存结果待核实。请勿重复保存或重新执行。请在原软件显示完整列表，再打开报告重新查账。",
+          "Save unverified. Do not save again or rerun. Show the full list in the original app and check the ledger in the report."
+        )].filter(Boolean).join(" · "));
+      } else if (report.review_action_id && status === "REVIEW_REQUIRED") {
+        setFeedback([reference, tr(lang, "请打开报告核对上次任务，暂勿重复执行。",
+          "Check the previous task in the report. Do not run it again.")].filter(Boolean).join(" · "));
+      } else if (report.review_action_id && status === "AWAITING_SAVE") {
+        setFeedback([reference, tr(lang,
+          "请在目标窗口核对原单，手动保存或放弃草稿，再打开报告重新查账。请勿重复执行。",
+          "Review the original record in the target window. Save or discard the draft, then open the report to check the ledger. Do not run again."
+        )].filter(Boolean).join(" · "));
+      } else if (status === "INPUT_UNVERIFIED") {
         const fields = Array.isArray(res.suggestions) ? res.suggestions.join(", ") : "";
         setFeedback([status, reference, msg, fields, tr(lang,
           "请保留目标窗口，查看报告中的字段变化。先按原单号查账，暂勿补填、清空或重投。",
@@ -880,17 +1055,24 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
             )
         );
       } else if (status === "PENDING_APPROVAL") {
-        setFeedback([status, reference, msg, tr(lang, "请前往审批中心核对。", "Review in Approvals.")].filter(Boolean).join(" · "));
+        setFeedback([reference,msg,tr(lang,"待办已创建。请保持目标窗口打开，进入审批中心核对金额和操作。",
+          "Keep the window open. Review the amount and action in Approvals.")].filter(Boolean).join(" · "));
       } else {
         setFeedback([status, reference, msg].filter(Boolean).join(" · "));
       }
+      if (status === "WINDOW_AMBIGUOUS") await loadDesktopWindows();
       await onRefresh();
     } catch (err) {
       setFeedbackTone("error");
-      setFeedbackTitle("");
+      setFeedbackTitle((autoSave || useReceipt) && !deskDryRun ? tr(lang,
+        "请先核对原单和运行历史，勿重复保存。","Check the original record and history. Do not save again.") : "");
       setFeedbackHints([]);
       setFeedback(formatStructuredError(err));
     } finally {
+      if (!deskDryRun) {
+        setDeskAutoSave(false);
+        setDeskReceipt(false);
+      }
       setRunning(false);
     }
   };
@@ -905,8 +1087,12 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
   const deskCleanMenus = (m: Record<string, number> | undefined) =>
     Object.keys(m || {}).filter((k) => !k.endsWith("> -") && !k.endsWith(">-") && k.trim() !== "-");
   const quickMenus = activeDesktop ? deskCleanMenus(activeDesktop.menu_commands) : [];
-  const deskEditControls = activeDesktop ? desktopFields(activeDesktop) : [];
+  const deskEditControls = activeDesktop ? liveDesktopFields(activeDesktop,observed?.choices ?? []) : [];
   const deskActionControls = activeDesktop?.controls.filter(c => c.control_type === "Button") ?? [];
+  const searchField = (name: string) => /^(search|find|filter|lookup|query|搜索|筛选|查询|查找)$/iu.test(name.trim());
+  const hasNew = deskActionControls.some(c => /^(new|new entry|new record|新建|新增|新建记录)$/iu.test(
+    (c.control_name || "").replace(/&/g, "").trim()));
+  const searchOnly = hasNew && deskEditControls.length > 0 && deskEditControls.every(f => searchField(f.name));
   const deskAi = deskMeta?.ai ?? activeDesktop?.ai_enhancement;
   const deskSkipped = deskMeta?.skipped ?? activeDesktop?.disabled_controls_skipped ?? 0;
   const deskSuggestions = (deskAi?.suggestions || []).filter((s) => s && s.trim());
@@ -969,7 +1155,7 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
           <button type="button" onClick={onOpenOrders ?? (() => setOrdersOpen(true))}>
             <FileCheck2 size={16}/>{tr(lang, "批量订单", "Batch orders")}
           </button>
-          {pendingInterrupts.length > 0 && <button type="button" onClick={onOpenApprovals}>
+          {pendingInterrupts.length > 0 && <button type="button" onClick={()=>onOpenApprovals()}>
             <ShieldAlert size={16}/>{tr(lang, "待审批", "Pending approvals")} {pendingInterrupts.length}
           </button>}
           <button type="button" onClick={() => onOpenOnboarding(selectedKind)}>
@@ -1640,10 +1826,10 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                 </h2>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {scopedDesktop && <ControlBindingLauncher lang={lang} profile={scopedDesktop}
-                    disabled={busy} onOpen={() => setDeskApproved(false)}/>}
+                    disabled={busy || pickingWindow} onOpen={() => { setApprovalPreview(""); setDeskAutoSave(false); }}/>}
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || pickingWindow}
                     onClick={handleDesktopSnapshot}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                   >
@@ -1654,11 +1840,15 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                     )}
                     {tr(lang, "抓拍实时画面", "Live Snapshot")}
                   </button>
+                  <button type="button" onClick={loadDesktopWindows} disabled={busy || !rescanRequest}
+                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs disabled:opacity-50">
+                    {pickingWindow ? tr(lang,"刷新窗口列表","Refresh windows") : tr(lang,"重新选窗","Choose window")}
+                  </button>
                   <button
                     type="button"
                     data-testid="workspace-rediscover-desktop-btn"
-                    disabled={busy || !rescanRequest}
-                    onClick={handleDesktopRediscover}
+                    disabled={busy || !rescanRequest || (pickingWindow && !targetWindow)}
+                    onClick={() => handleDesktopRediscover()}
                     className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
                   >
                     {rediscoveringDesk ? (
@@ -1703,33 +1893,89 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                 {tr(lang, "缺少已登记的进程名或窗口规则。请重新接入并核对目标，再重新识别控件。",
                   "The registered process name or window pattern is missing. Reconnect the app and check its target before rescanning.")}
               </p>}
+              {binding && !pickingWindow && !requireScan && <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                <span role="status">{loadingChoices ? tr(lang,"正在核对接口和控件…","Checking API and controls…")
+                  : observed?.error || (observed?.access && accessSummary(observed.access,lang))}</span>
+                <button type="button" disabled={busy || loadingChoices}
+                  onClick={() => setProbeVersion(v=>v+1)}
+                  className="rounded border border-slate-200 bg-white px-3 py-1.5 disabled:opacity-50">
+                  {tr(lang,"重新读取选项","Refresh choices")}</button>
+              </div>}
+              <DesktopApiSetup key={"api-"+scope} lang={lang} profileId={activeDesktop.profile_id}
+                binding={binding} busy={busy || pickingWindow || requireScan || loadingChoices}/>
+              <DesktopHelp key={scope} lang={lang} profileId={activeDesktop.profile_id} binding={binding}
+                runId={(pendingSave && pendingSave.run_id) || (latestReport?.profile_id === activeDesktop.profile_id ?
+                  latestReport.run_id : visibleRuns[0]?.run_id)}
+                provided={deskEditControls.filter(f=>Object.hasOwn(deskFieldValues,f.key) && !!deskFieldValues[f.key])
+                  .map(f=>f.control.field_key)}
+                busy={busy || pickingWindow || requireScan || loadingChoices}/>
+              <fieldset className="ws-mode" disabled={busy}>
+                <legend>{tr(lang,"蜂群协作","Agent team")}</legend>
+                <label><input type="checkbox" checked={teamActive} onChange={e=>{
+                  setTeamEnabled(e.target.checked);setTeamRemote(false);setDeskDryRun(true);
+                }}/>{tr(lang,"启用六个 Agent","Use six agents")}</label>
+                <span>{observed?.local_model || observed?.remote_model || tr(lang,"未配置模型","Model not configured")}</span>
+                <p>{tr(lang,"文本","Text")} · {modelState(observed?.text_status)}　{tr(lang,"图片","Image")} · {modelState(observed?.vision_status)}
+                  {onOpenSettings && <button type="button" className="ml-3 underline" onClick={onOpenSettings}>
+                    {tr(lang,"模型设置与验证","Model settings")}</button>}</p>
+                {teamActive && <>
+                  <p>{tr(lang,"六个角色分别请求模型。模型未响应时暂停，不会自动切换写入方式。",
+                    "Each role makes its own request. Missing decisions pause the task.")}</p>
+                  <label><input type="checkbox" checked={teamLayout} onChange={e=>setTeamLayout(e.target.checked)}/>
+                    {tr(lang,"遇到无法解释的变化时，允许视觉模型分析无文字布局图","Use a text-free layout diagram for unclear changes")}</label>
+                  {observed?.remote_model && <label><input type="checkbox" checked={teamRemote} onChange={e=>{
+                    setTeamRemote(e.target.checked);setDeskDryRun(true);
+                  }}/>
+                    {tr(lang,"当前窗口允许远端模型分析控件标签和状态摘要（含预检与执行）","Allow the remote model for this window, preflight and execution")}</label>}
+                  {teamUnavailable && <p role="alert">{tr(lang,"启用蜂群需要配置模型并确认使用范围。","Configure a model and confirm scope.")}</p>}
+                </>}
+              </fieldset>
               <fieldset className="ws-mode" disabled={busy}>
                 <legend>{tr(lang, "执行方式", "Execution mode")}</legend>
                 <label><input type="radio" name="desktop-mode" checked={deskDryRun}
-                  onChange={() => { setDeskDryRun(true); setDeskApproved(false); }}/>
+                  onChange={() => { setDeskDryRun(true); setApprovalPreview(""); }}/>
                   {tr(lang, "仅预检", "Preflight only")}</label>
                 <label><input type="radio" name="desktop-mode" checked={!deskDryRun}
-                  onChange={() => { setDeskDryRun(false); setDeskApproved(false); }}/>
+                  onChange={() => { setDeskDryRun(false); setApprovalPreview(""); }}/>
                   {tr(lang, "实际执行", "Live execution")}</label>
                 <p>{tr(lang, "预检不填表、不点击、不保存。实际执行可能修改目标窗口的数据。",
                   "Preflight performs no fills, clicks or saves. Live execution may change data in the target window.")}</p>
                 {developerMode && <code>{scopedDesktop?.window_title_regex}</code>}
               </fieldset>
 
-              {latestReport?.status === "WINDOW_AMBIGUOUS" && <label className="block space-y-1 text-xs text-amber-900">
-                <strong>{tr(lang,"选择唯一窗口后重新识别。同名窗口请先关闭多余实例。","Choose a unique title and scan again. Close duplicate windows first.")}</strong>
-                <select className="w-full rounded-lg border border-amber-300 p-2" value={targetTitle} disabled={running || rediscoveringDesk}
-                  onChange={e => { setTargetTitle(e.target.value); clearDesktopDraft(); setRequireScan(true); }}>
-                  <option value="">{tr(lang,"选择目标窗口","Choose a window")}</option>
-                  {latestReport.suggestions?.map((title,i,all) => <option key={i} value={title}
-                    disabled={all.indexOf(title) !== all.lastIndexOf(title)}>{title}</option>)}
-                </select>
-              </label>}
-              {requireScan && latestReport?.status !== "WINDOW_AMBIGUOUS" && <p role="status" className="text-xs text-amber-800">
+              {desktopWindows && <div className="ws-hint">
+                <label className="block w-full">
+                  <strong>{tr(lang,"按 PID 和 HWND 选择窗口，再点“重新识别可用控件”更新绑定。",
+                    "Choose by PID and HWND, then select Re-scan controls to update the binding.")}</strong>
+                  <select className="w-full p-2" value={targetWindow?.hwnd ?? ""} disabled={busy}
+                    onChange={e => {
+                      setTargetWindow(desktopWindows.find(w => String(w.hwnd) === e.target.value));
+                      clearDesktopDraft();
+                      setStepText("");
+                    }}>
+                    <option value="">{loadingWindows ? tr(lang,"正在读取窗口…","Loading windows…")
+                      : desktopWindows.length ? tr(lang,"选择目标窗口","Choose a window")
+                      : tr(lang,"没有可核实的同一程序窗口，请刷新列表","No verifiable windows for this app. Refresh the list.")}</option>
+                    {desktopWindows.map(w => <option key={w.hwnd} value={w.hwnd}>
+                      {windowIdentity(w)} · {w.title}
+                    </option>)}
+                  </select>
+                </label>
+                <button type="button" disabled={busy} onClick={() => {
+                  setTargetWindow(undefined);
+                  setDesktopWindows(undefined);
+                }}>{tr(lang,"取消选窗","Cancel selection")}</button>
+              </div>}
+              {requireScan && !pickingWindow && <p role="status" className="text-xs text-amber-800">
                 {tr(lang,"窗口或页面已切换。请先重新识别当前控件。","Window or page changed. Scan the current controls again.")}
               </p>}
+              {pendingSave && <div className="ws-hint" role="alert">
+                <strong>{tr(lang, "保存结果待核实，请勿重复保存。", "Save unverified. Do not save again.")}</strong>
+                <button type="button" onClick={() => setActiveReportModal(pendingSave)}>{tr(lang,
+                  "打开报告重新查账", "Open report to check ledger")}</button>
+              </div>}
               <button type="button" aria-expanded={stepMode} aria-controls="desktop-steps"
-                onClick={() => { setStepMode(!stepMode); setDeskApproved(false); }} disabled={running}
+                onClick={() => { setStepMode(!stepMode); setApprovalPreview(""); }} disabled={busy}
                 className="flex w-full items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50">
                 {stepMode ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
                 {tr(lang,"分步执行","Multi-step workflow")}
@@ -1761,15 +2007,70 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
               </div> : <>
               <div>
                 <label htmlFor="ws-goal" className="block text-xs font-medium text-slate-700">
-                  {tr(lang, "自然语言任务目标（支持中英文）", "Natural Language Goal (CN/EN)")}
+                  {tr(lang, "指定窗口按钮或菜单（可选）", "Specific button or menu (optional)")}
                 </label>
                 <input
                   id="ws-goal" type="text"
                   value={deskGoal}
+                  disabled={busy}
+                  aria-describedby={!deskGoal.trim() ? "desk-fill-only" : undefined}
                   onChange={(e) => setDeskGoal(e.target.value)}
-                  placeholder={tr(lang, "例如：运行仿真 / Customize SystemView", "e.g., Run Simulation / Customize SystemView")}
+                  placeholder={tr(lang, "常规录入请留空。指定操作后将替代下方保存方式", "Leave blank for normal entry. A named action replaces the save mode.")}
                   className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:border-amber-500 focus:outline-none"
                 />
+                {!deskGoal.trim() && <div id="desk-fill-only" className="ws-mode">
+                  {searchOnly && <p role="note"><strong>{tr(lang,
+                    "当前只有搜索框可用。先选“实际执行”，点击“新建空白表单”，业务字段会在这里出现。",
+                    "Only search is active. Choose Live execution and open a blank form to show the record fields.")}</strong></p>}
+                  {!hasNew && deskEditControls.length > 0 && <p>{tr(lang,
+                    "请先核对原软件。已有空白表单时，可直接在下方录入。",
+                    "Check the target app. If the form is already blank, enter the record below.")}</p>}
+                  <div className="ws-subhead">
+                    <label><input type="radio" name="write-mode" checked={!useReceipt && !autoSave}
+                      disabled={desktopBlocked} onChange={()=>{ setDeskReceipt(false);setDeskAutoSave(false);setDeskDryRun(true); }}/>
+                      <strong>{tr(lang,"仅填写","Fill only")}</strong></label>
+                    <label>
+                      <input id="desk-auto-save" type="radio" name="write-mode" checked={autoSave} disabled={desktopBlocked}
+                        onChange={()=>{ setDeskReceipt(false);setDeskAutoSave(true);setDeskDryRun(true); }}/>
+                      <strong>{tr(lang, "自动保存并核账", "Save and check ledger automatically")}</strong>
+                    </label>
+                    <button type="button" disabled={desktopBlocked || deskDryRun || !rescanRequest || (!hasNew && deskEditControls.length > 0)}
+                      onClick={() => handleDesktopRediscover(true)} className="disabled:opacity-50">
+                      <Plus size={15}/>{tr(lang,"新建空白表单","Open blank form")}
+                    </button>
+                  </div>
+                  {autoSave && !observed?.access?.create && <label>
+                    <input id="desk-dismiss-save-notice" type="checkbox" checked={dismissNotice}
+                      disabled={desktopBlocked} onChange={e => setDismissNotice(e.target.checked)}/>
+                    {tr(lang, "允许关闭一次只有“确定”的保存成功通知。其他弹窗会暂停操作。",
+                      "Allow one verified save notification with a single OK button to close. Other dialogs pause the run.")}
+                  </label>}
+                  {receiptName && <label>
+                    <input id="desk-save-receipt" type="radio" name="write-mode" checked={useReceipt} disabled={desktopBlocked}
+                      onChange={e => {
+                        setDeskAutoSave(false);
+                        setDeskReceipt(e.target.checked);
+                        if (e.target.checked) setDeskDryRun(true);
+                      }}/>
+                    <strong>{tr(lang, "使用“" + receiptName + "”并核对回执", "Use “" + receiptName + "” and check receipt")}</strong>
+                  </label>}
+                  {receiptName && !useReceipt && <p>{tr(lang,
+                    "原窗口没有可核对的独立列表时，请选“核对回执”。两种方式只能选一种。",
+                    "If the target has no independent list, choose receipt checking. Select only one mode.")}</p>}
+                  <p>{autoSave && observed?.access?.create ? tr(lang,
+                    "将通过已登记的业务接口创建一次，并从独立查询结果核账。不会同时点击窗口中的保存按钮。",
+                    "Create once through the enrolled API and verify against a separate read. No save button will be clicked.")
+                    : useReceipt ? tr(lang,
+                    "先预检，再切换到实际执行。系统将填写并点击一次所选按钮，只检查软件回执。请另行打开原软件的记录核对。",
+                    "Preflight, then choose Live execution. The selected button is clicked once. Check the saved record separately in the app.")
+                    : autoSave ? tr(lang,
+                    "实际执行时，填写并回读本单后尝试保存一次，再独立核对台账。需要审批时会停止。预检不会保存。",
+                    "A live run fills and checks this entry, attempts one save and checks the ledger independently. Approval requirements stop the run. Preflight never saves.")
+                    : tr(lang, "目标留空，实际执行默认只填表，不自动保存。", "Blank goal · Fill only by default on a live run. No automatic save.")}</p>
+                  <p>{tr(lang,
+                    "没有可见单号时自动生成业务编号，也可在补充联动字段或业务编号（高级）中指定 business_ref。新建只打开空白表单并刷新控件。",
+                    "Without a visible ID, a reference is generated unless you specify business_ref in Advanced Custom Parameters. Opening a blank form refreshes controls without filling or saving.")}</p>
+                </div>}
               </div>
 
               {/* 1. Fillable Inputs */}
@@ -1780,11 +2081,54 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                     ({deskEditControls.length})
                   </span>
                 </div>
+                <details className="ws-mode">
+                  <summary>{tr(lang, "导入录入资料", "Import record data")}</summary>
+                  <p>{tr(lang,
+                    "选择本机 JSON 文件或粘贴字段和值。应用后替换本页草稿，并切换到仅预检。不会填写目标软件。",
+                    "Choose a local JSON file or paste key-value pairs. Applying replaces this draft and selects preflight. The target app stays untouched.")}</p>
+                  <input type="file" accept=".json,application/json" disabled={desktopBlocked}
+                    aria-label={tr(lang, "选择录入资料文件", "Choose record file")} onChange={async e => {
+                      const file = e.target.files?.[0];
+                      const version = ++importVersion.current;
+                      e.target.value = "";
+                      setImportText("");
+                      setImportNote("");
+                      if (!file) return;
+                      try {
+                        if (file.size > 400000) throw new Error();
+                        const text = await file.text();
+                        if (version === importVersion.current) setImportText(text);
+                      } catch {
+                        if (version === importVersion.current) setImportNote(tr(lang,"无法读取文件，请选择较小的 JSON 文件。","Choose a smaller, readable JSON file."));
+                      }
+                    }}/>
+                  <textarea value={importText} rows={4} disabled={desktopBlocked}
+                    aria-label={tr(lang,"录入资料 JSON","Record JSON")} spellCheck={false}
+                    className="w-full rounded border border-slate-300 bg-white p-2 font-mono"
+                    onChange={e => { importVersion.current++; setImportText(e.target.value); setImportNote(""); }}/>
+                  <button type="button" disabled={desktopBlocked || !importText.trim()}
+                    className="rounded bg-blue-700 px-3 py-2 text-white disabled:opacity-50"
+                    onClick={() => {
+                      if (!scopedDesktop) return;
+                      try {
+                        const {values, custom} = importDesktopValues(scopedDesktop, importText, lang);
+                        clearDesktopDraft();
+                        setDeskFieldValues(values);
+                        setDeskParams(custom);
+                        setShowAdvancedParams(custom.length > 0);
+                        setDeskDryRun(true);
+                        setImportNote(tr(lang,
+                          "已匹配 " + Object.keys(values).length + " 项。另有 " + custom.length + " 项需在补充联动字段或业务编号（高级）中核对。请选择保存方式后预检。",
+                          "Matched " + Object.keys(values).length + " fields. Review " + custom.length + " extra parameters, choose a save mode and preflight."));
+                      } catch (err) { setImportNote((err as Error).message); }
+                    }}>{tr(lang, "应用到草稿", "Apply to draft")}</button>
+                  {importNote && <p role="status">{importNote}</p>}
+                </details>
                 {deskEditControls.length > 0 ? (
                   <div className="ws-fields">
                     <p className="text-[11px] leading-relaxed text-slate-600">
                       {tr(lang,
-                        "留空不传值。若目标文本框有旧值，保存将被阻止。请填写新值或勾选“清空”。下拉框请填写完整选项名。",
+                        "留空不传值。若目标文本框有旧值，保存将被阻止。请填写新值或勾选“清空”。下拉框只需选择一项。如果没有选项，请点“重新读取选项”。",
                         "Blank fields are omitted. Existing text can block saving. Enter a value or select Clear. For a dropdown, enter the exact option name.")}
                     </p>
                     {deskEditControls.some(field => field.key !== field.name) && (
@@ -1801,8 +2145,10 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                           "If a multiline field appears on one line, re-scan controls before pasting text.")}
                       </p>
                     )}
-                    {deskEditControls.map(({key, control: c, options}) => (
+                    {deskEditControls.map(({key, name, control: c, options, choice}) => (
                       <div key={key}>
+                        {searchField(name) && <p className="ws-caption">{tr(lang,
+                          "搜索条件，录入时留空", "Search filter. Leave blank when entering records.")}</p>}
                         <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-slate-700">
                           <label htmlFor={`desk-${c.field_key}`} className="break-all">
                             {key}{c.control_type === "ComboBox" && tr(lang, "（下拉）", " (dropdown)")}
@@ -1820,11 +2166,16 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                             </label>
                           )}
                         </div>
-                        {c.control_type === "CheckBox" || c.control_type === "RadioButton" ? (
+                        {c.control_type === "CheckBox" || c.control_type === "RadioButton" ||
+                            c.control_type === "ComboBox" ? (
                           <select id={`desk-${c.field_key}`} value={deskFieldValues[key] ?? ""}
+                            disabled={c.control_type === "ComboBox" && !options.length}
                             onChange={e => setDeskValue(key, e.target.value)}
                             className="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs">
-                            <option value="">{tr(lang, "未指定", "Unspecified")}</option>
+                            <option value="">{c.control_type === "ComboBox" && !options.length
+                              ? tr(lang, "等待读取选项", "Awaiting choices") : tr(lang, "未指定", "Unspecified")}</option>
+                            {c.control_type === "ComboBox" && deskFieldValues[key] && !options.includes(deskFieldValues[key]!) &&
+                              <option disabled value={deskFieldValues[key]!}>{tr(lang,"选项已变化，请重选","Options changed. Select again.")}</option>}
                             {c.control_type === "CheckBox" ? <>
                               <option value="true">{tr(lang, "勾选", "Checked")}</option>
                               <option value="false">{tr(lang, "取消勾选", "Unchecked")}</option>
@@ -1852,6 +2203,14 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                             className="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:border-amber-500 focus:outline-none disabled:bg-slate-100"
                           />
                         )}
+                        {c.control_type === "ComboBox" && <p className="mt-1 text-xs text-slate-600">
+                          {choice ? choice.source + " · " + tr(lang,
+                            "已读取 " + options.length + " 个选项，原值为" + (choice.current || "空"),
+                            options.length + " options. Original value " + (choice.current || "empty"))
+                            : loadingChoices ? tr(lang,"读取中…","Reading…") : tr(lang,
+                              "选项未读全。请在原软件确认列表已加载，再点“重新读取选项”。",
+                              "Check that the list has loaded, then refresh choices.")}
+                        </p>}
                       </div>
                     ))}
                   </div>
@@ -1875,10 +2234,11 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                   ) : (
                     <ChevronRight className="h-3.5 w-3.5" />
                   )}
-                  {tr(lang, "高级自定义参数", "Advanced Custom Parameters")}
+                  {tr(lang, "补充联动字段或业务编号（高级）", "Conditional fields or reference (advanced)")}
                 </button>
                 {showAdvancedParams && (
                   <div className="space-y-1.5 border-t border-slate-200/70 pt-2">
+                    <p className="ws-caption">{tr(lang,"仅补充尚未出现的字段或 business_ref。名称不能与上方字段重复。","Only add deferred fields or business_ref. Avoid duplicate names.")}</p>
                     <div className="flex justify-end">
                       <button
                         type="button"
@@ -1927,7 +2287,10 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
 
               {/* 2. Available buttons and AI suggestions */}
               {(deskActionControls.length > 0 || deskSuggestions.length > 0) && (
-                <div className="ws-group">
+                <details className="ws-group">
+                  <summary>{tr(lang, "从窗口按钮选择指定操作", "Pick an action from this window")}</summary>
+                  <p>{tr(lang, "以下按钮会把操作名称填入目标栏，切换到指定动作。执行前请核对目标和字段。",
+                    "These buttons set the action goal. Check the goal and fields before executing.")}</p>
                   <div className="text-xs font-semibold text-slate-800">
                     {tr(lang, "当前可用按钮", "Available buttons")}
                   </div>
@@ -1951,7 +2314,7 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                   {deskSuggestions.length > 0 && (
                     <div className="space-y-1 border-t border-slate-200/70 pt-2">
                       <div className="text-[10px] font-medium text-emerald-700">
-                        {tr(lang, "AI 推荐快捷目标", "AI suggested goals")}
+                        {tr(lang, "快捷目标", "Suggested goals")}
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {deskSuggestions.map((s, idx) => (
@@ -1967,7 +2330,7 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                       </div>
                     </div>
                   )}
-                </div>
+                </details>
               )}
 
               {/* 3. Top Menu Quick Commands */}
@@ -1995,29 +2358,18 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
               )}
 
               </>}
-              {!stepMode && <details className="ws-risk">
-                <summary><ShieldAlert size={16}/>{tr(lang, "高级选项 · 高危动作预授权", "Advanced · High-risk pre-approval")}</summary>
-                <p>{tr(lang,
-                  "仅限此应用的本次实际执行。授权可能跳过高危动作的人工确认。更改目标、字段、参数或执行方式后需重新确认。",
-                  "For this live run only. This may skip manual confirmation of high-risk actions. Changes to the target, fields, parameters or mode clear approval.")}</p>
-                <label>
-                  <input type="checkbox" checked={deskApproved} disabled={deskDryRun || busy || requireScan}
-                    onChange={e => setDeskApproved(e.target.checked && window.confirm([
-                      tr(lang, "确认预授权本次高危动作？", "Pre-approve high-risk actions for this run?"),
-                      activeDesktop.display_name, scopedDesktop?.window_title_regex,
-                      deskGoal || tr(lang, "未填写任务目标", "No goal entered"),
-                      tr(lang, "执行时可能跳过人工确认。", "Execution may skip manual confirmation."),
-                    ].join("\n")))}/>
-                  {tr(lang, "预授权本次高危动作", "Pre-approve high-risk actions for this run")}
-                </label>
-              </details>}
+              {!stepMode && <p className="ws-caption">
+                {tr(lang,`金额达到 ${highAmountThreshold.toLocaleString()} 元或触发其他风控规则时，预检后可提交审批。批准前不写入。`,
+                  `An amount of ${highAmountThreshold.toLocaleString()} or another policy trigger requires review before writing.`)}
+              </p>}
               <div className="ws-submit">
-                {deskApproved && <strong>{tr(lang, "已预授权本次高危动作", "High-risk pre-approval enabled")}</strong>}
                 <button type="button" onClick={() => openTab("target")}>{tr(lang, "核对目标窗口", "Review window")}</button>
-                <button type="submit" disabled={busy || requireScan || (stepMode && !workflow)}>
+                <button type="submit" disabled={desktopBlocked || teamUnavailable || (stepMode && !workflow)}>
                   {running ? <Loader2 className="animate-spin" size={16}/> : <Play size={16}/>}
                   {running ? tr(lang, "桌面任务执行中…", "Running desktop task…")
                     : stepMode ? (deskDryRun ? tr(lang,"预检步骤","Preflight steps") : tr(lang,"执行所列步骤","Run listed steps"))
+                    : useReceipt ? (deskDryRun ? tr(lang, "预检填写与回执", "Preflight receipt check") : tr(lang, "填写并点击“" + receiptName + "”", "Fill and click “" + receiptName + "”"))
+                    : autoSave ? (deskDryRun ? tr(lang, "预检填写与保存", "Preflight fill and save") : tr(lang, "填写、保存并核账", "Fill, save and check ledger"))
                     : deskDryRun ? tr(lang, "开始预检", "Run preflight") : tr(lang, "执行桌面任务", "Run desktop task")}
                 </button>
               </div>
@@ -2285,6 +2637,7 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                           {label}
                         </span>
                         <AuditFacts report={r} lang={lang} />
+                        {desktopReviewId(r.app_type, r.review_action_id) && <ReviewScope lang={lang} unread={r.review_unread}/>}
                         {developerMode && !isRollback(r) && <code>{r.status}</code>}
                       </td>
                       <td className="py-2.5 pr-3 font-mono text-slate-600">
@@ -2393,12 +2746,25 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                 </div>
               ) : (
                 <div className="whitespace-pre-wrap">
-                  {feedbackTitle && <div className="font-semibold">{feedbackTitle}</div>}
-                  <div className="font-mono">{feedback}</div>
+                  {latestReport?.status==="APPROVAL_REQUIRED" && !approvalPreview && !running
+                    ? <div className="font-semibold">{tr(lang,"上次预检已失效","Previous preflight expired")}</div>
+                    : <>{feedbackTitle && <div className="font-semibold">{feedbackTitle}</div>}
+                      <div className="font-mono">{feedback}</div></>}
                 </div>
               )}
               {latestReport && !running && (
-                <div className="mt-2.5 border-t border-slate-900/10 pt-2">
+                <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-slate-900/10 pt-2">
+                  {latestReport.app_type==="desktop" && latestReport.status==="APPROVAL_REQUIRED" &&
+                    (approvalPreview && deskDryRun && !stepMode
+                      ? <button type="button" className="rounded-lg bg-amber-800 px-4 py-2 text-sm font-semibold text-white"
+                          disabled={desktopBlocked || teamUnavailable}
+                          onClick={e=>void handleDesktopRun(e,approvalPreview)}>
+                          {tr(lang,"提交审批（不写入）","Request approval without writing")}</button>
+                      : <span>{tr(lang,"资料或执行选项已变化，请重新预检。","Settings changed. Preflight again.")}</span>)}
+                  {latestReport.app_type==="desktop" && latestReport.status==="PENDING_APPROVAL" &&
+                    <button type="button" className="rounded-lg bg-amber-800 px-4 py-2 text-sm font-semibold text-white"
+                      onClick={()=>onOpenApprovals(latestReport.interrupt_id || undefined)}>
+                      {tr(lang,"前往审批中心核对本单","Review this task in Approvals")}</button>}
                   <button
                     type="button"
                     data-testid="open-readback-report-btn"
@@ -2508,6 +2874,23 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
         lang={lang}
         report={activeReportModal}
         developerMode={developerMode}
+        onReview={result => {
+          setActiveReportModal(current => current && withReviewOutcome(current, result));
+          if (!reviewClosed(result)) return;
+          if (latestReport?.review_action_id === result.action_id) {
+            const next = withReviewOutcome(latestReport, result);
+            setLatestReport(next);
+            const meta = getStatusMeta(next, lang);
+            setFeedbackTone(meta.tone);
+            setFeedbackTitle(meta.label);
+            setFeedback([result.business_id, result.run_id, closedReviewWarning(result)
+              ? tr(lang, "请人工核对完整台账，请勿重复提交。", "Check the full ledger manually. Do not resubmit.")
+              : result.status === "SAVED"
+              ? tr(lang, "原任务已确认保存", "Original save confirmed")
+              : tr(lang, "原任务已确认未保存", "Original task confirmed unsaved")].join(" · "));
+          }
+          void onRefresh();
+        }}
         onClose={() => setActiveReportModal(null)}
       />
     </div>

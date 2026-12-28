@@ -32,6 +32,7 @@ class LocalProvider:
         self.inbox=Path(inbox).absolute()
         self.offline=executable
         self.desktop=desktop
+        self.private_input = bool(desktop and os.name=="nt" and os.getenv("BB_PRIVATE_CUA")=="1")
         self.data=data
         self.installed=sources(self.inbox)
 
@@ -61,4 +62,5 @@ class LocalProvider:
         from .nocode_native import NativeDriver
         from .nocode_windows import launch
         tag=app["id"]+("-business" if business else "-learn")
-        return NativeDriver(lambda:launch(directory,tag,self.desktop,path,app["version"]))
+        return NativeDriver(lambda:launch(directory,tag,self.desktop,path,app["version"]),
+                            isolated_views=self.private_input)

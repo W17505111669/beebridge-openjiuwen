@@ -124,7 +124,7 @@ def risk_reason(params: dict[str, Any], threshold: float) -> str | None:
         else:
             charges[row, ordinal, _AMOUNT.sub("", label)].amounts += size
         if size >= limit:
-            return f"High-risk financial parameter {key}={size} >= {limit:,}; HITL approval required."
+            return f"「{key}」计入风控的金额为 {size:,} 元，达到审批门槛 {limit:,.2f} 元，需要人工审批。"
 
     # Only the corresponding unit price and amount can describe the same charge.
     for (row, _, _), charge in charges.items():
@@ -133,5 +133,5 @@ def risk_reason(params: dict[str, Any], threshold: float) -> str | None:
         lines[row] = max(lines[row], subtotal)
     total = sum(lines.values(), Decimal(0))
     if total >= limit:
-        return f"明细金额合计 {total} 达到审批阈值 {limit}，请先审批。"
+        return f"明细金额合计 {total:,} 元，达到审批门槛 {limit:,.2f} 元，需要人工审批。"
     return None

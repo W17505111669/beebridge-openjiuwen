@@ -31,6 +31,10 @@ def reject_startup(title,nodes):
     from .desktop_adapter import control_kind
     text=" ".join(n.text for n in nodes if n.visible and control_kind(n.class_name) in ("static","label","tlabel"))
     caption=title.strip().casefold()
+    if caption in {"error", "warning", "错误", "警告"} and re.search(
+            r"\bfile not found\b|\bfailed to (?:load|open|read)\b.*\b(?:data|file|database)\b"
+            r"|找不到文件|数据加载失败", text, re.I):
+        raise WindowRefused("APP_STARTUP_BLOCKED", "目标软件无法加载所需数据文件，请核对原软件的启动目录和配套数据。")
     error=(caption.endswith(".exe - this application could not be started.") and
            "requires one of the following versions of the .NET Framework" in text or
            caption=="microsoft visual c++ runtime library" and "Runtime Error!" in text or

@@ -1,5 +1,7 @@
 # 蜂桥 BeeBridge 4.0（`beebridge-openjiuwen`）
 
+**Windows 4.1 桌面工作台** · [安装、模型配置、人工审批与验收范围](docs/windows-desktop.md) · [独立视觉联调](WINDOWS_VISION.md)
+
 > **面向无 API 遗留系统的零试错自愈型可信 MCP 网关（2026 openJiuwen 智能体创新大赛决赛作品 · 参赛团队：`U一点难队`）**
 >
 > - **GitHub 开源代码仓地址**：[https://github.com/W17505111669/beebridge-openjiuwen](https://github.com/W17505111669/beebridge-openjiuwen)

@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 
 from packages.openjiuwen_legacy_mcp import intent
+from packages.openjiuwen_legacy_mcp.nocode_grid import declared_units as _units
 from . import nocode_rules as rules
 from .nocode_rules import need, norm, fields_of
 
@@ -33,7 +34,7 @@ def _rank(field):
     key=norm(field["label"]+" "+field["name"])
     if re.search(r"\b(?:reference|key|ref|sku|code|number|identifier|isbn|id|no)\b|编号|序号|单号|编码|条码",key):
         return 3
-    if re.search("mail|邮箱",key):return 2
+    if re.search(r"mail|邮箱|电话|手机号|تلفن|\b(?:phone|telephone|mobile)\b",key):return 2
     if re.search("name|title|名称|姓名|书名",key):return 1
     return 0
 
@@ -181,19 +182,16 @@ def side_tables(screen,exclude):
     return intent.digest(sorted(signature(rules.get_table(screen,k)) for k in keys if k!=exclude))
 
 
-def _units(text):
-    # No exchange rates or implicit unit conversion. Preserve the exact
-    # declared unit where a measurement occurs on both sides of a form.
-    s=norm(text)
-    tokens=re.findall(r"(?<![a-z])(?:mg|kg|g|lb|lbs|oz|ml|cl|l|m|mm|km|cm|hr|usd|eur|jpy|gbp|cny|rmb|cad|aud|inr|hkd)(?![a-z])"
-                      r"|[$€£¥₹%]|(?:毫克|千克|公斤|克|毫升|升|千米|厘米|毫米|米|美元|欧元|日元|人民币|元)(?=[)）\] :：]|$)",s)
-    return set(tokens)
-
-
 def check_headers(plan):
     fields=fields_of(plan["steps"])
     headers=plan["headers"]
     for field,col in zip(fields,plan["columns"],strict=True):
+        if "identifier_column" in field:
+            need(plan["columns"].count(col)==1 and headers[col]==field["identifier_column"]
+                 and sum(norm(h)==norm(headers[col]) for h in headers)==1
+                 and norm(field["label"])==norm(headers[col]) and rules.reference_label(headers[col]),"POLICY")
+        if field.get("contact_only"):
+            need(bool(re.fullmatch(r"e[- ]?mail(?:[ _]?address)?",norm(headers[col]))),"POLICY")
         original=_units(field["label"])
         user=_units(field["name"])
         target=_units(headers[col])
@@ -208,6 +206,15 @@ def check_headers(plan):
 def bind(plan,origin,observed,sample):
     check_headers(plan)
     key=plan["table"]
+    view=rules.get_table(origin,key)
+    if view.get("source")=="business_columns":
+        current=rules.get_table(observed,key)
+        need(not view["rows"] and len(current["rows"])==1 and len(current["headers"])==len(plan["columns"])
+             and sorted(plan["columns"])==list(range(len(current["headers"])))
+             and view.get("unread")==current.get("unread") and current.get("source")=="business_columns",
+             "INCOMPLETE")
+        plan["business_columns_only"]=True
+        plan["unread"]=view["unread"]
     side=side_tables(origin,key)
     need(side_tables(observed,key)==side,"MISMATCH")
     plan.update(baseline=signature(rules.get_table(origin,key)),side=side,

@@ -146,11 +146,89 @@ def start_browser(url):
     input("按 Enter 结束本次会话 / Press Enter to stop. ")
 
 
-def launch(visit=start_browser):
+def _start_worker(desktop,env,src):
+    """Start our private console without inheriting an unrelated host MSIX capability.
+
+    A packaged launcher can confer its own capability on Windows
+    AppContainers created from a packaged child. Use an ordinary Win32 tree
+    for the worker. The target still must pass check_token before resuming.
+    No executable or arguments come from the browser or the target.
+    """
+    import ctypes as c
+    import win32process as wp, win32con as wc, pywintypes
+    from packages.openjiuwen_legacy_mcp.nocode_windows import kernel, D, SIZE, W, Startup, Proc, ok
+    check(re.fullmatch("BeeStudio_[0-9a-f]{32}",desktop) and src.resolve()==BASE/"NoCode-State"/"console")
+    params=[sys.executable,"-I","-B","-X","utf8",str(Path(__file__).resolve()),"--desktop",desktop]
+    args=subprocess.list2cmdline(params)
+    if kernel.GetCurrentPackageFamilyName(c.byref(D()),None)!=122:
+        si=wp.STARTUPINFO()
+        hp,ht,_,_=wp.CreateProcess(sys.executable,args,None,None,False,wc.CREATE_NO_WINDOW,env,str(src),si)
+        return hp,ht
+    startup=Startup()
+    startup.cb=c.sizeof(startup)
+    size=SIZE()
+    kernel.InitializeProcThreadAttributeList(None,1,0,c.byref(size))
+    attrs=c.create_string_buffer(size.value)
+    ok(kernel.InitializeProcThreadAttributeList(attrs,1,0,c.byref(size)))
+    try:
+        startup.attrs=c.addressof(attrs)
+        policy=D(1)  # DesktopAppPolicy, new desktop app process tree
+        ok(kernel.UpdateProcThreadAttribute(attrs,0,SIZE(0x20012),c.byref(policy),SIZE(c.sizeof(policy)),None,None))
+        block=c.create_unicode_buffer("\0".join(k+"="+v for k,v in sorted(env.items()))+"\0\0")
+        info=Proc()
+        flags=wc.CREATE_NO_WINDOW|0x80000|0x400
+        ok(kernel.CreateProcessW(W(sys.executable),c.create_unicode_buffer(args),None,None,0,
+            flags,block,W(str(src)),c.byref(startup),c.byref(info)))
+        return pywintypes.HANDLE(info.proc),pywintypes.HANDLE(info.thread)
+    finally:
+        kernel.DeleteProcThreadAttributeList(attrs)
+
+
+def _private_desktop(desktop):
+    """Create the desktop and its worker under the very same Windows identity."""
     import win32service as ws, win32process as wp, win32con as wc, win32event as we
+    from packages.openjiuwen_legacy_mcp.nocode_windows import new_desktop_security
+    from packages.openjiuwen_legacy_mcp.nocode_provider import sources
+    files=sources(BASE/"NoCode-Inbox")
+    check(len(files)<=40 and set(files)==set(json.loads(os.environ["BB_SELECTED"])))
+    tags=[k+s for k,a in files.items() if a["kind"]=="desktop" for s in ("-business","-learn")]
+    desk=ws.CreateDesktop(desktop,0,wc.GENERIC_ALL,new_desktop_security(desktop,tags))
+    try:
+        si=wp.STARTUPINFO()
+        si.lpDesktop=desktop
+        cmd=[sys.executable,"-I","-B","-X","utf8",str(Path(__file__).resolve()),"--serve",desktop]
+        hp,ht,_,_=wp.CreateProcess(sys.executable,subprocess.list2cmdline(cmd),None,None,
+                                  False,wc.CREATE_NO_WINDOW,None,str(Path.cwd()),si)
+        try:
+            we.WaitForSingleObject(hp,we.INFINITE)
+            check(wp.GetExitCodeProcess(hp)==0)
+        finally:
+            ht.Close()
+            hp.Close()
+    finally:
+        desk.CloseDesktop()
+
+
+def _listening_child(supervisor, port):
+    """A Windows broker can also have a console host or helper child."""
+    import psutil
+    servers=[]
+    # On Windows each venv python.exe is itself a launcher for the base interpreter.
+    for child in supervisor.children(recursive=True):
+        try:
+            if any(c.status==psutil.CONN_LISTEN and c.laddr==("127.0.0.1",port)
+                   for c in child.net_connections(kind="tcp4")):
+                servers.append(child)
+        except (psutil.NoSuchProcess,psutil.AccessDenied):
+            continue
+    check(len(servers)==1)
+    return servers[0]
+
+
+def launch(visit=start_browser, *, review_host=None):
+    import win32process as wp, win32con as wc, win32event as we
     sys.path.insert(0,str(BASE))
     from packages.openjiuwen_legacy_mcp.nocode_provider import sources
-    from packages.openjiuwen_legacy_mcp.nocode_windows import new_desktop_security
     inbox=BASE/"NoCode-Inbox"
     inbox.mkdir(exist_ok=True)
     home=BASE/"NoCode-State"
@@ -158,7 +236,6 @@ def launch(visit=start_browser):
         src=prepare(BASE,home)
         files=sources(inbox)
         check(len(files)<=40)
-        tags=[k+suffix for k,a in files.items() if a["kind"]=="desktop" for suffix in ("-business","-learn")]
         desktop="BeeStudio_"+uuid.uuid4().hex
         session=home/desktop
         session.mkdir()
@@ -175,43 +252,56 @@ def launch(visit=start_browser):
                    BEEBRIDGE_LOCAL_NO_AUTH="false",HF_HUB_OFFLINE="1",REDIS_URL="",JIUWENSWARM_DATA_DIR=str(session/"agent"),
                    OPS_CONSOLE_API_KEY=key,OPS_APPROVER_API_KEY=secrets.token_hex(32),
                    BEEBRIDGE_LOCAL_VISION_MODEL=os.environ.get("BEEBRIDGE_LOCAL_VISION_MODEL",""))
-        desk=ws.CreateDesktop(desktop,0,wc.GENERIC_ALL,new_desktop_security(desktop,tags))
+        if review_host is not None:
+            env["BB_PRIVATE_CUA"]="1"
+        hp,ht=_start_worker(desktop,env,src)
         try:
-            si=wp.STARTUPINFO()
-            si.lpDesktop=desktop
-            params=[sys.executable,"-I","-B","-X","utf8",str(Path(__file__).resolve()),"--serve",desktop]
-            hp,ht,pid,_=wp.CreateProcess(sys.executable,subprocess.list2cmdline(params),None,None,False,
-                                        wc.CREATE_NO_WINDOW,env,str(src),si)
-            try:
-                deadline=time.monotonic()+100
-                while not (session/"port").is_file() or not (session/"port").stat().st_size:
-                    if we.WaitForSingleObject(hp,100)!=wc.WAIT_TIMEOUT or time.monotonic()>deadline:
-                        raise RuntimeError("Console failed to start. See "+str(session/"host.log"))
-                port=int((session/"port").read_text("ascii"))
+            deadline=time.monotonic()+100
+            while not (session/"port").is_file() or not (session/"port").stat().st_size:
+                if we.WaitForSingleObject(hp,100)!=wc.WAIT_TIMEOUT or time.monotonic()>deadline:
+                    raise RuntimeError("Console failed to start. See "+str(session/"host.log"))
+            port=int((session/"port").read_text("ascii"))
+            if review_host is None:
                 visit(f"http://127.0.0.1:{port}/local-session#{key}")
-            finally:
-                (session/"stop").touch(exist_ok=False)
-                we.WaitForSingleObject(hp,we.INFINITE)
-                code=wp.GetExitCodeProcess(hp)
-                ht.Close()
-                hp.Close()
-            check(code==0)
+            else:
+                # Pin the already-created server process to its supervisor and listening socket.
+                import psutil
+                supervisor=psutil.Process(wp.GetProcessId(hp))
+                server=_listening_child(supervisor,port)
+                def verify():
+                    check(supervisor.is_running() and server.is_running() and supervisor in server.parents())
+                    check(server.cmdline()[-2:]==["--serve",desktop])
+                    check(Path(server.exe()).resolve() in {
+                        Path(sys.executable).resolve(),Path(sys._base_executable).resolve()})
+                    check(any(c.status==psutil.CONN_LISTEN and c.laddr==("127.0.0.1",port)
+                              for c in server.net_connections(kind="tcp4")))
+                verify()
+                review_host(f"http://127.0.0.1:{port}",key,verify)
         finally:
-            desk.CloseDesktop()
+            (session/"stop").touch(exist_ok=False)
+            we.WaitForSingleObject(hp,we.INFINITE)
+            code=wp.GetExitCodeProcess(hp)
+            ht.Close()
+            hp.Close()
+        check(code==0)
 
 
 if __name__=="__main__":
     if len(sys.argv)==1:
         launch()
     else:
-        check(len(sys.argv)==3 and sys.argv[1]=="--serve" and re.fullmatch("BeeStudio_[a-f0-9]{32}",sys.argv[2]))
+        check(len(sys.argv)==3 and sys.argv[1] in {"--desktop","--serve"} and re.fullmatch("BeeStudio_[a-f0-9]{32}",sys.argv[2]))
         session=BASE/"NoCode-State"/sys.argv[2]
         check(session.resolve()==session and Path.cwd()==session.parent/"console")
         sys.path.insert(0,str(Path.cwd()))
-        with (session/"host.log").open("x",encoding="utf8",buffering=1) as stream:
+        broker=sys.argv[1]=="--desktop"
+        with (session/("desktop.log" if broker else "host.log")).open("x",encoding="utf8",buffering=1) as stream:
             sys.stdout=sys.stderr=stream
             try:
-                serve(sys.argv[2],session)
+                if broker:
+                    _private_desktop(sys.argv[2])
+                else:
+                    serve(sys.argv[2],session)
             except Exception:
                 import traceback
                 traceback.print_exc()

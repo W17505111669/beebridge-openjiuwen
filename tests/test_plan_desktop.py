@@ -12,15 +12,23 @@ from test_desktop_hold import agent
 
 
 @pytest.mark.parametrize("mutation", ["ok","wrong_action","unreviewed","amount","status"])
-def test_reviewed_pickup_change_bound_to_first_compiled_step(agent,mutation):
-    from packages.openjiuwen_legacy_mcp.control_snapshot import annotate_reviewed
+def test_reviewed_pickup_change_bound_to_first_compiled_step(agent,mutation,monkeypatch):
     from packages.openjiuwen_legacy_mcp import desktop_fields
-    from test_control_snapshot import contract,form,BUILD
+    from test_control_snapshot import contract,form
     nodes=contract()
-    annotate_reviewed(nodes,1,"unknown" if mutation=="unreviewed" else BUILD,
-                      lambda _:("送货上门","客户自提"))
-    agent.plan_context=dict(action="contract_delivery" if mutation=="wrong_action" else "contract_base",
+    if mutation=="unreviewed":
+        import psutil
+        monkeypatch.setattr(psutil,"Process",lambda _:SimpleNamespace(exe=lambda:__file__))
+        with pytest.raises(desktop_target.WindowRefused):
+            desktop_flow._program(SimpleNamespace(check=lambda:None,pid=1))
+        return
+    agent.plan_context=dict(action="contract_save" if mutation=="wrong_action" else "contract_base",
                             pickup=True)
+    allowed=desktop_flow.plan_button(agent.plan_context,nodes,"下一页",(1.0,nodes[3]),0)
+    if mutation=="wrong_action":
+        assert not allowed
+        return
+    assert allowed
     doc=form(agent,nodes)
     edits={"交付方式":"客户自提"}
     matched,_=desktop_fields.resolve(agent,nodes,edits)

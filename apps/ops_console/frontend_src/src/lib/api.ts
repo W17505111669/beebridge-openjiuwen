@@ -23,8 +23,12 @@ import type {
   TutorialStatusResponse,
 } from "../types";
 import {parseBatch, parsePreview, parseRecent, parseTargets} from "./orders.ts";
+import {visionClient} from "./windowsVision.ts";
+import {parseDiagnostic} from "./desktopDiagnostic.ts";
+import type {DesktopReviewRequest, DesktopReviewResponse} from "./desktopReview";
+import type {ApiCandidate, DesktopAccess, LiveChoice} from "./desktop";
 import {
-  emptyCell, mappedLedger, maySubmit, proposalFor, reconcile, sameAdapter,
+  canUseCua, emptyCell, lookupControl, mappedLedger, mayRecordButton, maySubmit, proposalFor, reconcile, sameAdapter, validCuaText,
   type Catalog, type Command, type Preview, type Reply, type Session,
 } from "./noCode.ts";
 import {
@@ -48,6 +52,7 @@ const pilot = "/api/business-pilot";
 const attemptKey=(target:PilotTarget,p:PilotPreview)=>"beebridge_pilot:"+JSON.stringify([target.tag,p.reference]);
 
 export class ApiError extends Error {
+  diagnostic?: ReturnType<typeof parseDiagnostic>;
   en: string;
   status: number;
   errorCode: string;
@@ -98,12 +103,18 @@ class BeeBridgeApiClient {
       let msg = `HTTP ${res.status}`;
       let code = "";
       let en = "";
+      let diagnostic;
       try {
         const err = await res.json();
         if (err?.detail && typeof err.detail === "object") {
-          msg = err.detail.message || JSON.stringify(err.detail);
-          code = err.detail.error_code || "";
-          en = err.detail.en || "";
+          if (Object.hasOwn(err.detail,"diagnostic")) {
+            diagnostic=parseDiagnostic(err.detail.diagnostic);
+            code=diagnostic?.reason ?? "REVIEW_REQUIRED";
+          } else {
+            msg = err.detail.message || JSON.stringify(err.detail);
+            code = err.detail.error_code || "";
+            en = err.detail.en || "";
+          }
         } else if (typeof err?.detail === "string") {
           msg = err.detail;
         } else if (err?.message) {
@@ -113,7 +124,9 @@ class BeeBridgeApiClient {
       } catch {
         // fallback to status text
       }
-      throw new ApiError(res.status, msg, code, en);
+      const error=new ApiError(res.status, msg, code, en);
+      error.diagnostic=diagnostic;
+      throw error;
     }
     return res;
   }
@@ -125,10 +138,16 @@ class BeeBridgeApiClient {
 
   private noCodeApproval?:{snapshot:string;expiresAt:number};
 
+  readonly windowsVision=visionClient((name,body,signal)=>this.request("/api/windows-vision/"+name,{
+    method:"POST",body:JSON.stringify(body),cache:"no-store",redirect:"error",mode:"same-origin",
+    signal:AbortSignal.any([AbortSignal.timeout(name==="close" ? 10000 : 180000),...(signal ? [signal] : [])]),
+    keepalive:name==="close",
+  }));
+
   private noCodeRequest<T>(path:string,body?:FormData|object,timeout=90000) {
     this.noCodeApproval=undefined;
     return this.request<T>("/api/nocode"+path,{
-      cache:"no-store",redirect:"error",signal:AbortSignal.timeout(timeout),
+      cache:"no-store",redirect:"error",mode:"same-origin",signal:AbortSignal.timeout(timeout),
       ...(body?{method:"POST",body:body instanceof FormData ? body : JSON.stringify(body)}:{}),
     });
   }
@@ -138,8 +157,14 @@ class BeeBridgeApiClient {
   }
 
   async noCodeCommand(state:Session|null,cmd:Command):Promise<Reply> {
+    if ("cua" in cmd && (cmd.action!=="record" || cmd.cua!==true))throw Error("Invalid input method");
     if (cmd.action==="open" && cmd.confirmed===true) {
       return this.noCodeRequest("/command",cmd);
+    }
+    if (cmd.action==="lookup") {
+      const button=state && lookupControl(state);
+      if (!state || !button || cmd.confirmed!==true || cmd.id!==button.id)throw Error("Unavailable list lookup");
+      return this.noCodeRequest("/command",{action:"lookup",rev:state.rev,id:button.id,confirmed:true});
     }
     if (cmd.action==="assist" && state?.rev && state.stage==="teach" &&
         cmd.confirmed===true && (cmd.mode==="ocr" || cmd.mode==="model" || cmd.mode==="locate")) {
@@ -160,8 +185,12 @@ class BeeBridgeApiClient {
       if (control.cell!==undefined && (!emptyCell(control) || cmd.blank!==true || cmd.role!=="field"))
         throw Error("Empty grid confirmation required");
       const {id,role,name,value}=cmd;
+      if (role==="field" ? control.kind==="button" : !mayRecordButton(state,control,role))
+        throw Error("Unavailable teaching action");
+      if (cmd.cua===true && (!canUseCua(state,control) || role!=="field" || cmd.blank!==undefined || !validCuaText(name,value)))
+        throw Error("Private input unavailable");
       return this.noCodeRequest("/command",{action:"record",rev:state.rev,id,role,name,value,confirmed:true,
-        ...(control.cell?{blank:true}:{})});
+        ...(control.cell?{blank:true}:{}),...(cmd.cua===true?{cua:true}:{})});
     }
     if (cmd.action==="publish") {
       if (cmd.confirmed!==true || !mappedLedger(state,cmd))throw Error("Incomplete mapping");
@@ -188,6 +217,14 @@ class BeeBridgeApiClient {
       }
     }
     return result;
+  }
+
+  async noCodeStop(rev:string) {
+    if (typeof rev!=="string" || !rev) throw Error("Missing revision");
+    const response=await this.noCodeRequest<{stop_requested:boolean}>("/command",{
+      action:"stop",rev,confirmed:true,
+    },10000);
+    if (response?.stop_requested!==true) throw Error("Stop not confirmed");
   }
 
   async noCodeExecute(state:Session,preview:Preview,confirmed:boolean):Promise<Reply> {
@@ -497,14 +534,41 @@ class BeeBridgeApiClient {
     }>("/api/desktop/windows");
   }
 
+  inspectDesktopApi(profile_id:string,window_binding:string,document:string) {
+    return this.request<{candidates:ApiCandidate[]}>("/api/desktop/openapi-preview",{
+      method:"POST",body:JSON.stringify({profile_id,window_binding,document}),
+      mode:"same-origin",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(12000),
+    });
+  }
+
+  askDesktop(request: {profile_id:string;window_binding:string;question:string;provided:string[];
+              run_id:string;allow_remote:boolean}) {
+    return this.request<{source:"LLM"|"rules";answer:string;reason:string;model?:string;verified?:string;
+      window:string;status:string}>("/api/desktop/ask", {
+      method:"POST", cache:"no-store", redirect:"error", mode:"same-origin",
+      body:JSON.stringify(request), signal:AbortSignal.timeout(45000),
+    });
+  }
+
+  liveDesktopChoices(profile_id: string, window_binding: string) {
+    return this.request<{access: DesktopAccess; choices: LiveChoice[]; local_model?:string; remote_model?:string;
+      text_status?:string; vision_status?:string}>("/api/desktop/choices", {
+      method:"POST", cache:"no-store", redirect:"error", mode:"same-origin",
+      body:JSON.stringify({profile_id,window_binding}), signal:AbortSignal.timeout(20000),
+    });
+  }
+
   discoverDesktopApp(body: {
     title_regex: string;
+    window_pin?: string;
     profile_id?: string;
     executable_name?: string;
     save_profile?: boolean;
     capture_preview?: boolean;
+    enable_ai_enhance?: boolean;
   }) {
     return this.request<{
+      access?: DesktopAccess;
       status: string;
       controls_discovered: number;
       menus_discovered: number;
@@ -515,6 +579,7 @@ class BeeBridgeApiClient {
       screenshot_b64: string;
       som_screenshot_b64: string;
       som_marks_count: number;
+      preview_diagnostic?: unknown;
       image_size?: [number, number];
       dpi_scale?: number;
     }>("/api/desktop/discover", {
@@ -561,6 +626,13 @@ class BeeBridgeApiClient {
     );
   }
 
+  reviewDesktop(body: DesktopReviewRequest, signal: AbortSignal) {
+    return this.request<DesktopReviewResponse>("/api/desktop/review", {
+      method:"POST", body:JSON.stringify(body), mode:"same-origin", cache:"no-store", redirect:"error",
+      signal:AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+    });
+  }
+
   runDesktopWorkflow(body: ReturnType<typeof import("./desktop").workflowRequest>) {
     return this.request<Record<string, unknown>>("/api/desktop/workflow", {
       method: "POST",
@@ -568,12 +640,26 @@ class BeeBridgeApiClient {
     });
   }
 
+  newDesktopForm(profile_id: string, title_regex: string) {
+    return this.request<{status:string; message:string}>("/api/desktop/new-form", {
+      method:"POST", body:JSON.stringify({profile_id, title_regex}),
+      mode:"same-origin", cache:"no-store", redirect:"error",
+    });
+  }
+
   autoRunDesktopApp(body: {
+    approval_request?: string;
+    use_team?: boolean;
+    allow_remote_team?: boolean;
+    assist_layout?: boolean;
     title_regex: string;
     profile_id?: string;
     goal: string;
     params: Record<string, unknown>;
     approved?: boolean;
+    auto_save?: boolean;
+    dismiss_save_notice?: boolean;
+    save_with_receipt?: boolean;
     dry_run_dialog_cancel?: boolean;
     save_profile?: boolean;
   }) {

@@ -33,3 +33,36 @@ def test_stopping_at_unverified_or_pending_action():
     for status in ("UNVERIFIED","PENDING_APPROVAL","FAILED","COMPLETED","CANCELLED","DRY_RUN"):
         with pytest.raises(WindowRefused):
             route.advance(Step(goal="提交"),dict(status=status))
+
+
+def test_nested_steps_require_the_live_registered_root_and_every_ownership_edge():
+    from packages.openjiuwen_legacy_mcp import desktop_flow as flow, desktop_session
+    desk = Desktop()
+    desk.windows.append((30, "明细", (0, 0, 800, 600)))
+    desk._get_process_name = lambda _: "example.exe"
+    owners = {30:20, 20:10}
+    desk.owner_handle = lambda h: owners.get(h, 0)
+    profile = NS(executable_name="example.exe", window_title_regex="^订单 A$", window_binding="")
+    route = Route(WindowLease.capture(desk, profile.window_title_regex))
+    for name in ("订单 B", "明细"):
+        route.advance(Step(goal="查看", target="child"), {"status":"WINDOW_OPENED", "next_window": name})
+    desk.disabled = {10, 20}
+    def identity():
+        return desktop_session.application(desk, 123, "明细", profile)
+    with pytest.raises(WindowRefused):
+        identity()
+    token = flow.bound_step.set((route.stack[-1], ""))
+    try:
+        with flow.verified_owners(route):
+            assert identity() == "program:example.exe"
+            owners[20] = 99
+            with pytest.raises(WindowRefused):
+                identity()
+            owners[20] = 10
+            desk.windows = [w for w in desk.windows if w[0] != 10]
+            with pytest.raises(WindowRefused):
+                identity()
+    finally:
+        flow.bound_step.reset(token)
+    with pytest.raises(WindowRefused):
+        identity()

@@ -257,6 +257,14 @@ class DesktopControlSpec(BaseModel):
     action: Literal["set_text", "click", "click_canvas", "read_text"] = "set_text"
     high_risk: bool = False
     multiline: bool = False
+    options: List[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+
+    @field_validator("options")
+    @classmethod
+    def _public_selection(cls, values: List[str]) -> List[str]:
+        # Saving an edited client profile must not persist a private business list.
+        from .desktop_combo import public_options
+        return public_options(values)
 
 
 class DesktopAppProfile(BaseModel):
@@ -265,6 +273,8 @@ class DesktopAppProfile(BaseModel):
     profile_id: str
     display_name: str
     window_title_regex: str
+    window_binding: str = Field(default="", pattern=r"^(?:(?:single|multi)(?:\.[0-9a-f]{64}){3}(?:\.[0-9]{1,10})?)?$",
+                                exclude_if=lambda value: not value)
     executable_name: str = ""
     controls: List[DesktopControlSpec] = Field(default_factory=list)
     menu_commands: Dict[str, int] = Field(default_factory=dict)

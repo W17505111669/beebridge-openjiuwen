@@ -17,6 +17,8 @@ import {
   X,
 } from "lucide-react";
 import { ApiError, api } from "../lib/api";
+import { diagnosticText } from "../lib/desktopDiagnostic";
+import { accessSummary, currentWindow, discoveryTarget, selectableWindow, windowIdentity, type DesktopAccess } from "../lib/desktop";
 import { ControlBindingLauncher } from "./ControlBindingView";
 import { tr } from "../lib/i18n";
 import { nativePostNotice } from "../lib/draft";
@@ -30,6 +32,10 @@ import type {
   Lang,
   TargetSystemProfile,
 } from "../types";
+
+const controlTypeLabels: Record<string,string> = {
+  Edit:"输入框", ComboBox:"下拉框", Button:"按钮", RadioButton:"单选", CheckBox:"复选"
+};
 
 interface OnboardingModalProps {
   lang: Lang;
@@ -87,7 +93,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const [kind, setKind] = useState<AppKind>(initialKind);
   const [showRawSchema, setShowRawSchema] = useState(false);
   const [showManualDeskRegex, setShowManualDeskRegex] = useState(false);
-  const [selectedWinTitle, setSelectedWinTitle] = useState("");
+  const [selectedWindow, setSelectedWindow] = useState<DesktopWindowInfo>();
+  const windowLoad = React.useRef(0);
 
   // ---------------- WEB STATE ----------------
   const [webStep, setWebStep] = useState<1 | 2 | 3>(1);
@@ -120,6 +127,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const [deskSaving, setDeskSaving] = useState(false);
   const [deskError, setDeskError] = useState("");
   const [deskDraft, setDeskDraft] = useState<DesktopAppProfile | null>(null);
+  const [access, setAccess] = useState<DesktopAccess>();
   const [deskControls, setDeskControls] = useState<DiscoveredDesktopControl[]>([]);
   const [deskShot, setDeskShot] = useState("");
   const [deskSomShot, setDeskSomShot] = useState("");
@@ -146,6 +154,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   useEffect(()=>{modal.current?.querySelector(".of-scanbody")?.scrollTo(0,0)},[webStep,deskStep,kind]);
   const formatError = (err: unknown): string => {
     if (err instanceof ApiError) {
+      if (err.diagnostic) return diagnosticText(err.diagnostic,lang);
       return `[${err.errorCode || `HTTP ${err.status}`}] ${err.message}`;
     }
     return err instanceof Error ? err.message : String(err);
@@ -175,15 +184,34 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   }, [lightbox]);
 
   const loadWindows = async () => {
+    const load = ++windowLoad.current;
     setWinLoading(true);
     setDeskError("");
     try {
       const res = await api.getDesktopWindows();
-      setWindows(res.windows || []);
+      if (load !== windowLoad.current) return;
+      const roster = res.windows || [];
+      setWindows(roster);
+      if (selectedWindow) {
+        const current = currentWindow(selectedWindow, roster);
+        setSelectedWindow(current);
+        if (!current) {
+          setDeskRegex("");
+          setDeskExe("");
+          setDeskError(tr(lang,"原窗口已变化，请重新选择。","The selected window changed. Choose it again."));
+        }
+      }
     } catch (e) {
+      if (load !== windowLoad.current) return;
+      setWindows([]);
+      if (selectedWindow) {
+        setSelectedWindow(undefined);
+        setDeskRegex("");
+        setDeskExe("");
+      }
       setDeskError(formatError(e));
     } finally {
-      setWinLoading(false);
+      if (load === windowLoad.current) setWinLoading(false);
     }
   };
 
@@ -339,19 +367,20 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   // Desktop Step 1 -> Step 2
   const handleDesktopDiscover = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!deskRegex.trim()) return;
+    if (winLoading || deskScanning || !deskRegex.trim()) return;
     setDeskScanning(true);
     setDeskError("");
     try {
       const res = await api.discoverDesktopApp({
-        title_regex: deskRegex.trim(),
+        ...discoveryTarget(deskRegex, deskExe, selectedWindow),
         profile_id: deskProfileId.trim(),
-        executable_name: deskExe.trim(),
         save_profile: false,
         capture_preview: true,
       });
       setDeskDraft(res.profile);
+      setAccess(res.access);
       setDeskControls(res.controls || []);
+      setDeskError(diagnosticText(res.preview_diagnostic,lang));
       setDeskShot(res.screenshot_b64 || "");
       setDeskSomShot(res.som_screenshot_b64 || "");
       setDeskImageSize(
@@ -397,6 +426,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
     if (!q) return true;
     return (
       w.title.toLowerCase().includes(q) ||
+      windowIdentity(w).toLowerCase().includes(q) ||
       w.process_name.toLowerCase().includes(q) ||
       w.class_name.toLowerCase().includes(q)
     );
@@ -1055,7 +1085,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     <button
                       type="button"
                       onClick={loadWindows}
-                      disabled={winLoading}
+                      disabled={winLoading || deskScanning}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >
                       <RefreshCw className={`h-3.5 w-3.5 ${winLoading ? "animate-spin" : ""}`} />
@@ -1072,21 +1102,25 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                       </div>
                     ) : (
                       filteredWindows.map((w) => {
-                        const selected = deskRegex === w.suggested_regex;
+                        const selected = selectedWindow === w;
+                        const selectable = selectableWindow(w, windows);
                         return (
                           <button
                             key={w.hwnd}
                             type="button"
+                            disabled={winLoading || deskScanning || !selectable}
+                            aria-pressed={selected}
                             onClick={() => {
+                              setDeskError("");
+                              setSelectedWindow(w);
                               setDeskRegex(w.suggested_regex);
                               setDeskExe(w.process_name);
-                              setSelectedWinTitle(w.title);
                               const slug = (w.process_name.replace(/\.exe$/i, "") || w.title)
                                 .toLowerCase()
                                 .replace(/[^a-z0-9]+/g, "-")
                                 .replace(/^-|-$/g, "")
                                 .slice(0, 28);
-                              if (slug) setDeskProfileId(slug);
+                              setDeskProfileId(slug);
                             }}
                             className={`flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition ${
                               selected ? "bg-amber-50/90" : "hover:bg-slate-50"
@@ -1096,8 +1130,9 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                               <div className="truncate text-xs font-semibold text-slate-900">
                                 {w.title}
                               </div>
-                              <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-slate-500">
+                              <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-500">
                                 <span>{w.process_name || "win32"}</span>
+                                <span>{windowIdentity(w)}</span>
                                 {developerMode && (
                                   <>
                                     <span>·</span>
@@ -1117,7 +1152,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                                   : "bg-slate-100 text-slate-600"
                               }`}
                             >
-                              {selected ? tr(lang, "已选", "Selected") : tr(lang, "选择", "Select")}
+                              {!selectable ? tr(lang, "身份未核实", "Unverified")
+                                : selected ? tr(lang, "已选", "Selected") : tr(lang, "选择", "Select")}
                             </span>
                           </button>
                         );
@@ -1126,14 +1162,14 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   </div>
 
                   <form onSubmit={handleDesktopDiscover} className="space-y-3">
-                    {!developerMode && selectedWinTitle && (
+                    {!developerMode && selectedWindow && (
                       <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs text-emerald-800">
                         <span className="truncate">
                           {tr(lang, "已选择窗口：", "Selected window: ")}
-                          <strong>{selectedWinTitle}</strong>
+                          <strong>{selectedWindow.title}</strong>
                         </span>
                         <span className="shrink-0 font-mono text-[11px] text-emerald-700">
-                          {deskExe}
+                          {windowIdentity(selectedWindow)}
                         </span>
                       </div>
                     )}
@@ -1163,8 +1199,9 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                             type="text"
                             required
                             value={deskRegex}
-                            onChange={(e) => setDeskRegex(e.target.value)}
-                            placeholder=".*SystemView.* | .*LegacySim.*"
+                            disabled={winLoading || deskScanning}
+                            onChange={(e) => { setSelectedWindow(undefined); setDeskRegex(e.target.value); }}
+                            placeholder="^My Window$"
                             className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs focus:border-amber-500 focus:outline-none"
                           />
                         </div>
@@ -1175,6 +1212,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                           <input
                             type="text"
                             value={deskProfileId}
+                            disabled={winLoading || deskScanning}
                             onChange={(e) => setDeskProfileId(e.target.value)}
                             placeholder="my-desktop-app" aria-label="Profile ID"
                             className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs focus:border-amber-500 focus:outline-none"
@@ -1183,7 +1221,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                         <label className="sm:col-span-3 text-xs">
                           {tr(lang,"进程名（与选定程序完全一致）","Process name (exact executable)")}
                           <input className="mt-1 block w-full rounded border border-slate-300 px-3" value={deskExe}
-                            onChange={e=>setDeskExe(e.target.value)} placeholder="FormLabPro.exe"/>
+                            disabled={winLoading || deskScanning}
+                            onChange={e => { setSelectedWindow(undefined); setDeskExe(e.target.value); }} placeholder="app.exe"/>
                         </label>
                       </div>
                     )}
@@ -1191,7 +1230,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     <div className="flex justify-end">
                       <button
                         type="submit"
-                        disabled={deskScanning || !deskRegex.trim()}
+                        disabled={winLoading || deskScanning || !deskRegex.trim()}
                         className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
                       >
                         {deskScanning ? (
@@ -1214,7 +1253,11 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
 
               {deskStep === 2 && deskDraft && (
                 <div className="space-y-4">
-                  <AiEnhancementBadge lang={lang} meta={deskDraft.ai_enhancement} />
+                  {selectedWindow && <p className="break-all text-xs text-slate-700">
+                    {selectedWindow.title} · {selectedWindow.process_name} · {windowIdentity(selectedWindow)}
+                  </p>}
+                  {access && <p className="text-xs text-slate-700">{accessSummary(access,lang)}</p>}
+                  {deskDraft.ai_enhancement?.enhanced && <AiEnhancementBadge lang={lang} meta={deskDraft.ai_enhancement} />}
                   {(deskDraft.disabled_controls_skipped ?? 0) > 0 && (
                     <div
                       data-testid="disabled-controls-banner"
@@ -1334,7 +1377,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                                 <strong>{c.control_name || c.field_key}</strong>
                                 {developerMode && c.control_name ? ` (${c.field_key})` : ""}
                               </span>
-                              {developerMode && <span className="font-mono text-slate-400">{c.class_name}</span>}
+                              <span className="text-slate-500">{developerMode ? c.class_name :
+                                lang==="zh" ? controlTypeLabels[c.control_type] ?? c.control_type : c.control_type}</span>
                             </div>
                           ))}
                           {deskDraft.controls.length === 0 && (

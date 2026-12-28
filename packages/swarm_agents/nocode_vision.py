@@ -11,6 +11,7 @@ from io import BytesIO
 import httpx
 
 from packages.openjiuwen_legacy_mcp.windows_ocr import extract_ocr_words_from_png
+from packages.openjiuwen_legacy_mcp.desktop_candidates import message_area
 from .nocode_rules import need, button, norm, risk
 
 
@@ -78,8 +79,10 @@ def draft(items,controls):
                 need(len(result)==len(items)-1 and any(s["role"]=="field" for s in result))
         else:
             need(role=="field" and c["kind"] in {"text","select","check"})
+            need(not message_area(c["label"]) and not message_area(c.get("value","")))
         used.add(i)
         result.append(dict(id=c["id"],role=role,label=c["label"]))
+    need(sum(step["role"]=="field" for step in result)<=10)
     return result
 
 

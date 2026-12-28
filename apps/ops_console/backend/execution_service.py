@@ -30,7 +30,7 @@ from playwright.async_api import Error as PlaywrightError
 from apps.chaos_proxy.server import get_active_interceptor
 from apps.ops_console.backend import write_registry
 from apps.legacy_expense_portal.server import create_expense_portal_app, query_expense_records
-from packages.openjiuwen_legacy_mcp import intent, operation_store
+from packages.openjiuwen_legacy_mcp import desktop_review, intent, operation_store
 from packages.openjiuwen_legacy_mcp.audit_facts import evidence, projection
 from packages.openjiuwen_legacy_mcp.erp_recovery import project_recoveries
 from packages.openjiuwen_legacy_mcp.skill_stage import SkillStage
@@ -322,7 +322,7 @@ def _safe_query_expense_sync(limit: int = 25) -> Dict[str, Any]:
 
 def audit_fields(row: dict) -> dict:
     return {key: row[key] for key in ("action_id", "actions", "approval_id", "business_state", "twin_state", "audit_status", "audit_blocked", "evidence_level",
-                                       "audit_sha256", "evidence_v2") if key in row}
+                                       "audit_sha256", "review_audit", "evidence_v2") if key in row}
 
 
 def append_run_history(entry: Dict[str, Any]) -> None:
@@ -376,6 +376,9 @@ def list_run_history(profile_id: str = "", limit: int = 30, history: str = "late
                                   "DECISION_CLAIMED" if row and row["decision_claimed"] else "MISSING_BINDING")
     selected = rows[: max(1, min(limit, 200))]
     _api().LEDGER.resolve_pending(selected)
+    if history != "events" and any(r.get("review_action_id") for r in selected):
+        selected = [desktop_review.project(_api().RUNTIME_DIR / "web_requests.db", _api().LEDGER, r)
+                    for r in selected]
     return selected
 
 

@@ -26,6 +26,9 @@
 .nc-page label.nc-confirm{display:flex;align-items:flex-start;gap:9px;margin:16px 0;cursor:pointer;max-width:84ch}
 .nc-confirm input{width:16px;height:16px;flex-shrink:0;margin-top:3px;accent-color:var(--blue)}
 .nc-split{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:28px}
+.nc-checks{padding:10px 0;border-bottom:1px solid var(--line);font-size:14px;line-height:1.7;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.nc-checks .nc-blockers{color:#854009}
+.nc-page .nc-checks label.nc-confirm{margin:8px 0 0}
 .nc-vision-toggle{margin-top:16px}
 .nc-vision-toggle>button{color:var(--accent)}
 .nc-vision{border-bottom:1px solid var(--line);padding:4px 0 16px}

@@ -46,6 +46,66 @@ def parse_steps(items):
 
 bound_step: ContextVar[tuple[WindowLease,str] | None] = ContextVar("bound_step", default=None)
 bound_plan: ContextVar[dict | None] = ContextVar("desktop_plan",default=None)
+_owners: ContextVar[tuple[WindowLease, ...]] = ContextVar("desktop_owners", default=())
+
+
+@contextmanager
+def verified_owners(route):
+    """Keep the route built by observed transitions, never a path supplied by the client."""
+    token = _owners.set(tuple(route.stack))
+    try:
+        yield
+    finally:
+        _owners.reset(token)
+
+
+def parent_risk_values():
+    """Read an owned, disabled editor only. The caller still checks the policy threshold."""
+    from . import desktop_outcome, desktop_money
+    chain = _owners.get()
+    if len(chain)<2 or not bound_step.get() or bound_step.get()[0]!=chain[-1]:
+        return None
+    leaf = chain[-1]
+    leaf.check()
+    for owner, child in zip(chain,chain[1:]):
+        parent = desktop_outcome._window(owner.hwnd,owner.backend)
+        if (not parent or parent.enabled or parent.pid!=leaf.pid or parent.title!=owner.title
+                or child.backend.owner_handle(child.hwnd)!=owner.hwnd):
+            _block("原单已切换或父窗口关系变化。")
+    root = chain[0]
+    pairs = desktop_outcome._inputs(root.backend.inspect_controls(root.hwnd))
+    number = desktop_outcome._document(pairs)
+    if not number or number!=desktop_outcome.context_business_id(leaf.hwnd,leaf.backend):
+        _block("无法从父单独立核对单号。")
+    values = {}
+    for label,value in pairs:
+        if desktop_tabs._risk_field(label):
+            name=desktop_money._field(label)[2]
+            if not name or name in values or desktop_money.amount(value) is None:
+                _block("原单金额或数量无法唯一核实。")
+            values[name]=value
+    return number,values
+
+
+def registered_root(backend, pid, title, declaration):
+    """A modal can disable its owner. Check owner identity without granting it write access."""
+    chain = _owners.get()
+    if len(chain) < 2:
+        return title
+    expected = bound_step.get()
+    leaf = chain[-1]
+    if (not declaration or not expected or expected[0] != leaf or leaf.title != title
+            or leaf.pid != pid or backend.window_process_id(leaf.hwnd) != pid
+            or getattr(chain[0].backend, "window_binding", "") != declaration.window_binding):
+        _block("无法核实子窗口对应的原应用。")
+    leaf.check()
+    for owner, child in zip(chain, chain[1:]):
+        matches = owner.backend.matching_windows(owner.pattern)
+        if (owner.pid != pid or len(matches) != 1 or matches[0][:2] != (owner.hwnd, owner.title)
+                or backend.window_process_id(owner.hwnd) != pid
+                or backend.owner_handle(child.hwnd) != owner.hwnd):
+            _block("窗口归属已变化，请核对原任务。")
+    return chain[0].title
 
 
 @contextmanager
@@ -128,7 +188,12 @@ class Route:
         if step.target=="current" and status=="NAVIGATED":
             current.check()
         elif step.target=="child" and status in {"WINDOW_OPENED","AWAITING_CONFIRMATION"} and name:
-            child=WindowLease.capture(current.backend, "^"+re.escape(name)+"$")
+            backend=current.backend
+            if getattr(backend,"window_pin","") or getattr(backend,"window_binding",""):
+                from copy import copy
+                backend=copy(backend)
+                backend.window_pin=backend.window_binding=""
+            child=WindowLease.capture(backend, "^"+re.escape(name)+"$")
             if child.pid!=current.pid or current.backend.owner_handle(child.hwnd)!=current.hwnd:
                 raise WindowRefused("WINDOW_CHANGED","新窗口没有可核验的父子关系。")
             self.stack.append(child)

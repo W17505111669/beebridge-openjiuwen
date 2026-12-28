@@ -30,3 +30,10 @@ docs/reference/
 
 .order-demo/
 .beebridge-install.lock
+
+# Local Windows vision fixtures, isolated workspaces and operator session lock
+/NoCode-Inbox/
+/NoCode-State/
+/.nocode-session.lock
+*.dpapi
+*.tsbuildinfo

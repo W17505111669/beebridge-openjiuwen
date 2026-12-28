@@ -77,6 +77,7 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
         (res.void_result as Record<string, unknown> | undefined)?.status ||
         res.status || (decision === "APPROVE" ? "APPROVED_NOT_EXECUTED" : "REVIEW_REQUIRED");
       const isDesktop = item.payload?.app_type === "desktop";
+      if (isDesktop) setChosen(undefined);
       const result = getStatusMeta({
         ...execution, app_type: isDesktop ? "desktop" : "web", status: String(st)
       }, lang);
@@ -162,8 +163,8 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
           <p className="mt-1 text-xs text-slate-500">
             {tr(
               lang,
-              `当金额 ≥ ${highAmountThreshold.toLocaleString()} 或电脑软件触发高风险操作时，确认卡片会自动出现在这里。`,
-              `When an order reaches ≥ ${highAmountThreshold.toLocaleString()} or a risky desktop action triggers, a confirmation card appears here.`
+              `金额达到 ${highAmountThreshold.toLocaleString()} 元或触发其他风控规则时，先在工作台提交审批。仅预检不会生成待办。`,
+              `At ${highAmountThreshold.toLocaleString()} or when a desktop risk rule applies, request approval from the workspace. Preview alone creates no task.`
             )}
           </p>
         </div>
@@ -205,6 +206,15 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
                         <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
                         {order ? tr(lang, "高额订单，请核对客户、日期和金额", "High-value order. Check the customer, date and amount.") : item.reason}
                       </p>
+                      {isDesktop && <div className="mt-2 break-all text-sm leading-6">
+                        <p>{tr(lang,"目标窗口","Window")} · {String(p.window_title||p.profile_id||"—")}</p>
+                        <p><strong>{tr(lang,"批准后","On approval")}</strong> · {p.auto_save===true
+                          ? tr(lang,"填写并保存一次，独立核账","Fill, save once and reconcile")
+                          : p.save_with_receipt===true ? tr(lang,"填写后点击“"+String(p.goal)+"”一次，核对软件回执，仍需另行查账。",
+                            "Fill and click "+String(p.goal)+" once. Check the ledger separately.")
+                          : p.goal ? String(p.goal) : tr(lang,"仅填写，不自动保存","Fill only, no save")}</p>
+                        <p>{tr(lang,"请保持原窗口与资料不变。拒绝后不会写入。","Keep the original window and values unchanged. Rejecting performs no write.")}</p>
+                      </div>}
                       {isDesktop && (
                         <p className="mt-1 break-all text-xs text-slate-700">
                           {tr(lang, "业务单号", "Business ID")} <strong>{String(p.business_id || "—")}</strong>
@@ -215,7 +225,7 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
                   </div>
                 </div>
 
-                {!order&&<div className="mt-3 break-all text-sm">
+                {!order&&!isDesktop&&<div className="mt-3 break-all text-sm">
                   {tr(lang,"目标","Target")} · {String(p.profile_id||p.display_name||"—")}　
                   {tr(lang,"写入阶段","Write phase")} · {String(p.write_phase||"—")}　
                   {tr(lang,"同步资金","Treasury sync")} · {p.sync_treasury===true?tr(lang,"是","Yes"):p.sync_treasury===false?tr(lang,"否","No"):tr(lang,"未记录","Not recorded")}
@@ -315,7 +325,7 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
                       ) : (
                         <CheckCircle2 className="h-3.5 w-3.5" />
                       )}
-                      {order ? tr(lang, "批准", "Approve") : developerMode
+                      {order ? tr(lang, "批准", "Approve") : developerMode || isDesktop
                         ? tr(lang, "批准并继续执行", "Approve & Resume")
                         : tr(lang, "确认放行", "Confirm & Proceed")}
                     </button>

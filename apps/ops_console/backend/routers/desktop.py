@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import sys
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Tuple, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field
 
 from packages.swarm_agents.runtime import Run
 from apps.ops_console.backend import execution_service as svc
@@ -22,12 +23,15 @@ from packages.openjiuwen_legacy_mcp.desktop_adapter import (
     available_desktop_profiles,
     capture_desktop_window_preview,
     ensure_windows_dpi_awareness,
+    preview_target,
     list_visible_desktop_windows,
 )
 from packages.openjiuwen_legacy_mcp.desktop_auto_agent import DesktopAutoAgent
 from packages.openjiuwen_legacy_mcp import desktop_flow, desktop_target, desktop_session
+from packages.openjiuwen_legacy_mcp import desktop_actions, desktop_api, desktop_register, desktop_review
 from packages.openjiuwen_legacy_mcp.desktop_adapter import Win32DesktopBackend
 from packages.openjiuwen_legacy_mcp.desktop_outcome import business_id
+from packages.openjiuwen_legacy_mcp.desktop_diagnostics import attached_failure
 from packages.openjiuwen_legacy_mcp.schemas import DesktopAppProfile
 from packages.openjiuwen_legacy_mcp.user_settings import load_user_settings
 from packages.twin_sandbox.profiles import (
@@ -35,6 +39,7 @@ from packages.twin_sandbox.profiles import (
     generate_desktop_mcp_tool_schema,
     list_desktop_profiles,
     register_desktop_profile,
+    validate_desktop_profile_id,
 )
 
 logger = logging.getLogger(__name__)
@@ -64,13 +69,26 @@ def _classify_desktop_exception(exc: Exception, *, default_code: str) -> Tuple[i
     return 502, default_code
 
 
+def _observation_failure(exc, pattern, default_code, *, open_only=False):
+    status, code = _classify_desktop_exception(exc, default_code=default_code)
+    diagnostic = attached_failure(exc, pattern, open_only=open_only)
+    detail = {"error_code": code, "message": "无法完成桌面观察，请在本机核对窗口状态。"}
+    if diagnostic:
+        detail.update(diagnostic=diagnostic, message=diagnostic["next_step"])
+        logger.warning("Desktop observation stopped (%s, %s)", diagnostic["correlation_id"], diagnostic["reason"])
+    else:
+        logger.warning("Desktop observation stopped (%s)", code)
+    return HTTPException(status, detail=detail)
+
+
 class DesktopDiscoverRequest(BaseModel):
     title_regex: str
+    window_pin: str = Field(default="", pattern=r"^(?:[0-9a-f]{64})?$")
     profile_id: str = ""
     executable_name: str = ""
     save_profile: bool = False
     capture_preview: bool = True
-    enable_ai_enhance: bool = True
+    enable_ai_enhance: bool = False
 
 
 class DesktopSnapshotRequest(BaseModel):
@@ -82,17 +100,27 @@ class DesktopProfileSaveRequest(BaseModel):
     profile: Dict[str, Any]
 
 
-class DesktopAutoRunRequest(BaseModel):
+class TeamOptions(BaseModel):
+    use_team: bool = Field(default=False, strict=True)
+    allow_remote_team: bool = Field(default=False, strict=True)
+    assist_layout: bool = Field(default=False, strict=True)
+
+
+class DesktopAutoRunRequest(TeamOptions):
     title_regex: str
     profile_id: str = ""
     goal: str = ""
     params: Dict[str, Any] = Field(default_factory=dict)
     approved: bool = False
+    approval_request: str = Field(default="",pattern=r"^(?:[a-f0-9]{64})?$")
+    auto_save: bool = Field(default=False, strict=True)
+    dismiss_save_notice: bool = Field(default=False, strict=True)
+    save_with_receipt: bool = Field(default=False, strict=True)
     dry_run_dialog_cancel: bool = False
     save_profile: bool = False
 
 
-class WorkflowRequest(BaseModel):
+class WorkflowRequest(TeamOptions):
     title_regex: str = Field(min_length=1)
     profile_id: str = ""
     steps: list[desktop_flow.Step] = Field(min_length=1, max_length=12)
@@ -117,7 +145,11 @@ async def execute_workflow(req: WorkflowRequest, *, monitor=None) -> Dict[str, A
     reference = ""
     try:
         with desktop_session.exclusive(_api().RUNTIME_DIR, workflow=True):
-            target = desktop_target.WindowLease.capture(Win32DesktopBackend(), req.title_regex)
+            backend = Win32DesktopBackend()
+            if hasattr(backend,"window_binding"):
+                profile = desktop_session.registered_profile(_api().get_desktop_profiles_dir(), req.profile_id)
+                backend.window_binding = profile.window_binding if profile else ""
+            target = desktop_target.WindowLease.capture(backend, req.title_regex)
             route = desktop_flow.Route(target)
             for index, step in enumerate(steps):
                 if monitor:
@@ -131,11 +163,13 @@ async def execute_workflow(req: WorkflowRequest, *, monitor=None) -> Dict[str, A
                 token = desktop_flow.bound_step.set((target,step.page))
                 plan = desktop_flow.bound_plan.set(monitor.reference(index) if monitor else None)
                 try:
-                    result = await _run_desktop(DesktopAutoRunRequest(
-                        title_regex="^"+re.escape(target.title)+"$",profile_id=req.profile_id,
-                        goal=step.goal,params=params,dry_run_dialog_cancel=req.dry_run_dialog_cancel),
-                        continuation=result.get("action_id", ""), previous=reference,
-                        workflow_root=result.get("root_run_id", ""))
+                    with desktop_flow.verified_owners(route):
+                        result = await _run_desktop(DesktopAutoRunRequest(
+                            title_regex="^"+re.escape(target.title)+"$",profile_id=req.profile_id,
+                            goal=step.goal,params=params,dry_run_dialog_cancel=req.dry_run_dialog_cancel,
+                            use_team=req.use_team,allow_remote_team=req.allow_remote_team,assist_layout=req.assist_layout),
+                            continuation=result.get("action_id", ""), previous=reference,
+                            workflow_root=result.get("root_run_id", ""))
                 finally:
                     desktop_flow.bound_plan.reset(plan)
                     desktop_flow.bound_step.reset(token)
@@ -143,11 +177,13 @@ async def execute_workflow(req: WorkflowRequest, *, monitor=None) -> Dict[str, A
                 advance = not monitor or req.dry_run_dialog_cancel or monitor.may_advance(index,result)
                 report = {k: result.get(k) for k in ("status","message","run_id","window_title","business_id",
                           "action_id","root_run_id","evidence_level","active_page","next_window","save_verified","interrupt_id","audit_sha256","field_observations")}
+                report["step_timeline"] = result.get("step_timeline",[])
                 reports.append(dict(report,step=index+1,goal=step.goal))
                 if monitor:
                     reports[-1]["plan_node"] = monitor.steps[index]["node"]
                 if req.dry_run_dialog_cancel:
-                    result["message"] = "已检查步骤结构和首窗。演练不会翻页或打开子窗，后续窗口将在实际执行时核验。"
+                    result["message"] = ("已检查步骤结构和首窗。演练不会翻页或打开子窗，后续窗口将在实际执行时核验。"
+                                         + str(result.get("message") or ""))
                     break
                 if not advance:
                     break
@@ -155,6 +191,10 @@ async def execute_workflow(req: WorkflowRequest, *, monitor=None) -> Dict[str, A
                     break
     except desktop_target.WindowRefused as exc:
         result={"status":exc.status,"message":str(exc),"save_verified":False,"suggestions":list(exc.titles)}
+    if reports:
+        result["step_timeline"] = [dict(event,step_id=row["step"]) for row in reports
+                                   for event in row.get("step_timeline",[]) if isinstance(event,dict)]
+        result["token_used"] = sum(e.get("tokens") or 0 for e in result["step_timeline"])
     result["workflow_steps"] = reports
     result["workflow_total"] = len(steps)
     result["business_id"] = result.get("business_id") or reference
@@ -188,62 +228,102 @@ async def list_desktop_windows_api() -> Dict[str, Any]:
     }
 
 
+def retain_desktop_policy(directory, profile):
+    prior=desktop_session.registered_profile(directory,profile.profile_id)
+    if prior:
+        if prior.executable_name and prior.executable_name.casefold()!=profile.executable_name.casefold():
+            raise HTTPException(409,detail=dict(error_code="WINDOW_CHANGED",message="应用编号已绑定其他程序。"))
+        for name in ("high_risk_actions","high_risk_threshold_field","high_risk_threshold_value",
+                     "require_approval_for_high_risk"):
+            setattr(profile,name,getattr(prior,name))
+
+
 @router.post("/api/desktop/discover", dependencies=[Depends(require_console_auth)])
 async def discover_desktop_app_api(req: DesktopDiscoverRequest) -> Dict[str, Any]:
     persist_dir = _api().get_desktop_profiles_dir()
+    capture_preview = req.capture_preview and os.getenv("BEEBRIDGE_WINDOWS_VISION") != "1"
     try:
+        if req.profile_id.strip():
+            validate_desktop_profile_id(req.profile_id.strip())
         agent = DesktopAutoAgent(skills_root=_api().SKILLS_ROOT, audit_ledger=_api().LEDGER)
+        backend = getattr(agent, "backend", None)
+        if isinstance(backend, Win32DesktopBackend):
+            backend.window_pin = req.window_pin
+            if not req.window_pin and req.profile_id:
+                prior = desktop_session.registered_profile(persist_dir, req.profile_id)
+                if prior and prior.window_title_regex == req.title_regex:
+                    backend.window_binding = prior.window_binding
+        elif req.window_pin:
+            raise desktop_target.WindowRefused("WINDOW_CHANGED", "当前环境无法核对所选窗口。")
+        bound = await asyncio.to_thread(preview_target, backend, req.title_regex) if isinstance(
+            backend, Win32DesktopBackend) else None
+        connection = await asyncio.to_thread(desktop_api.connect, persist_dir.parent, req.profile_id.strip(),
+                                             bound[0]) if persist_dir and req.profile_id and bound else None
         prof, ctrl_count, disc_ms = await asyncio.to_thread(
             agent.auto_discover,
             req.title_regex,
             profile_id=req.profile_id.strip(),
             executable_name=req.executable_name.strip(),
-            save_profile=req.save_profile,
+            save_profile=False,  # Persist once below, after the requested observations.
             profiles_dir=persist_dir,
         )
+        validate_desktop_profile_id(prof.profile_id)
+        if bound:
+            await asyncio.to_thread(bound[0].check)
+            if req.window_pin or backend.window_binding:
+                if req.executable_name and backend._get_process_name(bound[0].pid).casefold() != req.executable_name.casefold():
+                    raise desktop_target.WindowRefused("WINDOW_CHANGED", "已选窗口所属程序已变化。")
+                prof.window_binding = await asyncio.to_thread(backend.binding_for, bound[0].hwnd)
+                await asyncio.to_thread(bound[0].check)
     except HTTPException:
         raise
     except Exception as exc:
-        status_code, err_code = _classify_desktop_exception(exc, default_code="DESKTOP_DISCOVER_ERROR")
-        if status_code >= 500:
-            logger.exception("Desktop discover failed for regex=%r", req.title_regex)
-        raise HTTPException(
-            status_code=status_code,
-            detail={"error_code": err_code, "message": str(exc)},
-        ) from exc
+        raise _observation_failure(exc, req.title_regex, "DESKTOP_DISCOVER_ERROR",
+                                   open_only=not req.save_profile) from None
 
     preview: Dict[str, Any] = {}
-    if req.capture_preview:
+    preview_diagnostic = None
+    if capture_preview:
         try:
             preview = await asyncio.to_thread(
                 capture_desktop_window_preview,
                 req.title_regex,
                 profile_id=prof.profile_id,
+                **({"backend": backend} if bound else {}),
             )
+            if not preview.get("screenshot_b64"):
+                raise desktop_target.WindowRefused("IMAGE_CAPTURE_FAILED", "窗口图像不可用。")
+            if bound:
+                lease, rect = bound
+                await asyncio.to_thread(lease.check)
+                if preview.get("hwnd") != lease.hwnd or tuple(preview.get("window_rect", ())) != rect:
+                    raise desktop_target.WindowRefused("WINDOW_CHANGED", "预览窗口与识别窗口不符。")
         except Exception as exc:
-            logger.warning("Desktop discover preview capture failed: %s", exc)
+            preview = {}
+            error = _observation_failure(exc, req.title_regex, "DESKTOP_SNAPSHOT_ERROR")
+            if req.enable_ai_enhance:
+                raise error from None
+            preview_diagnostic = error.detail.get("diagnostic")
 
-    if req.enable_ai_enhance:
+    if req.enable_ai_enhance and capture_preview:
+        original_id = prof.profile_id
         try:
-            prof, _enhance_meta = await enhance_desktop_profile_with_vlm(
+            _, _enhance_meta = await enhance_desktop_profile_with_vlm(
                 prof,
                 str(preview.get("som_screenshot_b64") or ""),
                 str(preview.get("screenshot_b64") or ""),
                 runtime_dir=_api().RUNTIME_DIR,
                 vault=_api().get_profile_vault(),
             )
-        except Exception as exc:
-            logger.warning("Desktop profile VLM enhancement failed (continuing with heuristic draft): %s", exc)
-
-    if preview.get("screenshot_b64") or preview.get("som_screenshot_b64"):
-        _api().EVENT_BUS.set_profile_screenshots(
-            prof.profile_id,
-            prod_b64=str(preview.get("screenshot_b64") or ""),
-            som_b64=str(preview.get("som_screenshot_b64") or ""),
-            runtime_dir=_api().RUNTIME_DIR,
-        )
+            # Never rename, remove or reclassify the controls based on a picture.
+            prof = prof.model_copy(update={"ai_enhancement": _enhance_meta})
+        except Exception:
+            logger.warning("Desktop profile enhancement unavailable")
+        if prof.profile_id != original_id:
+            raise HTTPException(422, detail={"error_code": "INVALID_DESKTOP_REQUEST", "message": "识别目标已变化。"})
 
     if req.save_profile:
+        retain_desktop_policy(persist_dir,prof)
         try:
             await asyncio.to_thread(register_desktop_profile, prof, persist_dir=persist_dir)
         except HTTPException:
@@ -256,8 +336,18 @@ async def discover_desktop_app_api(req: DesktopDiscoverRequest) -> Dict[str, Any
                 detail={"error_code": err_code, "message": str(exc)},
             ) from exc
 
+    if preview.get("screenshot_b64") or preview.get("som_screenshot_b64"):
+        _api().EVENT_BUS.set_profile_screenshots(
+            prof.profile_id,
+            prod_b64=str(preview.get("screenshot_b64") or ""),
+            som_b64=str(preview.get("som_screenshot_b64") or ""),
+            runtime_dir=_api().RUNTIME_DIR,
+        )
+
     return {
         "status": "DISCOVERED",
+        "access": desktop_api.describe(connection),
+        **({"preview_diagnostic": preview_diagnostic} if preview_diagnostic else {}),
         "controls_discovered": ctrl_count,
         "menus_discovered": len(prof.menu_commands),
         "discovery_ms": disc_ms,
@@ -279,23 +369,27 @@ async def discover_desktop_app_api(req: DesktopDiscoverRequest) -> Dict[str, Any
 @router.post("/api/desktop/snapshot", dependencies=[Depends(require_console_auth)])
 async def snapshot_desktop_window_api(req: DesktopSnapshotRequest) -> Dict[str, Any]:
     """只读抓拍桌面窗口实时画面与 SoM 红框标注图（0 真实点击）。"""
+    if os.getenv("BEEBRIDGE_WINDOWS_VISION") == "1":
+        raise HTTPException(403, detail={"error_code": "FRAME_REVIEW_REQUIRED", "message": "请使用已绑定窗口的空白表单预览。"})
+    eff_profile = req.profile_id.strip() or "desktop-preview"
     try:
+        validate_desktop_profile_id(eff_profile)
+        declaration = desktop_session.registered_profile(_api().get_desktop_profiles_dir(), eff_profile)
+        options = {}
+        if declaration and declaration.window_binding:
+            selected = Win32DesktopBackend()
+            selected.window_binding = declaration.window_binding
+            options["backend"] = selected
         preview = await asyncio.to_thread(
             capture_desktop_window_preview,
             req.title_regex,
-            profile_id=req.profile_id or "desktop-preview",
+            profile_id=eff_profile,
+            **options,
         )
     except HTTPException:
         raise
     except Exception as exc:
-        status_code, err_code = _classify_desktop_exception(exc, default_code="DESKTOP_SNAPSHOT_ERROR")
-        if status_code >= 500:
-            logger.exception("Desktop snapshot failed for regex=%r", req.title_regex)
-        raise HTTPException(
-            status_code=status_code,
-            detail={"error_code": err_code, "message": str(exc)},
-        ) from exc
-    eff_profile = req.profile_id.strip() or "desktop-preview"
+        raise _observation_failure(exc, req.title_regex, "DESKTOP_SNAPSHOT_ERROR") from None
     prod_shot = str(preview.get("screenshot_b64") or "")
     som_shot = str(preview.get("som_screenshot_b64") or "")
     if prod_shot or som_shot:
@@ -327,6 +421,7 @@ async def snapshot_desktop_window_api(req: DesktopSnapshotRequest) -> Dict[str, 
 async def save_desktop_profile_api(req: DesktopProfileSaveRequest) -> Dict[str, Any]:
     try:
         prof = DesktopAppProfile.model_validate(req.profile)
+        validate_desktop_profile_id(prof.profile_id)
     except Exception as exc:
         raise HTTPException(status_code=422, detail={"error_code": "INVALID_DESKTOP_PROFILE", "message": str(exc)}) from exc
     saved = await asyncio.to_thread(
@@ -364,9 +459,234 @@ async def configure_desktop_threshold(agent: Any) -> None:
         agent.high_amount_threshold = (await asyncio.to_thread(load_user_settings, _api().RUNTIME_DIR)).high_amount_threshold
 
 
+class DesktopNewFormRequest(BaseModel):
+    model_config=ConfigDict(strict=True,extra="forbid")
+    profile_id: str=Field(min_length=1)
+    title_regex: str=Field(min_length=1,max_length=1024)
+
+
+class LiveChoicesRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    profile_id: str = Field(min_length=1, max_length=200)
+    window_binding: str = Field(min_length=1, max_length=256)
+
+
+class DesktopQuestion(LiveChoicesRequest):
+    question: str = Field(min_length=1, max_length=600)
+    provided: list[str] = Field(default_factory=list, max_length=256)
+    run_id: str = Field(default="", max_length=120)
+    allow_remote: bool = False
+
+
+class DesktopApiDocument(LiveChoicesRequest):
+    document: str = Field(min_length=2,max_length=1_000_000)
+
+
+def _bound_observation(directory, req):
+    validate_desktop_profile_id(req.profile_id)
+    profile = desktop_session.registered_profile(directory, req.profile_id)
+    if not profile or profile.profile_id != req.profile_id or profile.window_binding != req.window_binding:
+        raise desktop_target.WindowRefused("WINDOW_CHANGED", "应用配置已变化，请重新选窗。")
+    return profile
+
+
+def _current_window(profile):
+    be = Win32DesktopBackend()
+    be.window_binding = profile.window_binding
+    lease = desktop_target.WindowLease.capture(be, profile.window_title_regex)
+    desktop_session.application(be, lease.pid, lease.title, profile)
+    return lease
+
+
+@router.post("/api/desktop/openapi-preview", dependencies=[Depends(require_console_auth)])
+async def inspect_api_document(req: DesktopApiDocument, response: Response) -> Dict[str, Any]:
+    """Only parse the local file. Never follow servers, links, examples or remote references."""
+    from packages.openjiuwen_legacy_mcp import desktop_openapi
+    response.headers["Cache-Control"]="no-store"
+    directory=_api().get_desktop_profiles_dir()
+    def inspect():
+        profile=_bound_observation(directory,req)
+        candidates=desktop_openapi.discover(desktop_openapi.parse(req.document),profile)
+        return dict(candidates=candidates)
+    try:
+        return await asyncio.to_thread(inspect)
+    except desktop_target.WindowRefused as exc:
+        raise HTTPException(409,detail=dict(error_code=exc.status,message=str(exc))) from exc
+    except (KeyError,ValueError,TypeError,AttributeError,RecursionError) as exc:
+        raise HTTPException(422,detail=dict(error_code="INVALID_API_DOCUMENT",
+                            message="请使用有效的 OpenAPI 3.0 或 3.1 JSON 说明文件。")) from exc
+
+
+@router.post("/api/desktop/ask", dependencies=[Depends(require_console_auth)])
+async def ask_desktop(req: DesktopQuestion, response: Response) -> Dict[str, Any]:
+    """Read the enrolled screen and diagnostic categories, without a permit for any UI action."""
+    from packages.openjiuwen_legacy_mcp import desktop_combo, desktop_help
+    from packages.openjiuwen_legacy_mcp.storage_utils import locked_read_json
+    from .settings import _resolve_active_secret
+    response.headers["Cache-Control"] = "no-store"
+    api = _api()
+    directory = api.get_desktop_profiles_dir()
+    def inspect():
+        profile = _bound_observation(directory, req)
+        records = locked_read_json(api.get_run_history_path(), [])
+        latest = desktop_help.recent(records, profile.profile_id, req.run_id)
+        if req.run_id and not latest:
+            raise desktop_target.WindowRefused("REVIEW_REQUIRED", "该运行记录与当前应用不匹配。")
+        choices, notices, state = [], [], "live"
+        try:
+            lease = _current_window(profile)
+            connection = desktop_api.connect(directory.parent, profile.profile_id, lease)
+            choices = desktop_combo.read_choices(lease, profile, connection)
+            controls = lease.backend.inspect_controls(lease.hwnd)
+            visible = {node.control_id for node in controls if node.enabled and node.visible}
+            if any(c.automation_id.isdecimal() and c.automation_id not in visible
+                   for c in profile.controls if c.action=="set_text"):
+                state = "WINDOW_CHANGED"
+            notices = desktop_help.inspect_notice(controls)
+            lease.check()
+        except desktop_target.WindowRefused as exc:
+            state = exc.status if exc.status in {"WINDOW_BLOCKED","WINDOW_CHANGED","WINDOW_AMBIGUOUS"} else "unverified"
+        except Exception:
+            state = "unverified"
+        if _bound_observation(directory, req) != profile:
+            raise desktop_target.WindowRefused("WINDOW_CHANGED", "读取过程中应用配置已变化。")
+        return desktop_help.facts(profile, latest, req.provided, state, choices, notices=notices)
+    async def locked():
+        with desktop_session.exclusive(directory.parent):
+            return await asyncio.to_thread(inspect)
+    try:
+        context = await asyncio.shield(locked())
+    except desktop_target.WindowRefused as exc:
+        raise HTTPException(409,detail=dict(error_code=exc.status,message=str(exc))) from exc
+    except Exception as exc:
+        raise HTTPException(409,detail=dict(error_code="CONTROL_SCAN_FAILED",message="无法核对当前应用及运行记录。")) from exc
+    # Never hold the desktop lock while waiting for inference. An answer is
+    # scoped to the original observation and cannot submit another request.
+    settings = await asyncio.to_thread(load_user_settings, api.RUNTIME_DIR)
+    secret = await asyncio.to_thread(_resolve_active_secret,api.get_profile_vault(),"llm_api_key","LLM_API_KEY")
+    reply = await desktop_help.answer(req.question,context,settings,secret,req.allow_remote)
+    return dict(reply,window=context["window"],status=context["status"])
+
+
+@router.post("/api/desktop/choices", dependencies=[Depends(require_console_auth)])
+async def live_choices(req: LiveChoicesRequest, response: Response) -> Dict[str, Any]:
+    """Read only the enrolled window, without trusting client-side locators."""
+    from packages.openjiuwen_legacy_mcp import desktop_combo
+    response.headers["Cache-Control"] = "no-store"
+    directory = _api().get_desktop_profiles_dir()
+    def inspect():
+        profile = _bound_observation(directory, req)
+        lease = _current_window(profile)
+        connection = desktop_api.connect(directory.parent, profile.profile_id, lease)
+        choices = desktop_combo.read_choices(lease, profile, connection)
+        lease.check()
+        if desktop_session.registered_profile(directory, req.profile_id) != profile:
+            raise desktop_target.WindowRefused("WINDOW_CHANGED", "读取选项时应用配置已变化。")
+        from packages.openjiuwen_legacy_mcp.desktop_models import endpoint,probe_state
+        settings = load_user_settings(_api().RUNTIME_DIR)
+        local = endpoint(settings, "", False)
+        from .settings import _resolve_active_secret
+        secret = _resolve_active_secret(_api().get_profile_vault(),"llm_api_key","LLM_API_KEY")
+        remote = endpoint(settings,secret,True,fallback=False) if not local else None
+        visual_secret=_resolve_active_secret(_api().get_profile_vault(),"vlm_api_key","VLM_API_KEY")
+        visual=endpoint(settings,visual_secret,True,"vlm")
+        return dict(choices=choices, access=desktop_api.describe(connection), local_model=local[1] if local else "",
+                    text_status=probe_state("llm",local or remote), vision_status=probe_state("vlm",visual),
+                    remote_model=remote[1] if remote else "")
+    try:
+        async def locked():
+            with desktop_session.exclusive(directory.parent):
+                return await asyncio.to_thread(inspect)
+        return await asyncio.shield(locked())
+    except desktop_target.WindowRefused as exc:
+        raise HTTPException(409,detail=dict(error_code=exc.status,message=str(exc))) from exc
+    except Exception as exc:
+        raise HTTPException(409,detail=dict(error_code="CONTROL_SCAN_FAILED",message="未能核对选项，请重新识别。")) from exc
+
+
+@router.post("/api/desktop/new-form", dependencies=[Depends(require_console_auth)])
+async def new_desktop_form(req: DesktopNewFormRequest) -> Dict[str, Any]:
+    try:
+        validate_desktop_profile_id(req.profile_id)
+    except ValueError as exc:
+        raise HTTPException(422,detail=dict(error_code="INVALID_DESKTOP_PROFILE",message="无效的应用编号。")) from exc
+    await svc.ensure_operation_store()
+    api=_api()
+    async def locked():
+        with desktop_session.exclusive(api.RUNTIME_DIR):
+            settings=await asyncio.to_thread(load_user_settings,api.RUNTIME_DIR)
+            return await asyncio.to_thread(desktop_actions.create_form,api.RUNTIME_DIR/"web_requests.db",
+                api.LEDGER,api.get_desktop_profiles_dir(),req.profile_id,req.title_regex,settings.high_amount_threshold)
+    try:
+        return await asyncio.shield(locked())
+    except desktop_target.WindowRefused as exc:
+        raise HTTPException(409,detail=dict(error_code=exc.status,message=str(exc))) from exc
+    except Exception as exc:
+        import traceback
+        trace = [(f.name, f.lineno) for f in traceback.extract_tb(exc.__traceback__)[-5:]]
+        logger.warning("New form stopped (%s, %s)", type(exc).__name__, trace)
+        raise HTTPException(409,detail=dict(error_code="REVIEW_REQUIRED",message="未能核实新建结果，请核对原窗口。")) from exc
+
+
+class DesktopReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    action_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    decision: Literal["check", "saved", "unsaved"]
+    token: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
+@router.post("/api/desktop/review", dependencies=[Depends(require_console_auth)])
+async def review_desktop_fill(req: DesktopReviewRequest) -> Dict[str, Any]:
+    await svc.ensure_operation_store()
+    api = _api()
+
+    def observe(profile_id, ids):
+        return desktop_register.lookup(api.get_desktop_profiles_dir(), profile_id, ids)
+
+    async def locked():
+        with desktop_session.exclusive(api.RUNTIME_DIR):
+            return await asyncio.to_thread(
+                desktop_review.resolve, api.RUNTIME_DIR / "web_requests.db", api.LEDGER,
+                req.action_id, req.decision, req.token, observe,
+            )
+
+    try:
+        return await asyncio.shield(locked())
+    except desktop_target.WindowRefused as exc:
+        raise HTTPException(409, detail=dict(error_code=exc.status, message=str(exc))) from exc
+    except desktop_review.Refused as exc:
+        raise HTTPException(409, detail=dict(error_code=str(exc), message="核对依据缺失或已变化，请重新查账。")) from exc
+    except Exception as exc:
+        raise HTTPException(503, detail=dict(error_code="REVIEW_UNAVAILABLE", message="无法核对原动作，未确认结果。")) from exc
+
+
 @router.post("/api/desktop/auto-run", dependencies=[Depends(require_console_auth)])
 async def auto_run_desktop_app_api(req: DesktopAutoRunRequest) -> Dict[str, Any]:
     return await _run_desktop(req)
+
+
+async def _configure_team(agent, req, metadata, profile):
+    from .settings import _resolve_active_secret
+    from packages.openjiuwen_legacy_mcp.desktop_models import endpoint
+    from packages.swarm_agents.desktop_team import DesktopTeam
+
+    agent.desktop_model = None
+    if not req.use_team:
+        return None
+    settings = await asyncio.to_thread(load_user_settings, _api().RUNTIME_DIR)
+    secret = await asyncio.to_thread(_resolve_active_secret, _api().get_profile_vault(), "llm_api_key","LLM_API_KEY")
+    agent.desktop_model = endpoint(settings, secret, req.allow_remote_team)
+
+    async def publish(event):
+        await _api().EVENT_BUS.publish("desktop_agent", {**metadata, **event, "app_type":"desktop",
+            "profile_id":profile, "role_status":"COMPLETED" if event["status"]=="LLM" else "FAILED"})
+
+    vision=None
+    if req.assist_layout:
+        visual_key=await asyncio.to_thread(_resolve_active_secret,_api().get_profile_vault(),"vlm_api_key","VLM_API_KEY")
+        vision=endpoint(settings,visual_key,req.allow_remote_team,"vlm")
+    agent.team = DesktopTeam(agent.desktop_model, publish=publish, vision=vision)
+    return agent.team
 
 
 async def _run_desktop(req: DesktopAutoRunRequest, *, continuation: str = "", previous: str = "",
@@ -397,8 +717,13 @@ async def _run_desktop(req: DesktopAutoRunRequest, *, continuation: str = "", pr
         agent.continuation = continuation
         agent.continuation_document = previous
         agent.standalone_steps = desktop_flow.bound_step.get() is None
+        agent.auto_save = req.auto_save
+        agent.dismiss_save_notice = req.auto_save and req.dismiss_save_notice
+        agent.save_with_receipt = req.save_with_receipt
+        agent.approval_request = req.approval_request
         agent.plan_context = desktop_flow.bound_plan.get()
         await configure_desktop_threshold(agent)
+        team = await _configure_team(agent, req, metadata, eff_profile)
         res = await agent.auto_run(
             title_regex=req.title_regex,
             profile_id=req.profile_id.strip(),
@@ -430,14 +755,35 @@ async def _run_desktop(req: DesktopAutoRunRequest, *, continuation: str = "", pr
         ) from exc
 
     out = res.to_dict()
+    deltas = getattr(agent,"deltas",[])
+    if team and team.started:
+        from packages.openjiuwen_legacy_mcp.desktop_help import reason_code
+        await team.finish(dict(status=res.status, cause=reason_code(res.message) if res.status not in
+                               {"SAVED","DRY_RUN","COMPLETED"} else "", preflight=req.dry_run_dialog_cancel,
+                               attempted=bool(out.get("save_attempted") or out.get("button_clicked")
+                               or out.get("fields_updated") or any(r.get("attempted") for r in out.get("field_observations") or [])),
+                               fields_checked=len(out.get("readback_verified") or {}),
+                               matched=sum(v is True for v in (out.get("readback_verified") or {}).values())),
+                          deltas, getattr(team,"picture",None))
+    tokens = sum(e.get("tokens") or 0 for e in team.events) if team else 0
+    out["dry_run_dialog_cancel"]=req.dry_run_dialog_cancel
     if desktop_flow.bound_plan.get():
         out["workflow_plan"] = desktop_flow.bound_plan.get()
     metadata.update(root_run_id=out.get("root_run_id") or execution.root_run_id,
                     action_id=out.get("action_id") or execution.action_id)
     reference = out.get("business_id") or reference
     pending_context = out.pop("approval_context", {})
-    out.update(business_id=reference, idempotency_key=f"DSK-{res.run_id}", save_verified=res.status == "COMPLETED")
+    out.update(business_id=reference, idempotency_key=f"DSK-{res.run_id}", save_verified=res.status in {"COMPLETED","SAVED"})
     step_timeline = list(getattr(res, "step_timeline", []) or [])
+    if team:
+        step_timeline.extend(team.events)
+    for change in deltas:
+        msg = ("联动字段已核实" if change["kind"]=="dependent_inputs" else
+               "仅新增本次录入的只读明细" if change["safe"] else "界面变化需核实")
+        step_timeline.append(dict(step="desktop_delta",status=change["kind"],
+            detail=f"{msg} · 新增 {change['added']} · 消失 {change['removed']} · 改变 {change['changed']}"))
+    out["step_timeline"] = step_timeline
+    out["token_used"] = tokens
     suggestions = list(getattr(res, "suggestions", []) or [])
     if out.get("snapshot_b64") or out.get("som_screenshot_b64"):
         _api().EVENT_BUS.set_profile_screenshots(
@@ -479,6 +825,10 @@ async def _run_desktop(req: DesktopAutoRunRequest, *, continuation: str = "", pr
                 payload={
                     "write_phase": "PRE_SUBMIT",
                     "intent": pending_context,
+                    "standalone_steps":agent.standalone_steps,
+                    "save_with_receipt":req.save_with_receipt,
+                    "auto_save":req.auto_save,
+                    "dismiss_save_notice":req.dismiss_save_notice,
                     "continuation": continuation,
                     "needs_input": masked != req.params,
                     "business_id": reference,
@@ -512,7 +862,7 @@ async def _run_desktop(req: DesktopAutoRunRequest, *, continuation: str = "", pr
                 "step_timeline": step_timeline,
                 "suggestions": suggestions,
                 "latency_ms": res.total_ms,
-                "token_used": 0,
+                "token_used": tokens,
                 "audit_sha256": "",
                 "interrupt_id": rec.interrupt_id,
             },
@@ -557,6 +907,10 @@ async def _run_desktop(req: DesktopAutoRunRequest, *, continuation: str = "", pr
             "window_title": res.window_title,
             "fields_updated": res.fields_updated,
             "field_observations": out.get("field_observations", []),
+            "review_action_id": out.get("review_action_id", ""),
+            "review_unread": out.get("review_unread", []),
+            "save_attempted": out.get("save_attempted", False),
+            "dry_run_dialog_cancel": req.dry_run_dialog_cancel,
             "readback_verified": res.readback_verified,
             "menu_command_executed": res.menu_command_executed,
             "button_clicked": res.button_clicked,
@@ -565,7 +919,7 @@ async def _run_desktop(req: DesktopAutoRunRequest, *, continuation: str = "", pr
             "step_timeline": step_timeline,
             "suggestions": suggestions,
             "latency_ms": res.total_ms,
-            "token_used": 0,
+            "token_used": tokens,
             "audit_sha256": res.audit_sha256,
             **svc.audit_fields(out),
         },
@@ -577,7 +931,7 @@ async def _run_desktop(req: DesktopAutoRunRequest, *, continuation: str = "", pr
 async def publish_desktop_result(out: Dict[str, Any], key: str, *, resumed: bool = False) -> None:
     status = out["status"]
     event_type = {
-        "COMPLETED": "run_completed", "FAILED": "run_failed", "INPUT_UNVERIFIED": "run_failed",
+        "COMPLETED": "run_completed", "SAVED":"run_completed", "FAILED": "run_failed", "INPUT_UNVERIFIED": "run_failed",
     }.get(status, "run_unverified")
     event = {
         "run_id": out["run_id"],
@@ -586,6 +940,10 @@ async def publish_desktop_result(out: Dict[str, Any], key: str, *, resumed: bool
         "save_verified": out.get("save_verified", False),
         "button_clicked": out.get("button_clicked", ""),
         "field_observations": out.get("field_observations", []),
+        "review_action_id": out.get("review_action_id", ""),
+        "review_unread": out.get("review_unread", []),
+        "save_attempted": out.get("save_attempted", False),
+        "dry_run_dialog_cancel": out.get("dry_run_dialog_cancel", False),
         "next_window": out.get("next_window",""),
         "active_page": out.get("active_page",""),
         "menu_command_executed": out.get("menu_command_executed", ""),
