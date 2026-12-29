@@ -211,7 +211,9 @@ def main(action, *args):
             setup(False)
         run(__file__, "_probe")
     if action == "orders":
-        cmd = ["tests/manual/run_order_console.py", "--portable", "--trial-100"]
+        cmd = ["tests/manual/run_order_console.py", "--trial-100"]
+        if not (ROOT / ".git").exists():
+            cmd.append("--portable")
         args = [a for a in args if a != "--no-setup"]
     else:
         cmd = ["scripts/launch_beebridge.py"]

@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import re
 import unicodedata
-from collections import Counter
 from dataclasses import asdict
 
 from . import desktop_combo, desktop_fields, desktop_help, desktop_target
@@ -78,6 +77,19 @@ def compare(before, after):
     return dict(metrics,kind="layout" if metrics["reordered"] or metrics["moved"] else "same")
 
 
+def choice_catalog(profile, rows):
+    """Tie each distinct selector to its own enumeration without exporting option text."""
+    specs=[c for c in profile.controls if c.control_type=="ComboBox" and c.action=="set_text"]
+    entries=[]
+    for i,spec in enumerate(specs,1):
+        row=rows[i-1] if i<=len(rows) and rows[i-1].get("key")==spec.field_key else {}
+        label=desktop_help.safe_field(spec.control_name,i) if not spec.high_risk else f"字段{i}"
+        entries.append(dict(selector=f"C{i}",label=label,**desktop_help.choice_summary(row)))
+    counts=[entry["count"] for entry in entries if entry["complete"]]
+    return dict(dropdowns=len(entries),counts=counts,incomplete=len(entries)-len(counts),
+                selectors=entries[:96],truncated=len(entries)>96)
+
+
 class Observation:
     def __init__(self, agent, profile, controls, params, lease, connection, scan, *, aliases=False):
         self.agent, self.profile, self.nodes = agent,profile,controls
@@ -88,14 +100,16 @@ class Observation:
         self.repaired = 0
 
     def describe(self):
-        safe = desktop_help.facts(self.profile,None,[],"live",[])["fields"]
         bindings, _ = desktop_fields.resolve(self.agent,self.nodes,self.params)
-        known = {b.label for b in bindings.values()}
-        for spec in safe:
-            spec["supplied"] = spec["label"] in known
-        counts = Counter(control_kind(n.class_name) for n in self.nodes if n.visible)
+        # Repeated labels may identify separate rows. Keep the IDs on this device.
+        mapped={b.node.control_id for b in bindings.values() if b.node.control_id}
+        safe=desktop_help.facts(self.profile,None,[],"live",[],mapped_ids=mapped)["fields"]
+        scan=getattr(self.agent,"discovery",None)
+        recognition=scan.for_bindings(bindings,self.params) if scan and scan.metadata else {}
         return dict(fields=safe[:40], requested=len(self.params), controls=len(self.nodes),
-                    choice_count=sum(counts[k] for k in ("combobox","uia:combobox")),
+                    **({"recognition":recognition} if recognition else {}),
+                    choice_count=sum(c.control_type=="ComboBox" and c.action=="set_text"
+                                     for c in self.profile.controls),
                     read_only=sum(n.read_only for n in self.nodes),
                     separate_selectors=sum(n.evidence_role=="environment" for n in self.nodes),
                     has_api=bool(self.connection))
@@ -105,6 +119,23 @@ class Observation:
         invalid = desktop_fields.invalid_choices(self.agent.backend,bound,self.params)
         switches = sum(bool(b.kind) or control_kind(b.node.class_name)=="combobox" for b in bound.values())
         return dict(matched=len(bound),missing=len(missing),invalid=len(invalid),switches=switches)
+
+    def field_map(self, nodes):
+        return self.field_map_for(self.agent,nodes,self.params)
+
+    @staticmethod
+    def field_map_for(agent,nodes,params):
+        """Opaque references point at supplied keys, never at the values or a control handle."""
+        bindings, _=desktop_fields.resolve(agent,nodes,params)
+        bad=set(desktop_fields.invalid_choices(agent.backend,bindings,params))
+        rows=[]
+        for i,k in enumerate(params,1):
+            b=bindings.get(k)
+            name=desktop_help.safe_field(b.label,i) if b else f"字段{i}"
+            rows.append(dict(ref=f"F{i}",label=name,
+                 kind=(b.kind or control_kind(b.node.class_name)) if b else "unknown",
+                 state="missing" if not b else "invalid" if k in bad else "matched"))
+        return rows[:96]
 
     async def __call__(self,tool):
         if self.lease:
@@ -117,10 +148,24 @@ class Observation:
                     raise
                 self.lease.check()
                 return dict(incomplete=1, unstable=True)
-            return dict(dropdowns=len(rows), incomplete=sum(not r["complete"] for r in rows),
-                        counts=[len(r["options"]) for r in rows if r["complete"]])
+            return choice_catalog(self.profile,rows)
+        if tool in {"choices","enumerate"}:
+            return choice_catalog(self.profile,[])
+        if tool=="diagnose_fields":
+            fresh=self.scan()
+            rows=self.field_map(fresh)
+            if self.lease:
+                self.lease.check()
+            return dict(fields=rows,stable=fresh==self.nodes,
+                        missing=sum(row["state"]=="missing" for row in rows),
+                        invalid=sum(row["state"]=="invalid" for row in rows),
+                        total=len(self.params),truncated=len(rows)<len(self.params))
         if tool in {"bindings","selections"}:
             return self.bindings()
+        if tool=="preview_rebind":
+            stable = self.scan()==self.nodes
+            changes=repair_keys(self.agent,self.nodes,self.params) if self.aliases and stable else {}
+            return dict(stable=stable and self.scan()==self.nodes, candidates=len(changes), enabled=self.aliases)
         if tool=="rebind":
             if self.aliases and self.scan()==self.nodes:
                 changes=repair_keys(self.agent,self.nodes,self.params)
@@ -130,6 +175,8 @@ class Observation:
                     self.params.update(mapped)
                     self.repaired=len(changes)
             return dict(self.bindings(),repaired=self.repaired)
+        if tool not in {"wait_stable","rescan","choices","enumerate"}:
+            raise ValueError("unknown observation tool")
         if tool=="wait_stable":
             await asyncio.sleep(.18)
         fresh = self.scan()

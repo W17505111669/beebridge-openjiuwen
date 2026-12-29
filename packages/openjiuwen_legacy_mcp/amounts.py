@@ -1,6 +1,9 @@
 """Validate the amount used for policy checks before any browser action."""
 from decimal import Decimal, InvalidOperation
 
+# The user may choose a stricter limit. Old settings must never raise this ceiling.
+APPROVAL_CEILING = 50_000
+
 
 def as_money(value: object) -> float:
     try:

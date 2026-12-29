@@ -62,9 +62,6 @@ export const AppsCatalogView: React.FC<AppsCatalogViewProps> = ({
   const [errorBanner, setErrorBanner] = useState("");
 
   const customWeb = webProfiles.filter((p) => !p.is_builtin_demo);
-  const builtinWeb = webProfiles.filter(
-    (p) => p.is_builtin_demo && p.profile_id !== "internal-expense-ticket"
-  );
 
   const copyTool = async (text: string) => {
     try {await navigator.clipboard.writeText(text)} catch {setErrorBanner(tr(lang,"复制失败，请手动复制。","Copy failed. Copy manually."));return}
@@ -160,15 +157,9 @@ export const AppsCatalogView: React.FC<AppsCatalogViewProps> = ({
                 </p>
               </div>
             </div>
-            {p.is_builtin_demo ? (
-              <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                {tr(lang, "内置模板", "Built-in")}
-              </span>
-            ) : (
               <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200/70">
                 {tr(lang, "自定义接入", "Custom")}
               </span>
-            )}
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-slate-600">
@@ -263,8 +254,6 @@ export const AppsCatalogView: React.FC<AppsCatalogViewProps> = ({
 
   const renderDesktopCard = (p: DesktopAppProfile) => {
     const toolName = `desktop.${p.profile_id.replace(/-/g, "_")}.auto_run`;
-    const isBuiltin =
-      p.profile_id === "legacy-desktop-engineering" || p.profile_id === "systemview-5-0";
     const menuCount = Object.keys(p.menu_commands || {}).length;
     return (
       <div
@@ -334,7 +323,7 @@ export const AppsCatalogView: React.FC<AppsCatalogViewProps> = ({
             <Play className="h-3.5 w-3.5" />
             {tr(lang, "操控此软件", "Control App")}
           </button>
-          {!isBuiltin && (
+          {(
             <button
               type="button"
               disabled={busyDelete === p.profile_id}
@@ -371,7 +360,7 @@ export const AppsCatalogView: React.FC<AppsCatalogViewProps> = ({
       </div>
       {errorBanner&&<p role="alert" className="of-note">{errorBanner}</p>}
       <div className="of-catalog-meta">
-       {tr(lang,"网页应用","Web apps")} {customWeb.length}　·　{tr(lang,"桌面配置","Desktop profiles")} {desktopProfiles.length}　·　{tr(lang,"内置模板","Built-in")} {builtinWeb.length}
+       {tr(lang,"网页应用","Web apps")} {customWeb.length}　·　{tr(lang,"桌面配置","Desktop profiles")} {desktopProfiles.length}
        {developerMode&&<>　·　MCP {tr(lang,"定义","schemas")} {totalToolsCount}　·　{tr(lang,"网关工具","Gateway tools")} {gatewayToolsCount}</>}
       </div>
       <section><h2>{tr(lang,"网页应用","Web applications")}</h2>
@@ -379,12 +368,8 @@ export const AppsCatalogView: React.FC<AppsCatalogViewProps> = ({
        {customWeb.map(renderWebCard)}
       </section>
       <section><h2>{tr(lang,"桌面软件","Desktop software")}</h2>
-       <p>{!desktopSupported?tr(lang,"当前环境不支持 Windows 桌面自动化。","Windows automation is not available."):tr(lang,"已登记配置不代表当前窗口可用。执行前核对目标窗口。","Saved profiles do not confirm window availability. Verify the target first.")}</p>
+       <p>{!desktopSupported?tr(lang,"当前环境不支持 Windows 桌面自动化。","Windows automation is not available."):!desktopProfiles.length ? tr(lang,"尚未接入桌面软件，请先打开需要登记的应用窗口。","Open a desktop window to register your first app.") : tr(lang,"已登记配置不代表当前窗口可用。执行前核对目标窗口。","Saved profiles do not confirm window availability. Verify the target first.")}</p>
        {desktopProfiles.map(renderDesktopCard)}
-      </section>
-      <section><h2>{tr(lang,"内置应用","Built-in applications")}</h2>
-       <p>{tr(lang,"本机练习请使用报销门户。外部系统需要单独的环境和授权。","Use the local expense portal to practice. External targets require separate authorization.")}</p>
-       {builtinWeb.map(renderWebCard)}
       </section>
       {/* Vault Credential Modal */}
       {credModalProfile && (

@@ -214,6 +214,7 @@ def _launch(args: argparse.Namespace, parser: argparse.ArgumentParser, instance:
                           LLM_MODEL_NAME="deepseek-flash", VLM_MODEL_NAME="deepseek-flash",
                           REDIS_URL="", DB_ORACLE_MODE="false", HF_HUB_OFFLINE="1")
     os.environ.setdefault("BEEBRIDGE_LOCAL_ONLY", "true")
+    os.environ["BEEBRIDGE_DESKTOP_BATCHES"] = "1"
     production = os.getenv("BEEBRIDGE_ENV", "").strip().lower() == "production"
     os.environ.setdefault("BEEBRIDGE_LOCAL_NO_AUTH", "false" if production else "true")
     os.environ.setdefault("BEEBRIDGE_BROWSER_MODE", "resident")

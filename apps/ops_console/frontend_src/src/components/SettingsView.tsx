@@ -35,6 +35,7 @@ import type {
 } from "../types";
 
 interface SettingsViewProps {
+  initialPane?: number;
   openDeveloper?: boolean;
   compact:boolean;setCompact:(next:boolean)=>void;setLang:(next:Lang)=>void;
   lang: Lang;
@@ -121,13 +122,13 @@ function formatErr(err: unknown): string {
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
-  openDeveloper,
+  openDeveloper, initialPane = 0,
   lang,
   settingsPayload, compact, setCompact, setLang,
   onSettingsUpdated,
   onReloadSettings,
 }) => {
-  const [pane,setPane]=useState(openDeveloper ? 4 : 0);
+  const [pane,setPane]=useState(openDeveloper ? 4 : initialPane);
   const original=React.useRef(DEFAULT_SETTINGS);
   const [form, setForm] = useState<UserRuntimeSettings>(DEFAULT_SETTINGS);
   const [thresholdInput, setThresholdInput] = useState("50000");
@@ -212,8 +213,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSaveBanner(null);
     try {
       const parsedThreshold = Number(thresholdInput);
-      if (!settingsPayload || !Number.isFinite(parsedThreshold) || parsedThreshold<=0) {
-        setPane(3); throw new Error(tr(lang,"请核对审批门槛和当前设置。","Check the approval threshold and current settings."));
+      if (!settingsPayload || !Number.isFinite(parsedThreshold) || parsedThreshold < 0.01 || parsedThreshold > 50000 || Number(parsedThreshold.toFixed(2)) !== parsedThreshold) {
+        setPane(3); throw new Error(tr(lang,"审批门槛须在 0.01 至 50,000 元之间，最多两位小数。","Choose an approval threshold from 0.01 to 50,000 with at most two decimal places."));
       }
       const body: SettingsUpdateRequest = editedSettings(original.current,{...form,high_amount_threshold:parsedThreshold});
       if (llmApiKey.trim()) {
@@ -359,6 +360,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleTestLlm = async (target: "llm" | "vlm") => {
+    if (settingsPayload?.model_locked && !llmApiKey.trim() &&
+        !settingsPayload.llm_key_configured && !settingsPayload.vlm_key_configured) {
+      const showResult = target === "llm" ? setLlmTestResult : setVlmTestResult;
+      showResult({
+        target, ok:false, missingKey:true, latency_ms:0, status_code:0,
+        message:tr(lang,"请在文本推理模型栏填写 DeepSeek 密钥，再测试连接。文本和视觉共用这把密钥，保存后持续生效。",
+          "Enter the shared DeepSeek key under Text Reasoning, then test. Save it to use it for both models.")
+      });
+      return;
+    }
     setTestingTarget(target);
     if (target === "llm") setLlmTestResult(null);
     else setVlmTestResult(null);
@@ -369,7 +380,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         base_url: target === "llm" ? form.llm_base_url.trim() : form.vlm_base_url.trim(),
         model_name: target === "llm" ? form.llm_model_name.trim() : form.vlm_model_name.trim(),
         api_key:
-          target === "llm"
+          target === "llm" || settingsPayload?.model_locked
             ? llmApiKey.trim() || undefined
             : vlmApiKey.trim() || undefined,
       });
@@ -891,10 +902,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* One-Click Preset Pills */}
         <div>
           <div className="mb-2 text-xs font-medium text-slate-600">
-            {tr(lang, "一键选择模型厂商预设（自动填充地址与推荐模型）", "One-Click Provider Presets")}
+            {settingsPayload?.model_locked ?
+              tr(lang,"当前启动方式限定 DeepSeek 官方服务和 deepseek-flash，文本与视觉共用密钥。",
+                "DeepSeek Flash mode uses one shared key for text and vision.") :
+              tr(lang, "一键选择模型厂商预设（自动填充地址与推荐模型）", "One-Click Provider Presets")}
           </div>
           <div className="flex flex-wrap gap-2">
-            {Object.entries(presets).map(([key, preset]) => {
+            {Object.entries(presets).filter(([key])=>!settingsPayload?.model_locked || key==="deepseek").map(([key, preset]) => {
               const active = form.llm_provider === key;
               return (
                 <button
@@ -945,6 +959,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </label>
               <input
                 type="url"
+                readOnly={settingsPayload?.model_locked}
                 value={form.llm_base_url}
                 onChange={(e) => patchForm("llm_base_url", e.target.value)}
                 placeholder="https://api.deepseek.com"
@@ -958,6 +973,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </label>
               <input
                 type="text"
+                readOnly={settingsPayload?.model_locked}
                 value={form.llm_model_name}
                 onChange={(e) => patchForm("llm_model_name", e.target.value)}
                 placeholder="deepseek-flash / qwen-plus"
@@ -1030,7 +1046,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
                   )}
                   <span>
-                    {llmTestResult.ok
+                    {llmTestResult.missingKey ? tr(lang,"尚未填写共用密钥","Shared API key required") : llmTestResult.ok
                       ? tr(lang, "文本计算与格式验证成功", "LLM Answer OK")
                       : tr(lang, "文本计算与格式验证失败", "LLM Answer Failed")}
                   </span>
@@ -1073,6 +1089,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </label>
               <input
                 type="url"
+                readOnly={settingsPayload?.model_locked}
                 value={form.vlm_base_url}
                 onChange={(e) => patchForm("vlm_base_url", e.target.value)}
                 placeholder="https://api.deepseek.com"
@@ -1086,6 +1103,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </label>
               <input
                 type="text"
+                readOnly={settingsPayload?.model_locked}
                 value={form.vlm_model_name}
                 onChange={(e) => patchForm("vlm_model_name", e.target.value)}
                 placeholder="deepseek-flash / qwen3-vl-plus"
@@ -1093,6 +1111,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
             </div>
 
+            {settingsPayload?.model_locked ?
+              <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-700">
+                <p>{tr(lang, "图文共用上方的文本模型密钥。测试视觉模型只验证图片读数。",
+                  "Vision uses the text model key. The vision test only checks image reading.")}</p>
+                <label className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                  <input type="checkbox" data-testid="sparse-layout-remote" aria-describedby="sparse-layout-info"
+                    disabled={saving || reloading} checked={form.desktop_sparse_layout_remote === true}
+                    onChange={e=>patchForm("desktop_sparse_layout_remote",e.target.checked)} />
+                  {tr(lang,"自动视觉识别已选桌面窗口","Automatic vision for selected desktop windows")}
+                </label>
+                <p id="sparse-layout-info">{tr(lang,
+                  "已选择或绑定的窗口中，Win32 交互控件不超过 6 个时，允许将本机重绘的无文字布局图和区域位置发送给 DeepSeek，可能产生费用。原始截图保存在本机。",
+                  "For selected windows with at most 6 native controls, send a text-free layout diagram and region coordinates to DeepSeek. Fees may apply. Screenshots stay local.")}</p>
+                <p role="status">{form.desktop_sparse_layout_remote ?
+                  tr(lang,"已开启，下次识别自动检查是否需要补充分析。","On. The next scan will check whether vision is needed.") :
+                  tr(lang,"已关闭，自动识别不会向远端发送布局图。","Off. Automatic scans will not send layout diagrams.")}</p>
+              </div> :
             <div>
               <label className="block text-[11px] font-medium text-slate-600">
                 {tr(lang, "API Key（留空则沿用文本模型密钥或已存密钥）", "API Key (Optional if same as LLM)")}
@@ -1125,7 +1160,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   {showVlmKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                 </button>
               </div>
-            </div>
+            </div>}
 
             <div className="pt-1">
               <button
@@ -1158,7 +1193,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
                   )}
                   <span>
-                    {vlmTestResult.ok
+                    {vlmTestResult.missingKey ? tr(lang,"尚未填写共用密钥","Shared API key required") : vlmTestResult.ok
                       ? tr(lang, "图片读数验证成功", "Image Reading OK")
                       : tr(lang, "图片读数验证失败", "Image Reading Failed")}
                   </span>
@@ -1192,7 +1227,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <p className="text-xs text-slate-500">
               {tr(
                 lang,
-                "核对当前环境的金额门槛。执行和审批仍由服务端裁决。",
+                "金额达到 50,000 元必须审批。可设置更低的门槛，执行和审批由服务端裁决。",
                 "Review the threshold. The service enforces execution and approval rules."
               )}
             </p>
@@ -1218,8 +1253,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span className="text-xs font-medium text-slate-500">≥</span>
               <input
                 type="number"
-                min={1}
-                step={1000}
+                min={0.01}
+                max={50000}
+                step={0.01}
                 aria-label={tr(lang,"审批门槛","Approval threshold")} value={thresholdInput}
                 onChange={(e) => {
                   setThresholdInput(e.target.value);

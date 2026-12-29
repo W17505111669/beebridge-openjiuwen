@@ -1,0 +1,110 @@
+{
+  "id": "purchase",
+  "name": "设备采购变更",
+  "version": "2.0",
+  "key": "number",
+  "button": "保存采购单",
+  "fields": [
+    {
+      "id": "region",
+      "label": "交付仓库",
+      "type": "select",
+      "required": true,
+      "options": [
+        "苏州一仓",
+        "武汉二仓",
+        "成都总仓"
+      ]
+    },
+    {
+      "id": "vendor",
+      "label": "供应商",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "number",
+      "label": "申请单号",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "need",
+      "label": "要求到货日",
+      "type": "date",
+      "required": true
+    },
+    {
+      "id": "dept",
+      "label": "申请部门",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "unit",
+      "label": "币种",
+      "type": "text",
+      "required": true,
+      "readOnly": true,
+      "value": "人民币"
+    }
+  ],
+  "columns": [
+    {
+      "id": "price",
+      "label": "单价",
+      "type": "money",
+      "required": true,
+      "min": "0",
+      "max": "9999999.99"
+    },
+    {
+      "id": "code",
+      "label": "物料编码",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "unit",
+      "label": "包装",
+      "type": "select",
+      "required": true,
+      "options": [
+        "支",
+        "套",
+        "盒",
+        "卷"
+      ]
+    },
+    {
+      "id": "qty",
+      "label": "数量",
+      "type": "int",
+      "required": true,
+      "min": "0",
+      "max": "99999"
+    }
+  ],
+  "rows": [
+    {
+      "id": "R7",
+      "values": {}
+    },
+    {
+      "id": "R2",
+      "values": {}
+    },
+    {
+      "id": "R9",
+      "values": {}
+    },
+    {
+      "id": "R3",
+      "values": {}
+    }
+  ],
+  "lockedValues": {
+    "region": "武汉二仓",
+    "vendor": "云杉精密（华东）"
+  }
+}

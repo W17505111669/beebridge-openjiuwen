@@ -171,7 +171,7 @@ export function ExecutionStop({lang,running,uncertain,status,stop}:{lang:Lang;ru
   </div>;
 }
 
-export function NoCode({lang,close}:{lang:Lang;close:()=>void}) {
+export function NoCode({lang,close}:{lang:Lang;close?:()=>void}) {
   const t=translate(lang);
   const [catalog,setCatalog]=useState<Catalog>();
   const [work,setWork]=useState<Work>({});
@@ -274,8 +274,8 @@ export function NoCode({lang,close}:{lang:Lang;close:()=>void}) {
       <div className="nc-actions">
         <button data-testid="nc-refresh" disabled={!!busy} onClick={()=>dispatch({action:"load"})}>
           <RefreshCw size={15}/>{t("读取状态","Read status")}</button>
-        <button data-testid="nc-close" disabled={!!busy || uncertain} onClick={close}>
-          <ArrowLeft size={15}/>{t("应用目录","Applications")}</button>
+        {close && <button data-testid="nc-close" disabled={!!busy || uncertain} onClick={close}>
+          <ArrowLeft size={15}/>{t("应用目录","Applications")}</button>}
       </div>
     </div>
     <ol className="nc-progress">

@@ -1,0 +1,157 @@
+{
+  "id": "stock",
+  "name": "跨仓盘点",
+  "version": "2.0",
+  "key": "number",
+  "button": "保存单据",
+  "fields": [
+    {
+      "id": "number",
+      "label": "单据编号",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "warehouse",
+      "label": "盘点仓",
+      "type": "select",
+      "required": true,
+      "options": [
+        "A 区",
+        "B 区",
+        "C 区"
+      ]
+    }
+  ],
+  "columns": [
+    {
+      "id": "qty",
+      "label": "实盘数",
+      "type": "int",
+      "required": true,
+      "min": "0",
+      "max": "99999"
+    },
+    {
+      "id": "slot",
+      "label": "库位",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "book",
+      "label": "账面数",
+      "type": "int",
+      "required": true,
+      "readOnly": true,
+      "value": "0"
+    },
+    {
+      "id": "code",
+      "label": "物料编码",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "status",
+      "label": "状态",
+      "type": "select",
+      "required": true,
+      "options": [
+        "合格",
+        "待检",
+        "退库"
+      ]
+    }
+  ],
+  "rows": [
+    {
+      "id": "R12",
+      "values": {
+        "book": "36"
+      }
+    },
+    {
+      "id": "R3",
+      "values": {
+        "book": "9"
+      }
+    },
+    {
+      "id": "R1",
+      "values": {
+        "book": "3"
+      }
+    },
+    {
+      "id": "R8",
+      "values": {
+        "book": "24"
+      }
+    },
+    {
+      "id": "R5",
+      "values": {
+        "book": "15"
+      }
+    },
+    {
+      "id": "R11",
+      "values": {
+        "book": "33"
+      }
+    },
+    {
+      "id": "R7",
+      "values": {
+        "book": "21"
+      }
+    },
+    {
+      "id": "R6",
+      "values": {
+        "book": "18"
+      }
+    },
+    {
+      "id": "R4",
+      "values": {
+        "book": "12"
+      }
+    },
+    {
+      "id": "R9",
+      "values": {
+        "book": "27"
+      }
+    },
+    {
+      "id": "R2",
+      "values": {
+        "book": "6"
+      }
+    },
+    {
+      "id": "R10",
+      "values": {
+        "book": "30"
+      }
+    }
+  ],
+  "lockedValues": {
+    "warehouse": "B 区",
+    "R12.qty": "0",
+    "R3.qty": "21",
+    "R1.qty": "7",
+    "R8.qty": "0",
+    "R5.qty": "7",
+    "R11.qty": "21",
+    "R7.qty": "21",
+    "R6.qty": "14",
+    "R4.qty": "0",
+    "R9.qty": "7",
+    "R2.qty": "14",
+    "R10.qty": "14",
+    "qty": "0"
+  }
+}

@@ -18,7 +18,7 @@ from packages.openjiuwen_legacy_mcp.desktop_money import risk_reason
 def test_independent_charges_reach_threshold(params, total):
     reason = risk_reason(params, 50_000)
     assert reason and total in reason.partition("达到")[0].replace(",", "")
-    assert risk_reason(params, 61_000) is None
+    assert risk_reason(params, 61_000) == reason  # A local override cannot raise the 50,000 ceiling.
 
 
 def test_one_cent_below_threshold():

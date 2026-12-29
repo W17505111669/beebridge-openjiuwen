@@ -184,6 +184,18 @@ def _snapshot(con, bid):
                                   (result["preview_id"],)).fetchone()[0])
     rows = [_project(r) for r in con.execute(
         "SELECT * FROM batch_rows WHERE batch_id=? ORDER BY source_row", (bid,))]
+    # A frozen or paused worker may not consume an approved decision yet.
+    # Project it for the UI without authorizing a write or changing the worker's
+    # reservation. The worker still revalidates the original scope on resume.
+    approved = {tuple(r) for r in con.execute("""
+        SELECT d.k,d.root_run_id,d.interrupt_id FROM operation_decisions d
+        JOIN batch_rows br ON br.operation_key=d.k
+        WHERE br.batch_id=? AND br.state='PENDING_APPROVAL' AND d.status='APPROVED'
+        """, (bid,))}
+    for row in rows:
+        if (row["state"] == "PENDING_APPROVAL" and
+                (row["operation_key"],row["run_id"],row["interrupt_id"]) in approved):
+            row["business_state"] = "APPROVED_WAITING"
     if len(data["rows"]) != len(rows):
         raise store.StoreUnavailable("Incomplete batch")
     state = result["state"]
@@ -197,7 +209,7 @@ def _snapshot(con, bid):
         actions.append("resume")  # administrative release only, never dispatch a cancelled batch
     if any(r["state"] in UNCERTAIN or r["blocked"] for r in rows):
         actions.append("reconcile")
-    return {**data, **result, "rows": rows, "counts": dict(Counter(r["state"] for r in rows)),
+    return {**data, **result, "rows": rows, "counts": dict(Counter(r["business_state"] for r in rows)),
             "allowed_actions": actions, "source_count": len(data["rows"])}
 
 
@@ -363,12 +375,31 @@ class OrderBatchService:
             for op in cancelled:
                 store.close_unsent(self.db, tuple(json.loads(op["k"])), op["action_id"],
                                    {"status": "CANCELLED"}, interrupt_id=op["interrupt_id"])
-            return result
+        if command in ("pause", "cancel"):
+            # The current row may finish after the pause was accepted. Release
+            # _control before waiting: the worker itself takes that lock to write.
+            try:
+                with self._worker.acquire(timeout=3):
+                    return self.get(bid)
+            except Timeout:
+                return self.get(bid)
+        return result
 
     def _control_locked(self, bid, revision, command, reason, cancelled):
         with store.transaction(self.db) as con:
-            batch = _header(con, bid, revision)
+            batch = _header(con, bid)
             state, current = batch["state"], batch["current_row"]
+            if revision != batch["revision"]:
+                # An in-flight row updates the revision several times per second.
+                # Pause/cancel can narrow the remaining work only within the same
+                # queue epoch. Resume and releases always need the exact snapshot.
+                if (command not in ("pause", "cancel") or state != "RUNNING"
+                        or type(revision) is not int or not 1 <= revision < batch["revision"]):
+                    raise Conflict("STALE_REVISION")
+                progress = con.execute("""SELECT COUNT(*), COUNT(source_row)
+                    FROM batch_events WHERE batch_id=? AND revision>?""", (bid, revision)).fetchone()
+                if progress[0] != batch["revision"] - revision or progress[1] != progress[0]:
+                    raise Conflict("STALE_REVISION")
             release_only = state == "CANCELLED" and command == "resume" and reason.strip()
             if state == "COMPLETED" or (state == "CANCELLED" and not release_only):
                 raise Conflict("BATCH_STOPPED")
@@ -510,7 +541,10 @@ class OrderBatchService:
                 self.run(bid)
             with store.transaction(self.db) as con:
                 result = _project(_row(con, bid, source))
-            return dict(status=result["state"], batch_id=bid, source_row=source,
+            status = result["state"]
+            if record.execute_approved and status == "PENDING_APPROVAL":
+                status = "APPROVED_WAITING"
+            return dict(status=status, batch_id=bid, source_row=source,
                         run_id=record.run_id, action_id=result["action_id"],
                         interrupt_id=record.interrupt_id, evidence_ref=result["evidence_ref"])
 

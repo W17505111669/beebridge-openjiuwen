@@ -3,7 +3,10 @@ import { once } from "./lib/catalog";
 import { sameTarget } from "./lib/eventScope";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertOctagon, KeyRound, X } from "lucide-react";
-import {OfficeShell,type Jump} from "./components/OfficeShell";
+import * as icons from "./flash/icons";
+import { useDesktopActivity, needsAction } from "./flash/workbench";
+import { createDesktopExcel, type ExcelEntry } from "./flash/desktop-excel";
+import {OfficeShell,TaskHome,type Jump} from "./components/OfficeShell";
 import {OfficeInbox} from "./components/OfficeInbox";
 import {BusinessPilot} from "./components/BusinessPilot";
 import {NoCode} from "./components/NoCode";
@@ -29,7 +32,6 @@ import type {
   FeedItem,
   HealthInfo,
   Lang,
-  LedgerData,
   NavSection,
   OverviewData,
   PendingInterrupt,
@@ -37,6 +39,8 @@ import type {
   SettingsPayload,
   TargetSystemProfile,
 } from "./types";
+
+const DesktopExcel = createDesktopExcel(React, api, icons);
 
 export default function App() {
   const [lang, setLang] = useState<Lang>(() => {
@@ -83,11 +87,28 @@ export default function App() {
   const [totalToolsCount, setTotalToolsCount] = useState(0);
   const [gatewayToolsCount, setGatewayToolsCount] = useState(0);
   const [overview, setOverview] = useState<OverviewData | null>(null);
-  const [ledger, setLedger] = useState<LedgerData | null>(null);
   const [runs, setRuns] = useState<RunHistoryItem[]>([]);
   const [keyVerified,setKeyVerified]=useState(false);
   const allowOrders=!!health&&(!health.public_demo_mode||keyVerified);
-  const inbox=useInbox(authVerified,nav,allowOrders);
+  const scope = health?.console_scope ?? "main";
+  const excelEnabled = !!health?.desktop_batches_enabled && allowOrders;
+  const activity = useDesktopActivity(React, api, excelEnabled && authVerified, nav);
+  const [excelEntry, chooseExcel] = useState<ExcelEntry & { serial: number }>({ serial: 0 });
+  const draftExcel = useRef<unknown>(null);
+  const [connectedExcel, attachExcel] = useState<{profile:string} | null>(null);
+  const [fromExcel, returnExcel] = useState("");
+  const [settingsPane, choosePane] = useState(0);
+  const openExcel = excelEnabled ? (item: ExcelEntry = {}) => {
+    chooseExcel(old => ({serial: old.serial + 1, job:item.job, row:item.row, fresh:!!item.fresh}));
+    setNav("excel");
+  } : undefined;
+  const showPreferences = (index: number) => {
+    choosePane(index);
+    setOpenDeveloper(false);
+    setNav("settings");
+  };
+  const Inbox = excelEnabled ? TaskHome : OfficeInbox;
+  const inbox = useInbox(authVerified, nav, allowOrders && ["main","orders","order-plans"].includes(scope));
   const [sourceErrors,setSourceErrors]=useState<string[]>([]);
   const {pending:pendingApprovals,refresh:refreshPending}=inbox;
   const [orderEntry, setOrderEntry]=useState(0);
@@ -97,7 +118,14 @@ export default function App() {
   const [auditState,setAuditState]=useState<"loading"|"failed"|"ready">("loading");
   const changeDensity=(next:boolean)=>{setCompact(next);localStorage.setItem("bb_compact",next?"1":"0")};
   const openOrders=(selection?:Jump)=>{if(!allowOrders){setAuthModalOpen(true);return}if(selection||nav!=="orders"){setOrderEntry(x=>x+1);setJump(selection);setNav("orders")}};
-  const approvals=(id?:import("./lib/inbox").ApprovalFocus)=>{setFocusId(id);void refreshPending(true);setNav("approvals")};
+  const approvals = (id?: import("./lib/inbox").ApprovalFocus, job?: string) => {
+    const row = pendingApprovals.find(a => a.interrupt_id === id)?.payload.desktop_excel_row;
+    const batch = row && typeof row === "object" && "batch" in row && row.batch;
+    returnExcel(job || (typeof batch === "string" ? batch : ""));
+    setFocusId(id);
+    void refreshPending(true);
+    setNav("approvals");
+  };
   const navigate=(to:NavSection)=>{if(to==="approvals")approvals();else setNav(to)};
   const [auditBundles, setAuditBundles] = useState<AuditBundleItem[]>([]);
   const [auditValid, setAuditValid] = useState(false);
@@ -133,7 +161,7 @@ export default function App() {
     setRunFailure(null);
     setOverview(null);
     setRuns([]);
-    setLedger(null);
+
     setSkillVersion("");
   }, [selectedKind, selectedProfileId]);
 
@@ -195,6 +223,7 @@ export default function App() {
       setTotalToolsCount((web.mcp_tools?.length ?? 0) + (desktop.mcp_tools?.length ?? 0));
       setGatewayToolsCount(web.registered_server_tools?.length ?? 0);
       setCatalogState("ready");
+      return web.profiles || [];
     } catch {
       setCatalogState("error");
     }
@@ -231,11 +260,17 @@ export default function App() {
     });
     void update(api.getBenchmarks(), setBenchmarks);
     void update(api.getEcosystemTelemetry(), setEcosystem);
-    const ledgerRead=id&&kind==="web"?update(api.getLiveLedger(id),setLedger,"ledger"):undefined;
     if (id && kind === "web") {
-      void update(api.getCurrentSkill(id), r => { if (r.skill?.version) setSkillVersion(r.skill.version); });
+      void catalog.then(profiles => {
+        if (!current() || !profiles) return;
+        if (!profiles.some(profile => profile.profile_id === id)) {
+          setSkillVersion("");
+          return;
+        }
+        return update(api.getCurrentSkill(id), r => { if (r.skill?.version) setSkillVersion(r.skill.version); });
+      });
     }
-    await Promise.all([catalog, history, approvals,overviewRead,ledgerRead]);
+    await Promise.all([catalog, history, approvals,overviewRead]);
   }, [loadCatalog,refreshPending]);
 
   const connectWs = useCallback(() => {
@@ -345,6 +380,10 @@ export default function App() {
     void healthRequest().then(async h => {
       if (!active) return;
       setHealth(h);
+      if (h.console_scope === "binding") changeNav("workspace");
+      if (h.console_scope === "nocode" && location.hash !== "#nocode") location.hash = "#nocode";
+      if (h.console_scope && ["order-plans","transfer","teaching"].includes(h.console_scope)) changeNav("plans");
+      if (h.console_scope === "orders") changeNav("orders");
       localDesktopRef.current = !!h.local_desktop_mode;
       if (!h.local_desktop_mode && !h.public_demo_mode && h.auth_required) {
         if (!api.getApiKey()) { setAuthModalOpen(true); return; }
@@ -362,19 +401,19 @@ export default function App() {
 
   useEffect(() => {
     if (authVerified) {
-      connectWs();
+      if (scope !== "nocode") connectWs();
       void refreshAll();
     }
   }, [authVerified, targetKey, connectWs, refreshAll]);
 
   useEffect(()=>{
-    if(!authVerified)return;
+    if(!authVerified || scope==="nocode")return;
     const timer=window.setInterval(()=>{if(!document.hidden && !wsRef.current)connectWs()},6000);
     return ()=>{clearInterval(timer);const ws=wsRef.current;wsRef.current=null;ws?.close()};
   },[authVerified,connectWs]);
 
   useEffect(()=>{
-    if(nav!=="settings") setOpenDeveloper(false);
+    if(nav!=="settings") {setOpenDeveloper(false);choosePane(0);}
     if(authVerified&&nav==="insights")void refreshAll();
     document.getElementById("office-main")?.scrollTo(0,0);
   },[nav,authVerified,refreshAll]);
@@ -402,8 +441,8 @@ export default function App() {
 
   const localDesktopMode = Boolean(health?.local_desktop_mode || settingsPayload?.local_desktop_mode);
   const developerMode = Boolean(settingsPayload?.settings?.developer_mode ?? false);
-  const pilotOpen=pilotEnabled(hash,settingsPayload?.settings?.developer_mode===true,authVerified,health?.public_demo_mode);
-  const noCodeOpen=noCodeEnabled(hash,authVerified,health?.public_demo_mode);
+  const pilotOpen=scope==="main" && pilotEnabled(hash,settingsPayload?.settings?.developer_mode===true,authVerified,health?.public_demo_mode);
+  const noCodeOpen=["main","nocode"].includes(scope) && noCodeEnabled(scope==="nocode"?"#nocode":hash,authVerified,health?.public_demo_mode);
   const browserMode =
     settingsPayload?.settings?.browser_mode || health?.browser_mode || "visible_persistent";
   const browserChannel = settingsPayload?.settings?.browser_channel || "";
@@ -413,27 +452,36 @@ export default function App() {
   const shortcuts=[
     ...webProfiles.filter(p=>!p.is_builtin_demo).map(p=>({kind:"web" as const,id:p.profile_id,name:p.display_name})),
     ...desktopProfiles.map(p=>({kind:"desktop" as const,id:p.profile_id,name:p.display_name})),
-    ...webProfiles.filter(p=>p.profile_id==="legacy-expense-portal").map(p=>({kind:"web" as const,id:p.profile_id,name:tr(lang,"报销门户","Expense portal")}))
   ];
 
   return (
     <>
-     <OfficeShell lang={lang} nav={noCodeOpen?"apps":nav} go={navigate} setLang={setLang} add={setOnboardingKind}
+     <OfficeShell scope={scope} activity={activity} openExcel={openExcel} excelEnabled={excelEnabled}
+      plansEnabled={health?.plans_enabled !== false} lang={lang} nav={noCodeOpen?"apps":nav} go={navigate} setLang={setLang} add={setOnboardingKind}
       help={()=>setTutorialOpen(true)} auth={()=>setAuthModalOpen(true)} dev={developerMode}
       local={localDesktopMode} connected={wsConnected} authorized={authVerified} apps={shortcuts}
       open={openTargetInWorkspace} orders={openOrders} approve={approvals} batch={inbox.batch} recent={inbox.recent}
-      queueCount={inbox.items.length} approvals={pendingApprovals} approvalState={inbox.state}
+      queueCount={inbox.items.length + activity.jobs.filter(needsAction).length} approvals={pendingApprovals} approvalState={inbox.state}
       batchState={inbox.batchState} version={__BEEBRIDGE_RELEASE__}>
       {!authVerified ? <div className="of-wait" role="status">{catalogState==="error"?
         <button onClick={()=>location.reload()}>{tr(lang,"无法连接服务，点击重试","Service unavailable. Retry")}</button>:tr(lang,"正在连接控制台…","Connecting to console…")}</div>:
-        noCodeOpen ? <NoCode lang={lang} close={()=>setNav("apps")}/> : pilotOpen ? <BusinessPilot lang={lang}/> : <>
-          {nav==="inbox"&&<OfficeInbox lang={lang} dev={developerMode} items={inbox.items} batch={inbox.batch}
+        noCodeOpen ? <NoCode lang={lang} close={scope==="main"?()=>setNav("apps"):undefined}/> : pilotOpen ? <BusinessPilot lang={lang}/> : <>
+          {nav==="excel" && excelEnabled && (
+            <DesktopExcel key={excelEntry.serial} lang={lang} entry={excelEntry}
+              preferred={selectedKind==="desktop" ? selectedProfileId : ""}
+              connect={()=>setOnboardingKind("desktop")} approve={approvals}
+              draft={draftExcel} connected={connectedExcel}
+              updateActivity={activity.refresh} refreshApprovals={refreshPending}/>
+          )}
+          {nav==="inbox"&&<Inbox lang={lang} scope={scope} openExcel={openExcel} activity={activity}
+           catalogState={catalogState} apps={shortcuts} open={openTargetInWorkspace} settings={showPreferences}
+           settingsData={settingsPayload} limit={highAmountThreshold} go={navigate} dev={developerMode} items={inbox.items} batch={inbox.batch}
            recent={inbox.recent} approvals={pendingApprovals} reviews={inbox.reviews} read={inbox.state}
            batchRead={inbox.batchState} chooseBatch={id=>void inbox.reload(id)} retry={()=>{void refreshPending(true);void inbox.reload()}}
            orders={openOrders} approve={approvals} add={setOnboardingKind} help={()=>setTutorialOpen(true)}/>}
-          {nav==="orders"&&allowOrders&&<OrderBatchView key={orderEntry} lang={lang} onClose={()=>setNav("workspace")} onOpenApprovals={approvals}
+          {nav==="orders"&&allowOrders&&<OrderBatchView key={orderEntry} lang={lang} openExcel={openExcel} restricted={scope!=="main"} onClose={()=>setNav(scope==="main"?"workspace":"inbox")} onOpenApprovals={approvals}
            initialSelection={jump} onBatchChange={inbox.received} compact={compact} onCompactChange={changeDensity}/>}
-          {nav==="plans"&&<PlanSteps lang={lang} dev={developerMode} onDirty={setPlanDirty}
+          {nav==="plans" && health?.plans_enabled!==false && <PlanSteps scope={scope} lang={lang} dev={developerMode} onDirty={setPlanDirty}
            settings={()=>{setOpenDeveloper(true);setNav("settings")}} apps={()=>setNav("apps")}
            batch={(batchId,b)=>{if(b)inbox.received(b);openOrders({batchId})}}
            approvals={()=>approvals()} refresh={()=>void refreshAll()}/>}
@@ -476,7 +524,7 @@ export default function App() {
               webProfiles={webProfiles}
               desktopProfiles={desktopProfiles}
               overview={overview}
-              ledger={ledger}
+              openExcel={openExcel} bindingOnly={scope==="binding"}
               runs={runs}
               liveProdB64={liveProdB64}
               liveTwinB64={liveTwinB64}
@@ -502,15 +550,21 @@ export default function App() {
             />
           )}
 
+          {nav==="approvals" && openExcel && fromExcel &&
+            <div className="dx-to-excel">
+              <button className="of-link" type="button" onClick={()=>openExcel({job:fromExcel})}>
+                {tr(lang,"← 返回 Excel 填报批次","← Back to Excel batch")}
+              </button>
+            </div>}
           {nav === "approvals" && (
-            <ApprovalsView key={JSON.stringify(focusId)} read={inbox.state} reviews={inbox.reviews} focusId={focusId} openOrder={openOrders}
+            <ApprovalsView openExcel={openExcel} key={JSON.stringify(focusId)} read={inbox.state} reviews={inbox.reviews} focusId={focusId} openOrder={openOrders}
               lang={lang}
               pending={pendingApprovals}
               publicDemoMode={Boolean(health?.public_demo_mode)}
               localDesktopMode={localDesktopMode}
               developerMode={developerMode}
               highAmountThreshold={highAmountThreshold}
-              onRefresh={async()=>{await Promise.all([refreshAll(),inbox.reload(undefined,true)])}}
+              onRefresh={async()=>{await Promise.all([refreshAll(),inbox.reload(undefined,true),activity.refresh()])}}
             />
           )}
 
@@ -527,7 +581,7 @@ export default function App() {
           )}
 
           {nav === "settings" && (
-            <SettingsView openDeveloper={openDeveloper} compact={compact} setCompact={changeDensity} setLang={setLang}
+            <SettingsView initialPane={settingsPane} openDeveloper={openDeveloper} compact={compact} setCompact={changeDensity} setLang={setLang}
               lang={lang}
               settingsPayload={settingsPayload}
               onSettingsUpdated={(payload) => setSettingsPayload(payload)}
@@ -576,7 +630,7 @@ export default function App() {
 
       {/* Onboarding Dual-Track Wizard Modal */}
       {authVerified && onboardingKind && (
-        <OnboardingModal
+        <OnboardingModal returnToExcel={nav==="excel"}
           lang={lang}
           developerMode={developerMode}
           initialKind={onboardingKind}
@@ -584,7 +638,11 @@ export default function App() {
           onCompleted={async (k, pid) => {
             setOnboardingKind(null);
             await refreshAll();
-            openTargetInWorkspace(k, pid);
+            if (nav==="excel" && k==="desktop") {
+              setSelectedKind(k);
+              setSelectedProfileId(pid);
+              attachExcel({profile:pid});
+            } else openTargetInWorkspace(k, pid);
           }}
         />
       )}
@@ -595,12 +653,6 @@ export default function App() {
         open={authVerified && tutorialOpen}
         faultsKnown={!!overview&&!sourceErrors.includes("overview")} activeFaults={overview?.active_faults || []}
         onClose={() => setTutorialOpen(false)}
-        onJumpToWorkspace={openTargetInWorkspace}
-        onLocalScreenshots={(profileId, p, tw) => {
-          if (!sameTarget(target.current.kind, target.current.id, { app_type: "web", profile_id: profileId })) return;
-          if (p) setLiveProdB64(p);
-          if (tw) setLiveTwinB64(tw);
-        }}
         onRefresh={refreshAll}
       />
 

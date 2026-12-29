@@ -200,12 +200,26 @@ async def test_direct_and_approved_run_both_report_block_once(agent, monkeypatch
     monkeypatch.setattr(api, "CHECKPOINTER", PersistentInterruptCheckpointer(tmp_path / "cp.json", redis_url=""))
     monkeypatch.setattr(route, "DesktopAutoAgent", lambda **kwargs: agent)
     monkeypatch.setattr(desktop, "DesktopAutoAgent", lambda **kwargs: agent)
+    # Missing fields are rejected before asking for approval. For the continuation
+    # case expose a valid, high-value field, then fail the post-approval readback.
+    if resume:
+        inspect = agent.backend.inspect_controls
+
+        def amount_form(hwnd):
+            controls = inspect(hwnd)
+            controls[0].text = "金额"
+            return controls
+
+        monkeypatch.setattr(agent.backend, "inspect_controls", amount_form)
+        agent.backend.vendor = "10.00"
     result = await route.auto_run_desktop_app_api(route.DesktopAutoRunRequest(
         profile_id="demo", title_regex="Demo", goal="Save",
-        params={"Missing Panel": "TEMP888", **({"amount": 60000} if resume else {})},
+        params={"金额": "60000"} if resume else {"Missing Panel": "TEMP888"},
     ))
     if resume:
         assert result["status"] == "PENDING_APPROVAL"
+        assert not agent.backend.saved and agent.backend.vendor == "10.00"
+        agent.backend.read_only = True
         resumed = await approvals.resume_approval(
             result["interrupt_id"], api.ResumeRequest(decision="APPROVE"), approver_role="approver",
         )

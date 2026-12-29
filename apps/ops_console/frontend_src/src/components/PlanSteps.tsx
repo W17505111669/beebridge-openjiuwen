@@ -9,6 +9,7 @@ import {PlanLibrary} from "./PlanLibrary";
 import "./planSteps.css";
 
 type Props = {
+  scope?: import("../types").ConsoleScope;
   lang:Lang; dev:boolean; settings:()=>void; apps:()=>void;
   onDirty:(dirty:boolean)=>void;
   batch:(id:string,received?:OrderBatch)=>void; approvals:()=>void; refresh:()=>void;
@@ -34,12 +35,18 @@ export function PlanSteps(props:Props) {
   useEffect(()=>{
     let active=true;
     Promise.all([api.planCatalog(),api.plans()]).then(([catalog,{items}])=>{
+      const template = props.scope === "order-plans" ? "orders" :
+        props.scope === "teaching" || props.scope === "transfer" ? "shipping" : undefined;
+      if (template) {
+        catalog = {...catalog,templates:catalog.templates.filter(f=>f.template===template)};
+        if (Array.isArray(items)) items=items.filter(r=>latest(r)?.flow.template===template);
+      }
       if (!catalog.templates.length || !Array.isArray(items) || items.some(r=>!latest(r) || r.published>0 && !published(r)))
         throw new Error("Incomplete workflows");
       if (active) setSource({catalog,records:items});
     }).catch(e=>{if(active)setError(e)});
     return ()=>{active=false};
-  },[reload]);
+  },[reload,props.scope]);
   function reset() {
     if (dirty && !window.confirm(t("刷新将丢弃未保存的修改，继续吗？","Discard unsaved edits and refresh?"))) return;
     setError(undefined);setSource(undefined);setDirty(false);setReload(r=>r+1);
@@ -64,7 +71,7 @@ export function PlanSteps(props:Props) {
     : !source ? <p className="pl-empty" role="status">{t("正在读取流程…","Loading workflows…")}</p>
     : <>
       {dev && <div className="pl-editor" hidden={!editing}>
-        <PlanEditor {...source} lang={lang} apps={props.apps} updated={changed} lock={setBusy} markDirty={setDirty}/>
+        <PlanEditor {...source} scope={props.scope} lang={lang} apps={props.apps} updated={changed} lock={setBusy} markDirty={setDirty}/>
       </div>}
       {!editing && <PlanLibrary {...props} {...source} selected={selected} select={setSelected}
         edit={()=>setLibrary(false)} lock={setBusy}/>}

@@ -18,8 +18,9 @@ import {
 } from "lucide-react";
 import { ApiError, api } from "../lib/api";
 import { diagnosticText } from "../lib/desktopDiagnostic";
-import { accessSummary, currentWindow, discoveryTarget, selectableWindow, windowIdentity, type DesktopAccess } from "../lib/desktop";
+import { layoutFeedback, accessSummary, currentWindow, discoveryTarget, selectableWindow, windowIdentity, type DesktopAccess } from "../lib/desktop";
 import { ControlBindingLauncher } from "./ControlBindingView";
+import { VisualInputPicker } from "./VisualInputPicker";
 import { tr } from "../lib/i18n";
 import { nativePostNotice } from "../lib/draft";
 import type {
@@ -38,6 +39,7 @@ const controlTypeLabels: Record<string,string> = {
 };
 
 interface OnboardingModalProps {
+  returnToExcel?: boolean;
   lang: Lang;
   developerMode?: boolean;
   initialKind: AppKind;
@@ -47,6 +49,12 @@ interface OnboardingModalProps {
 
 const AiEnhancementBadge: React.FC<{ lang: Lang; meta?: AiEnhancementMeta }> = ({ lang, meta }) => {
   if (!meta) return null;
+  if (meta.vlm_status) {
+    return <div data-testid="desktop-layout-status" role="status"
+      className="rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs text-indigo-800">
+      {layoutFeedback(meta,lang)}
+    </div>;
+  }
   if (meta.enhanced) {
     const model = meta.model_name || "VLM";
     const renamed = meta.renamed_count ?? "—";
@@ -86,7 +94,7 @@ const AiEnhancementBadge: React.FC<{ lang: Lang; meta?: AiEnhancementMeta }> = (
 export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   lang,
   developerMode = false,
-  initialKind,
+  initialKind, returnToExcel,
   onClose,
   onCompleted,
 }) => {
@@ -98,7 +106,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
 
   // ---------------- WEB STATE ----------------
   const [webStep, setWebStep] = useState<1 | 2 | 3>(1);
-  const [webUrl, setWebUrl] = useState("http://127.0.0.1:8104/expense/submit.html");
+  const [webUrl, setWebUrl] = useState("");
   const [webDisplayName, setWebDisplayName] = useState("");
   const [webPurpose, setWebPurpose] = useState("custom_form_entry");
   const [webNeedsLogin, setWebNeedsLogin] = useState(false);
@@ -125,6 +133,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const [deskProfileId, setDeskProfileId] = useState("");
   const [deskScanning, setDeskScanning] = useState(false);
   const [deskSaving, setDeskSaving] = useState(false);
+  const [addingVisual, setAddingVisual] = useState(false);
+  const [pendingVisual, setPendingVisual] = useState(false);
   const [deskError, setDeskError] = useState("");
   const [deskDraft, setDeskDraft] = useState<DesktopAppProfile | null>(null);
   const [access, setAccess] = useState<DesktopAccess>();
@@ -335,6 +345,11 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
       if (candidate?.entry_path?.includes("?") &&
           !window.confirm(tr(lang, "请确认此入口只含固定业务参数", "Confirm this address has only fixed business parameters") + "\n" + candidate.entry_path)) return;
       if (!webJsonMode && webDraft) {
+        if (webDraft.reconcile_mode === "ui_table" && (!webDraft.list_path?.trim() ||
+            !webDraft.list_columns || webDraft.list_columns.length<6 || webDraft.list_columns.some(c=>!c.trim()))) {
+          setWebError(tr(lang,"请核对台账路径和至少六个有效列名。","Check the ledger path and at least six column names."));
+          return;
+        }
         const key = webDraft.amount_field_key;
         if (webDraft.custom_fields.length && (key == null || (key !== "" &&
             !webDraft.custom_fields.some(f => f.key === key && ["number", "text"].includes(f.field_type))))) {
@@ -438,7 +453,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
 
   return (
     <dialog className="of-wizard of-sub" ref={modal} aria-modal="true" aria-labelledby="wizard-name"
-      onCancel={e=>{e.preventDefault();if(lightbox)setLightbox(null);else if(!webSaving&&!deskSaving)onClose()}}>
+      onCancel={e=>{e.preventDefault();if(lightbox)setLightbox(null);else if(!webSaving&&!deskSaving&&!addingVisual)onClose()}}>
       <div className="flex h-full min-h-0 flex-col">
         {/* Modal Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
@@ -469,7 +484,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
           </div>
           <button
             type="button"
-            aria-label={tr(lang,"关闭","Close")} disabled={webSaving||deskSaving} onClick={onClose}
+            aria-label={tr(lang,"关闭","Close")} disabled={webSaving||deskSaving||addingVisual} onClick={onClose}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
           >
             <X className="h-5 w-5" />
@@ -481,7 +496,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
           <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5">
             <button
               type="button"
-              onClick={() => setKind("web")}
+              disabled={addingVisual} onClick={() => setKind("web")}
               className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-medium transition ${
                 kind === "web"
                   ? "bg-white text-slate-900 shadow-xs"
@@ -552,7 +567,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                         required
                         value={webUrl}
                         onChange={(e) => setWebUrl(e.target.value)}
-                        placeholder="http://127.0.0.1:8104/expense/submit.html"
+                        placeholder="https://example.com/forms/new"
                         className="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 font-mono text-sm focus:border-amber-500 focus:outline-none"
                       />
                     </div>
@@ -576,7 +591,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                         type="text"
                         value={webListPath}
                         onChange={(e) => setWebListPath(e.target.value)}
-                        placeholder="/expense/ledger.html"
+                        placeholder="/records"
                         className="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-2 font-mono text-sm focus:border-amber-500 focus:outline-none"
                       />
                     </div>
@@ -827,6 +842,23 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                                 .map(f => <option key={f.key} value={f.key}>{f.label} ({f.key})</option>)}
                             </select>
                           </label>
+                        )}
+                        {webDraft.reconcile_mode === "ui_table" && (
+                          <div className="col-span-full space-y-2">
+                            <p className="text-xs text-slate-600">{tr(lang,
+                              "前六列依次为记录 ID、单号、主体、金额、辅助标识、状态。核对目标页实际表头，台账必须能证明列表完整。",
+                              "The first six columns are ID, reference, entity, amount, secondary ID and status. Verify the complete ledger.")}</p>
+                            {([["list_path","台账路径","Ledger path"],
+                              ["list_table_id","台账表格 ID（无 ID 可留空）","Ledger table ID (optional)"],
+                              ["list_columns","表头（按页面顺序，逗号分隔）","Column names in order, comma separated"]] as const)
+                              .map(([key,zh,en])=><label key={key} className="block text-xs">
+                                {tr(lang,zh,en)}
+                                <input className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-2 text-sm"
+                                  value={key==="list_columns" ? (webDraft[key]??[]).join(",") : webDraft[key]??""}
+                                  onChange={e=>setWebDraft({...webDraft,[key]:key==="list_columns" ?
+                                    e.target.value.split(/[,，]/).map(c=>c.trim()) : e.target.value})} />
+                              </label>)}
+                          </div>
                         )}
                         {webDraft.reconcile_mode === "receipt_text" && (
                           <label className="text-[11px] font-medium text-slate-600">
@@ -1257,7 +1289,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     {selectedWindow.title} · {selectedWindow.process_name} · {windowIdentity(selectedWindow)}
                   </p>}
                   {access && <p className="text-xs text-slate-700">{accessSummary(access,lang)}</p>}
-                  {deskDraft.ai_enhancement?.enhanced && <AiEnhancementBadge lang={lang} meta={deskDraft.ai_enhancement} />}
+                  {(deskDraft.ai_enhancement?.vlm_status || deskDraft.ai_enhancement?.enhanced) && <AiEnhancementBadge lang={lang} meta={deskDraft.ai_enhancement} />}
                   {(deskDraft.disabled_controls_skipped ?? 0) > 0 && (
                     <div
                       data-testid="disabled-controls-banner"
@@ -1278,7 +1310,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-xs font-semibold text-slate-700">
-                            {tr(lang, "实时窗口画面（0 真实点击）", "Frozen Window Capture (0 Actions)")}
+                            {tr(lang, "识别时的窗口画面", "Window at discovery")}
                           </span>
                           {deskCaptureBadge && (
                             <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-700 ring-1 ring-slate-200">
@@ -1294,7 +1326,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                               deskViewMode === "som" ? "bg-white font-medium shadow-xs" : "text-slate-600"
                             }`}
                           >
-                            SoM 红框
+                            {tr(lang,"区域标注","Regions")}
                           </button>
                           <button
                             type="button"
@@ -1339,6 +1371,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                           <div>
                             <label className="text-[11px] font-medium text-slate-500">Profile ID</label>
                             <input
+                              disabled={addingVisual || deskDraft.controls.some(c=>c.class_name==="CUA:VisualEdit")}
                               value={deskDraft.profile_id}
                               onChange={(e) =>
                                 setDeskDraft({ ...deskDraft, profile_id: e.target.value })
@@ -1352,6 +1385,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                             {tr(lang, "软件显示名称", "Display Name")}
                           </label>
                           <input
+                            disabled={addingVisual}
                             value={deskDraft.display_name}
                             onChange={(e) =>
                               setDeskDraft({ ...deskDraft, display_name: e.target.value })
@@ -1415,9 +1449,15 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     </div>
                   </div>
 
+                  <VisualInputPicker key={deskDraft.ai_enhancement?.scan_id} profile={deskDraft}
+                    lang={lang} disabled={deskSaving || addingVisual} onBusy={setAddingVisual}
+                    onAdded={p=>setDeskDraft(p)} onPending={setPendingVisual}/>
+                  {pendingVisual && <p className="text-xs text-amber-700">{tr(lang,
+                    "请先为勾选区域命名并点“添加文字框”，或取消勾选后保存。","Name and add the selected fields or clear the selections before saving.")}</p>}
                   <div className="of-wizard-actions flex items-center justify-between pt-2">
                     <button
                       type="button"
+                      disabled={addingVisual}
                       onClick={() => setDeskStep(1)}
                       className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >
@@ -1425,7 +1465,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     </button>
                     <button
                       type="button"
-                      disabled={deskSaving}
+                      disabled={deskSaving||addingVisual||pendingVisual}
                       onClick={handleDesktopSave}
                       className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
                     >
@@ -1498,7 +1538,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     >
                       {developerMode
                         ? tr(lang, "立即前往工作台操控", "Control in Workspace")
-                        : tr(lang, "打开操作台开始操控", "Open & Control App")}
+                        : returnToExcel ? tr(lang,"返回 Excel 核对映射","Back to Excel mapping") : tr(lang, "打开操作台开始操控", "Open & Control App")}
                     </button>
                   </div>
                 </div>

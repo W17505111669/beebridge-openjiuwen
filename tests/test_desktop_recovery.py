@@ -170,19 +170,20 @@ async def test_blank_reference_reused_by_precheck_and_execution(agent,monkeypatc
     assert first.business_id.startswith("AUTO-") and first.status=="DRY_RUN"
     assert (await call("AAA")).business_id!=first.business_id
     assert (await call("new",business_ref="manual")).business_id=="manual"
-    assert (await call("new",business_ref=" ")).status=="INPUT_UNVERIFIED"
+    assert (await call("new",business_ref=" ")).business_id==first.business_id
     assert agent.backend.vendor==""
     assert (await call("new",False)).business_id==first.business_id
 
 
-async def test_bad_form_or_reference_is_caught_before_execution(agent):
+async def test_draft_preview_does_not_reserve_or_reject_for_hidden_business_reference(agent):
     agent.standalone_steps=True
     for params in ({"Vendor":"new","business_ref":"mismatch"},{"Wrong":"X"}):
         result=await agent.auto_run(profile_id="demo",title_regex="Demo",goal="",params=params,dry_run_dialog_cancel=True)
-        assert result.status=="INPUT_UNVERIFIED" and not agent.backend.saved and agent.backend.vendor=="old"
+        assert result.status=="DRY_RUN" and not agent.backend.saved and agent.backend.vendor=="old"
+        assert result.suggestions == (["Wrong"] if "Wrong" in params else [])
 
 
-async def test_no_register_only_ends_verified_fill_and_an_unrelated_blank_form_can_continue(agent,monkeypatch):
+async def test_drafts_reuse_a_filled_form_and_do_not_reserve_business_ids(agent,monkeypatch):
     from packages.openjiuwen_legacy_mcp.schemas import DesktopAppProfile
     profile=DesktopAppProfile(profile_id="demo",display_name="Demo",window_title_regex="Demo")
     monkeypatch.setattr(desktop_session,"registered_profile",lambda *_:profile)
@@ -196,9 +197,9 @@ async def test_no_register_only_ends_verified_fill_and_an_unrelated_blank_form_c
     first=await run("Blue","1")
     assert first.status=="FILLED_ONLY" and not first.review_action_id and not first.save_attempted
     assert agent.backend.vendor=="Blue" and not agent.backend.saved
-    assert (await run("Red","2")).status=="REVIEW_REQUIRED"
-    agent.backend.vendor=""
-    assert (await run("Blue","different-ref")).status=="REVIEW_REQUIRED"
+    second=await run("Red","1")
+    assert second.status=="FILLED_ONLY" and second.action_id!=first.action_id
+    assert (await run("Blue","different-ref")).status=="FILLED_ONLY"
     assert (await run("Red","2")).status=="FILLED_ONLY"
     assert agent.backend.vendor=="Red" and not agent.backend.saved
 

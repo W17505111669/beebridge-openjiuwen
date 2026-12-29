@@ -90,7 +90,7 @@ export function PlanCanvas({lang,flow,catalog,selected,select,edit,busy,changeTe
       </select>
     </label>
     {!targets.length && <div>
-      <small>{orders?t("可先编辑草稿。请在开发副本运行 tests/manual/Start-D14-Practice.cmd，进入隔离订单练习。","Drafts are available. In the development copy, run tests/manual/Start-D14-Practice.cmd for isolated order practice."):
+      <small>{orders?t("可先编辑草稿。请在含 tests 目录的应用根目录运行 tests/manual/Start-D14-Practice.cmd，进入隔离订单练习。","Drafts are available. In the application root, run tests/manual/Start-D14-Practice.cmd for isolated order practice."):
         t("没有兼容目标，仍可编辑草稿。","No compatible targets. You can still edit a draft.")}</small>
       {!orders&&<button className="pl-link" onClick={apps}><Monitor/>{t("应用目录","Applications")}<SquareArrowOutUpRight/></button>}
     </div>}
@@ -98,8 +98,8 @@ export function PlanCanvas({lang,flow,catalog,selected,select,edit,busy,changeTe
     {flow.template==="shipping" && <small style={{overflowWrap:"anywhere"}}>{targets.some(a=>a.id==="dispatch-lab")
       ? t("跨软件填报请选择 dispatch-lab。发布后，从已发布流程选择来源。映射名称也用作 Excel 列标题。",
           "For transfers, select dispatch-lab, publish and choose a source in Published. Field labels also define the Excel headers.")
-      : t("跨软件填报练习请在开发副本运行 tests/manual/Start-D16-Practice.cmd。",
-          "For transfer practice, run tests/manual/Start-D16-Practice.cmd in the development copy.")}</small>}
+      : t("跨软件填报练习请在应用根目录运行 tests/manual/Start-D16-Practice.cmd。",
+          "For transfer practice, run tests/manual/Start-D16-Practice.cmd in the application root.")}</small>}
     <div className="pl-divider">
       <h3>{t("添加步骤","Insert step")}</h3>
       <small>{t("插入选中步骤之后","Insert after selection")}</small>

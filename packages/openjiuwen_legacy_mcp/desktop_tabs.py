@@ -230,6 +230,53 @@ def _tree(user, hwnd, *, toolbar_request=None):
     return root, visible[0], groups
 
 
+def passive_tab_headers(backend, hwnd, controls, *, navigation_from="") -> set[str]:
+    """Recognize read-only UIA mirrors of a verified native tab strip.
+
+    A tab caption may have no AutomationId. It stays in the frozen observation
+    and never becomes an editable field or a clickable target.
+    """
+    headers = [n for n in controls if n.class_name == "UIA:TabItem"]
+    roots = [n for n in controls if _is_tab(n.class_name)]
+    if not headers or len(roots) != 1:
+        return set()
+    root = roots[0]
+    if not root.native_id or not root.visible or not root.enabled:
+        return set()
+    unknown = [n for n in headers if n.evidence_role == "unverified"]
+    if not unknown:
+        return set()
+    try:
+        observed = read_pages(backend, hwnd)
+    except (ValueError, OSError):
+        return set()
+    if not observed:
+        return set()
+    page, pages, count = observed
+    names = {n.text for n in headers}
+    if (page not in pages or not count == len(headers) == len(names)
+            or not all(name.strip() for name in names) or not names.issuperset(pages)):
+        return set()
+    # A native page may be created on its first visit. Its header is passive
+    # only while moving from the observed page. Saving still requires every page.
+    if count != len(pages) and (not navigation_from or navigation_from != page):
+        return set()
+    x, y, w, h = root.screen_bbox
+    boxes = []
+    for n in headers:
+        left, top, width, height = n.screen_bbox
+        if (not n.visible or not n.enabled or n.parent_id != "uia:" + root.native_id
+                or width <= 0 or height <= 0 or left < x or top < y
+                or left + width > x + w or top + height > y + h):
+            return set()
+        if any(left < right and top < bottom and left + width > l and top + height > t
+               for l, t, right, bottom in boxes):
+            return set()
+        boxes.append((left, top, left + width, top + height))
+    return {n.control_id for n in unknown if not n.native_id and n.read_only
+            and n.control_id.startswith("uia:unbound:")}
+
+
 def current_page(hwnd: int) -> str:
     """Return an empty name when a transition cannot be verified."""
     if sys.platform != "win32":

@@ -370,6 +370,7 @@ async def _post_vlm_json(
     image_b64: str,
     *,
     timeout_s: float = 15.0,
+    capture=None,
 ) -> Dict[str, Any]:
     content: List[Dict[str, Any]] = [{"type": "text", "text": user_text}]
     clean_img = _strip_data_uri_prefix(image_b64)
@@ -415,6 +416,10 @@ async def _post_vlm_json(
         )
     else:
         raw_content = str(msg_content or "")
+    if capture is not None:
+        usage=data.get("usage") or {}
+        capture(raw_content,status="received",finish=finish_reason,
+                tokens=usage.get("total_tokens") if isinstance(usage,dict) else None)
     if finish_reason == "length":
         logger.debug("VLM response hit max_tokens (len=%d); attempting JSON salvage", len(raw_content))
     try:
@@ -704,6 +709,21 @@ async def enhance_desktop_profile_with_vlm(
         ensure_ascii=False,
     )
 
+    archive=None
+    capture=None
+    if runtime_dir:
+        import base64
+        from .desktop_scan_archive import ScanArchive
+        archive=ScanArchive(runtime_dir,profile.profile_id,"explicit")
+        for filename,encoded in (("original.png",raw_screenshot_b64),("annotated.png",som_screenshot_b64)):
+            try:
+                blob=base64.b64decode(_strip_data_uri_prefix(encoded),validate=True)
+                if blob.startswith(b"\x89PNG\r\n\x1a\n"):
+                    archive.file(filename,blob)
+            except (TypeError,ValueError):
+                continue
+        archive.update(controls_input=compact_controls)
+        capture=archive.call("explicit-vlm",config["model_name"])
     try:
         parsed = await _post_vlm_json(
             config,
@@ -711,8 +731,15 @@ async def enhance_desktop_profile_with_vlm(
             user_text,
             chosen_image,
             timeout_s=timeout_s,
+            **({"capture":capture} if capture else {}),
         )
+        if capture:
+            capture(status="ok")
+            archive.publish(status="complete",parsed=parsed)
     except Exception as exc:
+        if capture:
+            capture(status="failed")
+            archive.publish(status="failed")
         secrets_to_scrub = [config["api_key"]] if config.get("api_key") else ()
         safe_err = sanitize_text(str(exc), secrets_to_scrub)[:180]
         logger.warning("Desktop VLM discovery enhancement failed (%s); falling back to heuristics", safe_err)

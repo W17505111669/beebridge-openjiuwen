@@ -1,0 +1,76 @@
+{
+  "id": "packing",
+  "name": "逐行装箱",
+  "version": "2.0",
+  "key": "number",
+  "button": "保存单据",
+  "fields": [
+    {
+      "id": "number",
+      "label": "单号",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "owner",
+      "label": "经办人",
+      "type": "text",
+      "required": true
+    }
+  ],
+  "columns": [
+    {
+      "id": "sku",
+      "label": "物料编码",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "flag",
+      "label": "易碎",
+      "type": "check",
+      "required": false,
+      "value": "false"
+    },
+    {
+      "id": "count",
+      "label": "箱数",
+      "type": "int",
+      "required": true,
+      "min": "0",
+      "max": "99999"
+    },
+    {
+      "id": "pack",
+      "label": "包装",
+      "type": "select",
+      "required": true,
+      "options": [
+        "纸箱",
+        "木箱",
+        "周转箱"
+      ]
+    }
+  ],
+  "rows": [
+    {
+      "id": "A",
+      "values": {}
+    },
+    {
+      "id": "C",
+      "values": {}
+    },
+    {
+      "id": "B",
+      "values": {}
+    }
+  ],
+  "lockedValues": {
+    "owner": "吴默",
+    "A.sku": "0900",
+    "C.sku": "0008",
+    "B.sku": "9906",
+    "sku": "0900"
+  }
+}

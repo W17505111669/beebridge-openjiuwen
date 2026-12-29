@@ -4,7 +4,7 @@ import { ApiError } from "./api";
 import { diagnosticText } from "./desktopDiagnostic";
 
 const messages: Record<string, [string, string]> = {
-  UNSUPPORTED: ["尚未证实填写不会自动保存，或缺少独立查账方式。仅可标定。",
+  UNSUPPORTED: ["尚未证实填写不会自动保存，或缺少独立查账方式。仅可标定。可用 tests/manual/Start-D1-Practice.cmd 练习。",
     "Mapping only. Safe editing without auto-save and independent verification are both required."],
   UNMAPPED: ["有标签缺失或重名的控件。核实用途后重新检查。",
     "Some controls have missing or duplicate labels. Check their purpose and inspect again."],

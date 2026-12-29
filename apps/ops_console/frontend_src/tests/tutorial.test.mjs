@@ -25,63 +25,46 @@ test("opening Help shows a bilingual lesson navigator, separate from sandbox act
   }
 });
 
-const target = "legacy-expense-portal";
-const status = {
-  expense_portal: {available: true, auto_startable: true, url: "http://127.0.0.1:8104"},
-  dolibarr: {available: false, requires_docker: true, url: "http://127.0.0.1:8080"},
-};
-const callbacks = {onJumpToWorkspace: assert.fail, onLocalScreenshots: assert.fail};
-function browserDialogs(t, dialogs) {
-  globalThis.window = dialogs;
-  t.after(() => { delete globalThis.window; });
-}
-
-test("cancelled checks, starts, runs, fault changes and resets make no requests", async t => {
+test("unavailable tutorial actions and cancelled changes cannot make requests", async t => {
   const { executeTutorialTool } = await server.ssrLoadModule("/src/components/TutorialTools.tsx");
   t.mock.method(globalThis, "fetch", assert.fail);
-  browserDialogs(t, {confirm: () => false, prompt: () => "no"});
-  for (const action of ["check", "start", "A", "B", "C", "apply", "clear", "reset"]) {
-    const result = await executeTutorialTool({action, lang: "zh", target, status, faults: ["F01"]}, callbacks);
-    assert.equal(result, undefined);
+  globalThis.window = {confirm: () => true};
+  t.after(() => { delete globalThis.window; });
+  for (const action of ["reset", "start", "check", "A", "B", "C"]) {
+    assert.equal(await executeTutorialTool({action,lang:"en",faults:[]}), undefined);
+  }
+  window.confirm = () => false;
+  for (const action of ["apply","clear"]) {
+    assert.equal(await executeTutorialTool({action,lang:"zh",faults:["F01"]}), undefined);
   }
 });
 
-test("runs need a checked, available target and use the selected profile and returned evidence", async t => {
-  const { executeTutorialTool } = await server.ssrLoadModule("/src/components/TutorialTools.tsx");
+test("only explicitly confirmed changes reach the fault API", async t => {
+  const {executeTutorialTool} = await server.ssrLoadModule("/src/components/TutorialTools.tsx");
   const calls = [];
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    calls.push([url, init.method]);
-    return Response.json({status: "HOLD", idempotency_key: "EXP-B-123", screenshot_b64: "snap"});
+  t.mock.method(globalThis,"fetch",async (url,req) => {
+    calls.push([url,req.method]);
+    return Response.json({active_faults: url.endsWith("/set") ? ["F01"] : []});
   });
-  browserDialogs(t, {confirm: () => true});
-  const base = {action: "B", lang: "en", target, faults: []};
-  await assert.rejects(executeTutorialTool(base, callbacks));
-  await assert.rejects(executeTutorialTool({...base, status, target: "dolibarr-erp-sync"}, callbacks));
-  assert.deepEqual(calls, []);
-  const result = await executeTutorialTool({...base, status}, {
-    onJumpToWorkspace: (...args) => calls.push(args),
-    onLocalScreenshots: (...args) => calls.push(args),
-  });
-  assert.deepEqual(calls, [
-    ["web", target], ["/api/scenarios/B?profile_id=legacy-expense-portal", "POST"], [target, "snap", undefined],
-  ]);
-  assert.match(result.message, /HOLD/);
-  assert.match(result.message, /EXP-B-123/);
+  globalThis.window = {confirm: () => true};
+  t.after(() => { delete globalThis.window; });
+  for (const action of ["apply","clear"]) {
+    const res=await executeTutorialTool({action,lang:"en",faults:["F01"]});
+    assert.deepEqual(res.faults,action==="apply"?["F01"]:[]);
+  }
+  assert.deepEqual(calls,[["/api/chaos/set","POST"],["/api/chaos/reset","POST"]]);
 });
 
-test("reset requires typed confirmation and reports a partial cleanup", async t => {
-  const { executeTutorialTool } = await server.ssrLoadModule("/src/components/TutorialTools.tsx");
-  const fetch = t.mock.method(globalThis, "fetch", async () =>
-    Response.json({status: "partial_reset", warnings: ["expense_cleanup_skipped"]}));
-  let answer = "wrong";
-  browserDialogs(t, {confirm: () => true, prompt: () => answer});
-  const request = {action: "reset", lang: "en", target, status, faults: []};
-  assert.equal(await executeTutorialTool(request, callbacks), undefined);
-  assert.equal(fetch.mock.callCount(), 0);
-  answer = "RESET";
-  const result = await executeTutorialTool(request, callbacks);
-  assert.equal(fetch.mock.callCount(), 1);
-  assert.equal(fetch.mock.calls[0].arguments[0], "/api/demo/reset");
-  assert.equal(result.warning, true);
-  assert.match(result.message, /expense_cleanup_skipped/);
+test("both lesson catalogs have working links, icons and an Excel workflow", async () => {
+  const {guideLessons} = await import("../src/flash/tutorial-lessons.js");
+  const icons = await server.ssrLoadModule("/src/flash/icons.ts");
+  const zh = guideLessons("zh");
+  const ids = zh.map(x=>x.id);
+  assert.equal(ids.length,new Set(ids).size);
+  assert.deepEqual(guideLessons("en").map(x=>x.id),ids);
+  assert.ok(ids.includes("desktop-excel"));
+  for (const lesson of zh) {
+    assert.ok(icons[lesson.icon], lesson.icon);
+    for(const link of lesson.links || []) assert.ok(link==="tools" || ids.includes(link),link);
+  }
 });

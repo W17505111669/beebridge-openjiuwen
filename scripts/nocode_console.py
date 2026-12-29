@@ -126,6 +126,8 @@ def serve(desktop,session):
                 or (post and (headers.get(b"origin")!=("http://"+host).encode()
                               or not size.isdigit() or not 0<int(size)<2400000 or b"transfer-encoding" in headers))):
                 return await PlainTextResponse("Unavailable",403)(scope,receive,send)
+            if scope.get("path") == "/api/health":
+                scope = {**scope, "state": {**scope.get("state", {}), "plans_enabled": False, "console_scope": "nocode"}}
             await site(scope,receive,send)
 
         runner=uvicorn.Server(uvicorn.Config(boundary,host="127.0.0.1",log_level="warning",proxy_headers=False,

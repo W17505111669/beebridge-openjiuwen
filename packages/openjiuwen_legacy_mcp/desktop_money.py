@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from .amounts import APPROVAL_CEILING
+
 _ROW = re.compile(r"(?:第)?(\d+)行|row[\s_-]*(\d+)", re.I)
 _QTY = re.compile(r"(数量|件数|qty|quantity)$")
 _UNIT = re.compile(r"(单价|unitprice|unitcost|price)$")
@@ -81,6 +83,7 @@ def risk_reason(params: dict[str, Any], threshold: float) -> str | None:
     limit = amount(threshold)
     if limit is None or limit <= 0:
         return "审批阈值无效，请先核对设置。"
+    limit = min(limit, Decimal(APPROVAL_CEILING))
 
     fields = {key: _field(key) for key in params}
     quantities = {

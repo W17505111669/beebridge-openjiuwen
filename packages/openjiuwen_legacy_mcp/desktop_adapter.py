@@ -1396,26 +1396,47 @@ def inspect_controls_hybrid(
     be: DesktopBackend,
     hwnd: int,
     window_rect: Tuple[int, int, int, int],
+    *, discovery=None,
 ) -> Tuple[List[DesktopControlNode], int]:
     """Merge Win32 and UIA evidence once, then review exceptional field labels."""
     from .legacy_observation import review
-    nodes,added=_merge_desktop_controls(be,hwnd,window_rect)
+    nodes,added=_merge_desktop_controls(be,hwnd,window_rect,discovery=discovery)
     if isinstance(be,Win32DesktopBackend):
         review(be,hwnd,nodes)
     return nodes,added
 
 
-def _merge_desktop_controls(be,hwnd,window_rect):
-    """混合控件探测：先走纯 Win32，若交互控件不足 (<6) 且 UIA 可用则合并非重复 UIA 节点（IoU <= 0.75）。"""
-    from .desktop_combo import NativeComboEdit, SelectionCombo, collapse_native_edits
+def _merge_desktop_controls(be,hwnd,window_rect,*,discovery=None):
+    """Count the Win32 controls before any UIA additions or visual proposals."""
+    from .desktop_combo import collapse_native_edits
+    from .desktop_sparse import LIMIT
 
-    win32_nodes = be.inspect_controls(hwnd)
+    win32_nodes = collapse_native_edits(be, hwnd, be.inspect_controls(hwnd))
     interactive_classes = _DESKTOP_INPUT_CLASSES | _DESKTOP_BUTTON_CLASSES
-    interactive_count = sum(1 for n in win32_nodes if control_kind(n.class_name) in interactive_classes)
-    # Keep the native scan threshold, but validate UIA names against the same logical field.
-    win32_nodes = collapse_native_edits(be, hwnd, win32_nodes)
-    if not (isinstance(be, Win32DesktopBackend) and is_uia_available() and interactive_count < 6):
-        return win32_nodes, 0
+    count = sum(1 for n in win32_nodes if n.visible and n.enabled and not n.read_only
+                and n.evidence_role!="environment" and control_kind(n.class_name) in interactive_classes)
+    if not isinstance(be,Win32DesktopBackend):
+        return win32_nodes,0
+    if count>LIMIT:
+        if discovery is not None and not discovery.used:
+            discovery.native_only(count)
+        return win32_nodes,0
+
+    def read_uia():
+        if not is_uia_available():
+            return win32_nodes,0,"unavailable"
+        merged,added=_augment_uia(hwnd,window_rect,win32_nodes,discovery)
+        return merged,added,"ok"
+
+    if discovery is not None and not discovery.used:
+        return discovery.run(be,hwnd,window_rect,win32_nodes,count,read_uia)
+    # Safety scans can refresh the tree but never pay for a model call or capture an image.
+    merged,added,_=read_uia()
+    return merged,added
+
+
+def _augment_uia(hwnd,window_rect,win32_nodes,discovery=None):
+    from .desktop_combo import NativeComboEdit, SelectionCombo
 
     try:
         if any(n.class_name == "ToolbarWindow32" for n in win32_nodes):
@@ -1432,6 +1453,8 @@ def _merge_desktop_controls(be,hwnd,window_rect):
         from .desktop_diagnostics import control_failure_reason
         raise desktop_target.WindowRefused(control_failure_reason(exc), "控件读取失败。") from None
 
+    if discovery is not None:
+        discovery.uia_raw=list(uia_nodes)
     merged: List[DesktopControlNode] = list(win32_nodes)
     uia_added = 0
     for u_node in uia_nodes:
@@ -2052,11 +2075,12 @@ def inspect_desktop_window_to_profile(
     executable_name: str = "",
     backend: Optional[DesktopBackend] = None,
     ocr_words: Optional[List[Dict[str, Any]]] = None,
+    discovery=None,
 ) -> DesktopAppProfile:
     """扫描正在运行的 Windows 桌面窗口子控件与菜单树，自动配对邻近标签并生成 DesktopAppProfile。"""
     be = backend or Win32DesktopBackend()
     hwnd, win_title, win_rect = be.find_window(title_regex)
-    controls, uia_added = inspect_controls_hybrid(be, hwnd, win_rect)
+    controls, uia_added = inspect_controls_hybrid(be, hwnd, win_rect, discovery=discovery)
     from .legacy_observation import reject_startup
     reject_startup(win_title,controls)
     # OCR is a preview hint. It must never supply the name of a writable control.
@@ -2182,6 +2206,7 @@ def inspect_desktop_window_to_profile(
         menu_commands=menu_commands,
         submit_control_key=submit_key,
         disabled_controls_skipped=disabled_skipped,
+        ai_enhancement=dict(discovery.metadata) if discovery is not None else {},
         notes=(
             f"Auto-inspected {len(controls)} Win32/UIA controls ({uia_added} UIA, {disabled_skipped} disabled skipped) "
             f"& {len(menu_commands)} menu items with structural labels via beebridge desktop-init"
@@ -2210,6 +2235,7 @@ def capture_desktop_window_preview(
     *,
     profile_id: str = "desktop-preview",
     backend: Optional[DesktopBackend] = None,
+    discovery=None,
 ) -> Dict[str, Any]:
     """只读抓拍桌面窗口原图、SoM 标注图、控件列表与菜单命令树（0 真实点击）。"""
     from .control_snapshot import describe_controls
@@ -2222,10 +2248,21 @@ def capture_desktop_window_preview(
     else:
         lease = None
         hwnd, win_title, win_rect = be.find_window(title_regex)
-    controls, uia_added = inspect_controls_hybrid(be, hwnd, win_rect)
+    if lease and discovery is not None and discovery.nodes is not None:
+        discovery.check(be,hwnd,discovery.rect)
+        if discovery.rect!=win_rect:
+            raise desktop_target.WindowRefused("WINDOW_CHANGED","预览与控件识别窗口范围不一致。")
+        controls,uia_added=discovery.nodes,discovery.metadata["uia_added"]
+        png_bytes=discovery.frame
+    else:
+        controls, uia_added = inspect_controls_hybrid(be, hwnd, win_rect)
+        png_bytes=None
     if lease:
         lease.check()
-    png_bytes, captured_rect = be.capture_window_png(hwnd)
+    if png_bytes:
+        captured_rect=win_rect
+    else:
+        png_bytes,captured_rect=be.capture_window_png(hwnd)
     if lease:
         lease.check()
         if captured_rect != win_rect:
@@ -2261,6 +2298,19 @@ def capture_desktop_window_preview(
                 if str(k).strip()
                 and not (set(str(k).rsplit(">", 1)[-1].strip()) <= {"-", "—", "_"})
             }
+    annotated=(discovery.annotated if discovery is not None and discovery.frame==png_bytes else None)
+    if discovery is not None and not annotated and png_bytes:
+        # Native-only scans and disabled vision still use the same source color scheme.
+        from .desktop_region_map import structural, pixels
+        from .desktop_region_report import overlay
+        items=[dict(row,pixels=pixels(row["box"],(img_w,img_h)))
+               for row,_ in structural(controls,discovery.uia_raw)]
+        if items:
+            try:
+                annotated=overlay(png_bytes,items)
+                discovery.annotation_count=len(items)
+            except (ValueError,OSError):
+                logger.warning("Native source overlay unavailable")
     filtered_controls = [
         (c, row)
         for c, row in zip(controls, describe_controls(controls))
@@ -2284,10 +2334,10 @@ def capture_desktop_window_preview(
         "disabled_controls_skipped": disabled_skipped,
         "uia_controls_count": uia_added,
         "menus_count": len(menu_commands),
-        "som_marks_count": len(snap.som_marks),
+        "som_marks_count": discovery.annotation_count if annotated else len(snap.som_marks),
         "outbound_desktop_actions": snap.outbound_desktop_actions,
         "screenshot_b64": base64.b64encode(snap.png_bytes).decode("ascii") if snap.png_bytes else "",
-        "som_screenshot_b64": base64.b64encode(snap.som_png_bytes).decode("ascii") if snap.som_png_bytes else "",
+        "som_screenshot_b64": base64.b64encode(annotated or snap.som_png_bytes or b"").decode("ascii"),
         "controls": [
             {
                 **row,

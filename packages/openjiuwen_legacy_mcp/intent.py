@@ -15,6 +15,11 @@ def identity(tenant: str, target: str, action: str, business_id: str) -> tuple[s
     return key
 
 
+def draft_identity(profile_id: str, action_id: str) -> tuple[str, ...]:
+    """Each edit request has an audit identity, separate from every business submission."""
+    return identity("local", "desktop-draft:" + profile_id.casefold(), "FILL", action_id)
+
+
 def gate(decision: str, *, bound: bool) -> str:
     if decision == "ask" and not bound:
         return "PENDING_APPROVAL"
@@ -27,6 +32,38 @@ def canonical_profile(profile_id: str) -> str:
     if alias in {"legacy-expense-portal", "internal-expense-ticket", "dolibarr-erp-sync"}:
         return alias
     return profile_id
+
+
+# Only unambiguous document fields count. Profile discovery can fall back to
+# the first text field for a generic selector, e.g. customer name.
+_REFERENCE_FIELDS = frozenset({
+    "idempotencykey", "businessid", "businessref", "ticketno", "ticketnumber",
+    "orderno", "orderid", "ordernumber", "documentno", "invoiceno", "externalorderno",
+    "业务单号", "业务编号", "单号", "单据编号", "单据号", "订单号", "订单编号", "外部单号",
+    "申请单号", "发运单号", "合同编号", "发票号码", "结算单号", "工单号",
+})
+
+
+def web_reference(reference: str, fields, payload: dict) -> str:
+    """Use the form's own number when present. A second key must agree."""
+    keys = {reference.strip()} if reference.strip() else set()
+    for field in fields:
+        if field.field_type not in {"text", "number", "tel"}:
+            continue
+        names = {s.strip(" \t*＊:：").casefold().replace("_", "").replace("-", "").replace(" ", "")
+                 for s in (field.key, field.label)}
+        if not names & _REFERENCE_FIELDS:
+            continue
+        value = payload.get(field.key)
+        if value is None or value == "":
+            continue
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            raise ValueError("请使用文本业务单号，保留前导零。")
+        if str(value).strip():
+            keys.add(str(value).strip())
+    if len(keys) > 1:
+        raise ValueError("工作台单号与表单业务单号不一致，请核对原单。")
+    return next(iter(keys), "")
 
 
 def web_target(profile_id: str) -> str:

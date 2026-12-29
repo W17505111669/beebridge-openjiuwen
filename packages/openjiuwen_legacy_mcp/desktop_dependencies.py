@@ -94,6 +94,7 @@ def _observe(form, controls, board, action):
     frame = form.shape[board]["screen_bbox"]
     x,y,w,h = frame
     button = None
+    passive = []
     slots = {}
     labels = {}
     for n in nodes:
@@ -107,8 +108,12 @@ def _observe(form, controls, board, action):
             continue
         switch = fields.switch_kind(n)
         if kind=="button" and not switch:
-            _require(button is None and n.text==action and not n.read_only)
-            button=n
+            if action is None:
+                # In a draft, buttons are observations only. Never bind an invocation target.
+                passive.append((n.class_name,n.text,n.native_id,n.win_style,n.read_only))
+            else:
+                _require(button is None and n.text==action and not n.read_only)
+                button=n
             continue
         _require(kind in ("edit","combobox") or switch in ("radio","check"))
         label = _pair_neighbor_label(n,controls)
@@ -118,13 +123,35 @@ def _observe(form, controls, board, action):
         options = _catalog(form,n) if kind=="combobox" else ()
         style = n.win_style & ~0x10000 if switch=="radio" else n.win_style
         slots[key]=(kind,switch,n.read_only,style,options,form.expected[cid],cid)
-    _require(button and set(labels)=={key[0] for key in slots})
+    _require((action is None or button) and set(labels)=={key[0] for key in slots})
     for key, slot in slots.items():
         n = form.shape[slot[-1]]
         lx,ly,lw,lh = labels[key[0]].screen_bbox
         left,top,width,height = n["screen_bbox"]
         _require(lx+lw <= left and max(ly,top)<min(ly+lh,top+height),key[0])
-    return slots,button
+    return slots,button,tuple(sorted(passive))
+
+
+def _dependent_content(button, values):
+    return intent.digest(["dependent-input", button.text if button else None, values])
+
+
+def revealed_content(form, params, button):
+    """Recognize a fully populated branch after the selector revealed its inputs."""
+    from .desktop_adapter import control_kind
+    if not button or not params or set(form.keys.values()) != set(params):
+        return None
+    editable = {cid for cid in form.original if not form.shape[cid]["read_only"]}
+    if editable != form.approved.keys() or len(editable) != len(params):
+        return None
+    has_selector = False
+    for cid in editable:
+        node = form.shape[cid]
+        if (node["parent_id"] != button.parent_id or form.labels.get(cid) != form.keys[cid]
+                or form.original[cid] != form.approved[cid]):
+            return None
+        has_selector |= control_kind(node["class_name"]) == "combobox"
+    return _dependent_content(button, params) if has_selector else None
 
 
 @dataclass
@@ -136,13 +163,14 @@ class Plan:
     deferred: set
     slots: dict
     form: object
+    passive: tuple = ()
 
     def binding(self):
-        return intent.digest([self.board,self.outside,self.approved,sorted(self.deferred),
+        return intent.digest([self.board,self.outside,self.approved,sorted(self.deferred),self.passive,
                               [[*k,*v] for k,v in sorted(self.slots.items())]])
 
     def content_digest(self):
-        return intent.digest(["dependent-input",self.button.text,self.approved])
+        return _dependent_content(self.button, self.approved)
 
     def check_options(self,backend,controls):
         by_id = {n.control_id:n for n in controls}
@@ -153,13 +181,15 @@ class Plan:
     def advance(self, previous, fresh, controls, binding, value, unresolved):
         _require(binding.key==binding.label and binding.label in self.approved)
         _require(_outside(fresh,self.board)==self.outside and set(unresolved)<=self.deferred)
-        current, action = _observe(fresh,controls,self.board,self.button.text)
-        _require(action.win_style==self.button.win_style and action.class_name==self.button.class_name)
+        current, action, passive = _observe(fresh,controls,self.board,self.button.text if self.button else None)
+        _require(passive==self.passive,"非录入按钮已变化。")
+        if self.button:
+            _require(action.win_style==self.button.win_style and action.class_name==self.button.class_name)
         _require(self.slots.keys()<=current.keys())
         added = current.keys()-self.slots.keys()
         _require({k[0] for k in added} == self.deferred-set(unresolved))
         if not added:
-            _require(action.control_id==self.button.control_id and previous.shape.keys()==fresh.shape.keys())
+            _require((not self.button or action.control_id==self.button.control_id) and previous.shape.keys()==fresh.shape.keys())
         for key,slot in current.items():
             name,choice=key
             if key in added:
@@ -179,22 +209,33 @@ class Plan:
                                      inputs=len(added),passive=0,safe=True))
 
 
-def plan(controls, form, params, missing, button):
+def plan(controls, form, params, missing, button, *, fill_only=False):
     """Never infer hidden values. Only requested fields on one observed switching panel can appear."""
     from .desktop_adapter import control_kind
     from .desktop_tabs import _risk_field
-    if not missing or not form or not button or button.parent_id not in form.shape:
+    if not missing or not form:
         return None
-    board=button.parent_id
+    if fill_only:
+        _require(button is None)
+        boards={n.parent_id for n in controls if n.enabled and n.visible and not fields.protected(n)
+                and (fields.switch_kind(n) or control_kind(n.class_name)=="combobox")
+                and _pair_neighbor_label(n,controls) in params}
+        if len(boards)!=1 or not boards.issubset(form.shape):
+            return None
+        board=next(iter(boards))
+    else:
+        if not button or button.parent_id not in form.shape:
+            return None
+        board=button.parent_id
     if not any(n.parent_id==board and (fields.switch_kind(n) or control_kind(n.class_name)=="combobox")
                for n in controls):
         return None
     _require(all(isinstance(k,str) and k.strip() and not _risk_field(k) and "#" not in k
                  and isinstance(params[k],str) and params[k].strip() for k in missing),
              "无法预授权未显示的风险字段、同名字段或空值。")
-    slots,action=_observe(form,controls,board,button.text)
+    slots,action,passive=_observe(form,controls,board,button.text if button else None)
     names={k[0] for k,v in slots.items() if not v[2]}
-    _require(names==set(params)-set(missing) and action.control_id==button.control_id,
+    _require(names==set(params)-set(missing) and (fill_only or action.control_id==button.control_id),
              "联动前请核对当前页面的全部可编辑字段。")
     _require(all(k in {s[-1] for s in slots.values()} or form.shape[k]["read_only"] for k in form.expected))
-    return Plan(board,action,_outside(form,board),dict(params),set(missing),slots,form)
+    return Plan(board,action,_outside(form,board),dict(params),set(missing),slots,form,passive)

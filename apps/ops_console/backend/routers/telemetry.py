@@ -6,7 +6,7 @@ import hmac
 import logging
 from typing import Any, Dict, Literal
 
-from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, Response
 
 from apps.chaos_proxy.server import get_chaos_status
@@ -51,13 +51,18 @@ async def prometheus_metrics() -> Response:
 
 
 @router.get("/api/health")
-async def health_check() -> Dict[str, Any]:
+async def health_check(request: Request) -> Dict[str, Any]:
+    from .desktop_batches import enabled as desktop_batches_enabled
     pub = _is_public_demo_mode()
     local_desktop = _api()._is_local_desktop_mode()
     user_cfg = await asyncio.to_thread(load_user_settings, _api().RUNTIME_DIR)
+    surface = getattr(request.state, "console_scope", "main")
     return {
         "status": "ok",
         "version": _api().app.version,
+        "console_scope": surface,
+        "plans_enabled": getattr(request.state, "plans_enabled", True) and surface not in {"nocode","binding","orders"},
+        "desktop_batches_enabled": surface == "main" and desktop_batches_enabled(),
         "auth_required": bool(_get_console_api_key()) and not pub and not local_desktop,
         "public_demo_mode": pub,
         "local_desktop_mode": local_desktop,
@@ -181,7 +186,10 @@ async def get_live_ledger(limit: int = 30, profile_id: str = "dolibarr-erp-sync"
 
 @router.get("/api/skills/current", dependencies=[Depends(require_demo_or_console_auth)])
 async def get_current_skill(profile_id: str = "dolibarr-erp-sync") -> Dict[str, Any]:
-    skill = await asyncio.to_thread(svc._load_active_skill_sync, profile_id)
+    try:
+        skill = await asyncio.to_thread(svc._load_active_skill_sync, profile_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, detail={"error_code":"PROFILE_NOT_FOUND", "message":"应用已移除或尚未登记。"}) from exc
     skill_md_path = _api().SKILLS_ROOT / profile_id / "SKILL.md"
     skill_md = await asyncio.to_thread(locked_read_text, skill_md_path, "")
     return {

@@ -128,6 +128,34 @@ class ChoiceDraft:
             if controls is None:
                 return [key]
 
+    def progress(self, controls):
+        """Read the final choice state. Never infer a completed choice from a click alone."""
+        fresh, missing=f.resolve(self.agent,controls,self.params)
+        if missing or fresh.keys()!=self.bindings.keys() or fresh.keys()!=self.params.keys():
+            return None
+        changed={entry[0] for entry in self.journal}
+        choices=set()
+        for key,binding in fresh.items():
+            prior=self.bindings[key]
+            if (binding.kind!=prior.kind or binding.label!=prior.label
+                    or binding.node.control_id!=prior.node.control_id or is_choice(binding)!=is_choice(prior)):
+                return None
+            if not is_choice(binding):
+                continue
+            wanted=self.params[key]
+            if binding.kind=="check":
+                wanted=f.checkbox(wanted)
+                if wanted is None:
+                    return None
+                wanted=str(wanted).lower()
+            if self.read(binding,controls)!=str(wanted):
+                return None
+            choices.add(key)
+        if not changed<=choices or len(changed)!=len(self.journal):
+            return None
+        return dict(requested=len(fresh),changed_choices=len(changed),
+                    unchanged_choices=len(choices-changed),pending_inputs=len(fresh)-len(choices))
+
     def restore(self) -> bool:
         """Reverse dependent changes in order, including restoration of a blank combo."""
         ok = True

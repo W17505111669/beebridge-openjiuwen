@@ -10,9 +10,7 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import time
-from zipfile import ZipFile
 
 ROOT=Path(__file__).resolve().parents[2]
 MANUAL=Path(__file__).resolve().parent
@@ -40,6 +38,8 @@ def restrict(app,host,*,transfer=False):
         path=scope["path"]
         local=(headers.get("host")==host and headers.get("origin","http://"+host)=="http://"+host)
         method=scope.get("method","GET")
+        if path=="/api/health":
+            scope={**scope,"state":{**scope.get("state",{}),"console_scope":"transfer" if transfer else "teaching"}}
         if local and method=="GET" and path=="/api/ecosystem/telemetry":
             return await JSONResponse({"isolated":True,"redis_connected":False})(scope,receive,send)
         batch=transfer and re.fullmatch(r"/api/transfers/[a-f0-9]{32}(/export)?",path)
@@ -74,26 +74,10 @@ def restrict(app,host,*,transfer=False):
 
 
 def stage(check):
-    sys.path.insert(0,str(MANUAL))
-    from order_isolation import environment
-    if not (ROOT/".git").exists():
-        raise RuntimeError("Run in BeeBridge-Dev")
-    work=Path(tempfile.mkdtemp(prefix="BeeBridge-Teaching-",dir=None if check else ROOT.parent))
-    archive=work/"source.zip"
-    subprocess.run(["git","archive","--format=zip","--output",archive,"HEAD","apps","packages",
-                    "tests/manual/run_studio_practice.py",OFFLINE,"pyproject.toml",".env.example"],
-                    cwd=ROOT,check=True)
-    source=work/"src"
-    with ZipFile(archive) as z:
-        if any({".runtime",".env","node_modules","logs"} & set(Path(n).parts) for n in z.namelist()):
-            raise RuntimeError("Unexpected runtime files")
-        z.extractall(source)
-    shutil.copyfile(source/".env.example",source/".env")
-    shutil.copyfile(ROOT.parent/"FormLab-Pro/FormLabPro.exe",work/"FormLabPro.exe")
-    env=environment(work)
-    env["BEEBRIDGE_LOCAL_NO_AUTH"]="true"
-    print("新建独立练习目录",work,flush=True)
-    cmd=[sys.executable,"-I","-B","-X","utf8",source/"tests/manual/run_studio_practice.py","--worker"]
+    sys.path.insert(0, str(MANUAL))
+    from portable_practice import prepare
+    work, source, env = prepare("studio")
+    cmd=[sys.executable,"-I","-B","-X","utf8",source/"tests/manual"/Path(__file__).name,"--worker"]
     return subprocess.call(cmd+(["--check"] if check else []),cwd=source,env=env)
 
 

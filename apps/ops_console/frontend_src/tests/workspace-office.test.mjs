@@ -97,15 +97,19 @@ test("all loaded runs remain reachable and absent ledger amounts and latency sta
   const text = content(workspace({runs, developerMode:true,
     ledger:{profile_id, available:true, erp_rows:[{vendor:"Vendor X"}, {amount:"0.001"}]}}));
   assert.match(text, /trace-29/);
-  assert.match(text, /0\.001/);
+  assert.equal(details.formatLedgerAmount("0.001", "en"), "0.001");
+  assert.equal(details.formatLedgerAmount(undefined, "en"), "—");
+  assert.doesNotMatch(text, /Vendor X|0\.001/);
   assert.doesNotMatch(text, /0ms|0 tok|0\.00(?!1)/);
 });
 
 test("desktop preflight and live execution are separate choices, preapproval is explicit", () => {
   const html = workspace({selectedKind:"desktop", selectedProfileId:"desk",
     desktopProfiles:[{profile_id:"desk", display_name:"Desk", controls:[]}]});
-  assert.equal(html.match(/type="radio"/g)?.length, 2);
-  assert.match(html, /<details[^>]*>[\s\S]*Pre-approve/i);
+  assert.equal(html.match(/name="desktop-mode"/g)?.length, 2);
+  assert.match(html, /name="desktop-mode" checked=""/);
+  assert.doesNotMatch(html, /Pre-approve/i);
+  assert.match(content(html), /requires review before writing/i);
   assert.match(content(html), /no fills/i);
 });
 

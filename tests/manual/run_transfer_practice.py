@@ -5,34 +5,19 @@ import socket
 import sys
 import shutil
 import subprocess
-import tempfile
-from zipfile import ZipFile
 
 ROOT=Path(__file__).resolve().parents[2]
-sys.path.insert(0,str(Path(__file__).resolve().parent))
-from order_isolation import environment,OFFLINE
+MANUAL=Path(__file__).resolve().parent
+sys.path.insert(0,str(MANUAL))
+from order_isolation import OFFLINE
 from run_studio_practice import restrict
 
 
 def stage(check):
-    if not (ROOT/".git").exists():
-        raise RuntimeError("Run from BeeBridge-Dev")
-    work=Path(tempfile.mkdtemp(prefix="BeeBridge-Transfer-",dir=None if check else ROOT.parent))
-    archive=work/"source.zip"
-    subprocess.run(["git","archive","--format=zip","--output",archive,"HEAD","apps","packages",
-                    "tests/manual/run_transfer_practice.py","tests/manual/run_studio_practice.py",
-                    "tests/manual/order_isolation.py","tests/manual/transfer_fixture.py",
-                    "tests/manual/TransferDesk.cs","tests/manual/TransferSource.cs",
-                    OFFLINE,"pyproject.toml",".env.example"],cwd=ROOT,check=True)
-    source=work/"src"
-    with ZipFile(archive) as z:
-        if any({".env",".runtime","node_modules","logs"} & set(Path(n).parts) for n in z.namelist()):
-            raise RuntimeError("Unexpected runtime files")
-        z.extractall(source)
-    shutil.copyfile(source/".env.example",source/".env")
-    env=environment(work)
-    env["BEEBRIDGE_LOCAL_NO_AUTH"]="true"
-    cmd=[sys.executable,"-I","-B","-X","utf8",source/"tests/manual/run_transfer_practice.py","--worker"]
+    sys.path.insert(0, str(MANUAL))
+    from portable_practice import prepare
+    work, source, env = prepare("transfer")
+    cmd=[sys.executable,"-I","-B","-X","utf8",source/"tests/manual"/Path(__file__).name,"--worker"]
     return subprocess.call(cmd+(["--check"] if check else []),cwd=source,env=env)
 
 

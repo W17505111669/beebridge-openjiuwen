@@ -31,6 +31,7 @@ function problem(err: unknown, lang: Lang, exporting = false) {
 }
 
 interface CommonProps extends DensityProps {
+  openExcel?: import("../flash/desktop-excel").OpenExcel;
   lang: Lang;
   navigation?: React.ReactNode;
   filename?: string;
@@ -48,7 +49,7 @@ interface UploadProps extends CommonProps {
 }
 
 export function OrderUpload({lang, targets, preview, onChange, onPreview, onStart, onResults,
-  navigation, filename, compact, onCompactChange, stale, busy}: UploadProps) {
+  navigation, filename, compact, onCompactChange, stale, busy, openExcel}: UploadProps) {
   const [editing, setEditing] = useState(false);
   const open = !preview || editing;
   const t = (zh: string, en: string) => tr(lang, zh, en);
@@ -69,7 +70,7 @@ export function OrderUpload({lang, targets, preview, onChange, onPreview, onStar
   const ready = !!preview && !stale && canStart(preview, targets);
   return <>
     <div className="ord-head">
-      <FileSpreadsheet/><h1>{filename || t("批量订单", "Batch orders")}</h1>
+      <FileSpreadsheet/><h1>{filename || (openExcel && !targets.length ? t("标准订单预检","Order preflight") : t("批量订单", "Batch orders"))}</h1>
       {preview && <button className="ord-btn" type="button" aria-expanded={open}
         onClick={() => setEditing(!editing)}>{t("列映射", "Column mapping")}</button>}
       {navigation}
@@ -89,8 +90,11 @@ export function OrderUpload({lang, targets, preview, onChange, onPreview, onStar
         <label>{t("工作表", "Worksheet")}<input name="worksheet" defaultValue="订单" required /></label>
         <label>{t("标题行", "Header row")}<input type="number" name="header_row" min="1" max="1000" defaultValue="1" required /></label>
       </div>
-      {!busy && !stale && !targets.length && <p className="ord-notice ord-risk">{t(
-        "没有可用的隔离账套。只能预检表格，无法开始录单。", "No isolated account available. Preview only. Order creation is disabled.")}</p>}
+      {!busy && !stale && !targets.length && <p className="ord-notice ord-risk">
+        {openExcel ? <>{t("此页只预检标准订单。要填入已接入的桌面软件，请打开 ","This page previews orders. For registered apps, open ")}
+          <button type="button" className="of-link" onClick={()=>openExcel({fresh:true})}>{t("Excel 批量填报","Excel to desktop")}</button></> :
+          t("本页仅支持预检。运行 Start-Orders.bat 可在独立账套中练习录单。","Preview only. Use Start-Orders.bat for order practice.")}
+      </p>}
       <div className="ord-line">
         <h2>{t("核对字段", "Match column headers")}</h2>
         <label className="ord-push">
@@ -102,7 +106,7 @@ export function OrderUpload({lang, targets, preview, onChange, onPreview, onStar
           <label key={key}>{label}<input name={key} defaultValue={defaults[key as keyof OrderMapping]} required /></label>)}
       </div>
       <div className="ord-line">
-        <p>{t("原表只读。选择隔离账套后预估分组，录单前会再次独立查账。",
+        <p>{!targets.length ? t("只读取原表，预检后可核对每一行的校验结果。","The workbook is read-only. Review each row after preflight.") : t("原表只读。选择隔离账套后预估分组，录单前会再次独立查账。",
           "Read-only input. Select an isolated account for estimates. Each order is checked again before submission.")}</p>
         <button className="ord-primary ord-push" type="submit" disabled={busy}>{t("预检订单", "Preview orders")}</button>
       </div>
@@ -242,6 +246,8 @@ export function BatchResults({lang, batch, onAction, onDownload, onNewBatch, onO
 type Page = {kind:"upload"; preview: OrderPreview | null; filename?: string} | {kind:"results"; batch: OrderBatch; sourceRow?: number; filename?: string};
 
 interface Props extends DensityProps {
+  openExcel?: import("../flash/desktop-excel").OpenExcel;
+  restricted?: boolean;
   lang: Lang;
   onClose: () => void;
   onOpenApprovals: (target?: OrderApprovalTarget) => void;
@@ -255,7 +261,7 @@ export function OrderBatchView(props: Props) {
   return <Workbook key={JSON.stringify([entry?.batchId, entry?.sourceRow, entry?.newBatch])} {...props}/>;
 }
 
-function Workbook({lang, onClose, onOpenApprovals, initialSelection, onBatchChange, compact, onCompactChange}: Props) {
+function Workbook({lang, restricted, openExcel, onClose, onOpenApprovals, initialSelection, onBatchChange, compact, onCompactChange}: Props) {
   const t = (zh: string, en: string) => tr(lang, zh, en);
   const [page, setPage] = useState<Page>({kind:"upload", preview:null});
   const [targets, setTargets] = useState<string[]>([]);
@@ -377,7 +383,7 @@ function Workbook({lang, onClose, onOpenApprovals, initialSelection, onBatchChan
     });
   }
 
-  const back = t("返回操作台", "Back to workspace");
+  const back = restricted ? t("返回待办","Back to tasks") : t("返回操作台", "Back to workspace");
   const refreshLabel = t("刷新批次", "Refresh batches");
   const approvals = t("审批中心", "Approval center");
   const navigation = <>
@@ -399,7 +405,7 @@ function Workbook({lang, onClose, onOpenApprovals, initialSelection, onBatchChan
     <button type="button" className="ord-flat" aria-label={back} title={back} onClick={onClose}><ArrowLeft/></button>
   </>;
   const last = recent.find(b => b.batch_id === sessionStorage.getItem(recentKey)) ?? recent[0];
-  const common = {lang, compact, onCompactChange, navigation, filename:page.filename, busy, stale};
+  const common = {lang, openExcel, compact, onCompactChange, navigation, filename:page.filename, busy, stale};
   return <div className="bb-orders">
     {error && <p role="alert" className="ord-notice ord-error">{error}</p>}
     <fieldset disabled={busy} aria-busy={busy} className="ord-fieldset"><div className="ord-body">

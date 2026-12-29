@@ -206,8 +206,8 @@ export function TransferPane(props:Props) {
   return <article className="pl-document tx-pane">
     <div className="pl-line"><h2>{flow.name}</h2><span className="pl-version">v{batch?.revision??revision}</span></div>
     <p>{t("跨软件填报","Shipment transfer")} · {target?.label} · {flow.target}</p>
-    {!target && <div className="pl-warning">{t("隔离目标不可用。请在开发副本运行 tests/manual/Start-D16-Practice.cmd。",
-      "Practice target unavailable. Run tests/manual/Start-D16-Practice.cmd in the development copy.")}</div>}
+    {!target && <div className="pl-warning">{t("隔离目标不可用。请在应用根目录运行 tests/manual/Start-D16-Practice.cmd。",
+      "Practice target unavailable. Run tests/manual/Start-D16-Practice.cmd in the application root.")}</div>}
     {!batch&&target&&<form ref={form} autoComplete="off" onSubmit={e=>{e.preventDefault();inspect()}} onChange={clearPreview}>
       <TransferInputs {...props} disabled={busy||uncertain}/>
     </form>}

@@ -96,7 +96,7 @@ export function parseBatch(data: unknown) {
   const plan = b.workflow_plan == null ? null : record(b.workflow_plan);
   const rows = list(b.rows).map(record).map(r => ({
     ...inputRow(r), business_state: choice(r.business_state, "VERIFIED", "UNVERIFIED", "WAIT_FIRST",
-      "NOT_STARTED", "READY", "RESERVED", "PENDING_APPROVAL", "SENDING", "INVALID", "EXCLUDED",
+      "NOT_STARTED", "READY", "RESERVED", "PENDING_APPROVAL","APPROVED_WAITING", "SENDING", "INVALID", "EXCLUDED",
       "CANCELLED", "FAILED", "REVIEW_REQUIRED", "REJECTED_BLOCKED", "APPROVED_NOT_EXECUTED"),
     blocked: r.blocked === 1 ? true : r.blocked === 0 ? false : invalid(), release_reason: text(r.release_reason),
     disposition: choice(r.disposition, "", "CREATED", "EXISTING", "REUSED"), reason_code: text(r.reason_code),

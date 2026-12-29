@@ -1,0 +1,44 @@
+{
+  "id": "quality",
+  "name": "抽样检验",
+  "version": "2.0",
+  "key": "number",
+  "button": "保存单据",
+  "fields": [
+    {
+      "id": "number",
+      "label": "单号",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "sample",
+      "label": "样本编号",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "level",
+      "label": "判定",
+      "type": "select",
+      "required": true,
+      "options": [
+        "放行",
+        "复检",
+        "退回"
+      ]
+    },
+    {
+      "id": "note",
+      "label": "检验备注",
+      "type": "memo",
+      "required": false
+    }
+  ],
+  "columns": [],
+  "rows": [],
+  "lockedValues": {
+    "sample": "0000-批号-β",
+    "level": "复检"
+  }
+}

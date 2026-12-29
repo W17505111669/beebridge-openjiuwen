@@ -7,6 +7,7 @@ import {orderText} from "../lib/orderText";
 import type {Jump} from "./OfficeShell";
 
 type Props={
+  scope?: import("../types").ConsoleScope;
   lang:Lang; dev:boolean; items:Issue[]; batch:OrderBatch|null; recent:OrderSummary[];
   approvals:PendingInterrupt[]; reviews:Review[]; read:ReadState; batchRead:ReadState;
   chooseBatch:(id:string)=>void; retry:()=>void; orders:(jump?:Jump)=>void;
@@ -112,8 +113,8 @@ export function OfficeInbox(p:Props){
       <div className="of-links">
        {p.reviews.length>0&&<button onClick={()=>p.approve()}><Stamp/>{t("检查审批记录","Review approval records")}</button>}
        <button onClick={()=>p.orders(batch?{batchId:batch.batch_id}:undefined)}><FileSpreadsheet/>{batch?t("查看批次明细","View batch"):t("预检 Excel 订单","Preview Excel orders")}</button>
-       <button onClick={()=>p.add("web")}><Globe/>{t("添加网页应用","Add web app")}</button>
-       <button onClick={()=>p.add("desktop")}><Monitor/>{t("添加桌面软件","Add desktop app")}</button>
+        {p.scope==="main" && <button onClick={()=>p.add("web")}><Globe/>{t("添加网页应用","Add web app")}</button>}
+        {p.scope==="main" && <button onClick={()=>p.add("desktop")}><Monitor/>{t("添加桌面软件","Add desktop app")}</button>}
        <button onClick={p.help}><BookOpen/>{t("使用教程 · FormLab Pro","Tutorials · FormLab Pro")}</button>
       </div></>}
    </div>

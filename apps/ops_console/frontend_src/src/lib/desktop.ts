@@ -122,7 +122,8 @@ export function desktopFields(profile: DesktopAppProfile) {
     // Monitored scene switches and unresolved labels are inspection evidence only.
     if (control.action === "read_text") continue;
     if (!["Edit", "ComboBox", "CheckBox", "RadioButton"].includes(control.control_type)) continue;
-    const label = canonicalLabel(control.control_name || "") || control.field_key;
+    const label = control.class_name==="CUA:VisualEdit" ? control.control_name :
+      canonicalLabel(control.control_name || "") || control.field_key;
     const radio = control.control_type === "RadioButton";
     const group = radio && label.match(/^(.+?)\s*[：:]\s*(.+)$/);
     const name = group ? group[1] : label;
@@ -259,4 +260,31 @@ export function desktopRequest(
     approved: !dryRun && !saveEntry && !useReceipt && approved,
     dry_run_dialog_cancel: dryRun,
   };
+}
+
+export function layoutFeedback(meta: import("../types").AiEnhancementMeta | undefined, lang: import("../types").Lang) {
+const t = (zh:string, en:string) => lang === "zh" ? zh : en;
+if (!meta || !meta.vlm_status)
+return "";
+if (meta.vlm_status === "skipped")
+return t("原生控件超过 " + meta.threshold + " 个，本次无需视觉补充。", "Over " + meta.threshold + " native controls. No visual scan needed.");
+if (meta.vlm_status === "unconfigured" && !meta.vlm_requested)
+return t("本次未向视觉模型发送请求。请检查「设置 → 模型配置」中的密钥和自动视觉识别授权，再从列表选中窗口重新识别。", "No vision request was sent. Check the key and automatic vision permission under Settings → Models, then select a window from the list and scan again.");
+const messages: Record<string,[string,string]> = {
+ok: ["视觉布局分析完成", "Visual layout analyzed"],
+auth: ["模型服务拒绝了密钥，请在模型配置中测试并核对密钥。", "The service rejected the key. Check it in Models."],
+quota: ["模型额度或调用频率受限。", "Model quota or rate limit reached."],
+unsupported: ["模型服务未接受图片请求。", "The model did not accept the image request."],
+timeout: ["本次视觉识别超时。", "Vision scan timed out."],
+invalid: ["模型已返回结果，但无法核实区域格式。", "The model returned an invalid region format."],
+image: ["未取得可用的窗口布局图，请检查窗口是否可见。", "No usable layout. Check that the window is visible."],
+busy: ["视觉识别繁忙，请稍后重试。", "Vision is busy. Try again later."],
+disabled: ["本次未启用视觉识别。", "Vision was off for this scan."]
+};
+const status=messages[meta.vlm_status];
+if (meta.vlm_status === "ok") {
+const n = meta.regions ?? 0;
+return (meta.model_name || "VLM") + " · " + t("视觉布局分析完成，发现 " + n + " 个候选区域。", "Layout analyzed. Candidate regions: " + n + ".");
+}
+return status ? t(...status) : t("视觉识别未完成，请核对本次识别记录。", "Vision incomplete. Check the scan history.");
 }

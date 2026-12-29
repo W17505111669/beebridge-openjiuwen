@@ -111,6 +111,8 @@ export function fieldObservations(data: unknown) {
   if (!Array.isArray(data)) return [];
   return data.flatMap(row => hasStrings(row, "field") ? [{
     field: String(row.field), attempted: flag(row.attempted), changed: flag(row.changed), verified: flag(row.verified),
+    ...(row.unchanged_verified === true && row.attempted === false && row.changed === false
+      && row.verified == null ? { unchanged_verified: true } : {}),
   }] : []);
 }
 

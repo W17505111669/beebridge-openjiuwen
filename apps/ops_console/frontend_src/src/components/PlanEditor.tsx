@@ -10,13 +10,14 @@ import {PlanReview} from "./PlanReview";
 import {DemonstrationReview} from "./DemonstrationReview";
 
 type Props = {
+  scope?: import("../types").ConsoleScope;
   lang:Lang; records:PlanRecord[]; catalog:PlanCatalog; apps:()=>void;
   updated:(r:PlanRecord)=>void; lock:(b:boolean)=>void; markDirty:(b:boolean)=>void;
 };
 type Draft={flow:Flow; selected:string};
 type Review="generate"|"history"|"validate"|{flow:Flow; issues:Issue[]};
 
-export function PlanEditor({lang,records,catalog,apps,updated,lock,markDirty}:Props) {
+export function PlanEditor({scope="main",lang,records,catalog,apps,updated,lock,markDirty}:Props) {
   const {t,op}=planText(lang);
   const [id,setId]=useState(records[0]?.id??"");
   const record=records.find(r=>r.id===id);
@@ -121,7 +122,7 @@ export function PlanEditor({lang,records,catalog,apps,updated,lock,markDirty}:Pr
       </select>
       <button onClick={()=>{if(discard())load(undefined)}} aria-label={t("新建流程","New workflow")} title={t("新建流程","New workflow")}><FilePlus2/></button>
       <button onClick={()=>setReview("generate")}><MessageSquareText/>{t("描述生成","From text")}</button>
-      <button data-testid="plan-demo" onClick={()=>setDemonstrating(true)}><CircleDot/>{t("操作录制","Record")}</button>
+      {["main","teaching"].includes(scope) && <button data-testid="plan-demo" onClick={()=>setDemonstrating(true)}><CircleDot/>{t("操作录制","Record")}</button>}
       <button disabled={!record} data-testid="plan-version" onClick={()=>setReview("history")}><History/>{t("版本对比","Versions")}</button>
       {tools.map(([label,Icon,click,disabled])=><button key={label} disabled={disabled} title={label} aria-label={label} onClick={click}><Icon/></button>)}
       <input type="file" hidden ref={file} accept=".json" data-testid="plan-import" onChange={e=>{

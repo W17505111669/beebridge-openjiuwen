@@ -1,9 +1,12 @@
+import { FileSpreadsheet } from "lucide-react";
+import { layoutFeedback } from "../lib/desktop";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { mergeDraft, compatibleDraft, canRefreshNativePost, nativePostNotice } from "../lib/draft";
 import { runLabel } from "../lib/runLabel";
 import { fieldObservations } from "../lib/binding";
 import { ControlBindingLauncher } from "./ControlBindingView";
 import { DesktopHelp } from "./DesktopHelp";
+import { VisualInputPicker } from "./VisualInputPicker";
 import { DesktopApiSetup } from "./DesktopApiSetup";
 import {
   changedDuplicateKeys, desktopRequest, draftScopeChanged, exactTitle, selectableWindow, windowIdentity,
@@ -41,7 +44,7 @@ import { closedReviewWarning, desktopReviewId, reviewClosed, reviewUnread, type 
 import { ReviewScope } from "./DesktopSaveReview";
 import { OrderBatchView } from "./OrderBatchView";
 import { WorkspaceDialog } from "./WorkspaceDialog";
-import { desktopRescanRequest, formatLedgerAmount, TargetDetails, RoleActivity, twinObservation } from "./WorkspaceDetails";
+import { desktopRescanRequest, TargetDetails, RoleActivity, twinObservation } from "./WorkspaceDetails";
 import { tr } from "../lib/i18n";
 import { AuditFacts, ExecutionReportModal, getStatusMeta, isRollback, type ExecutionReportData } from "./ExecutionReportModal";
 import type {
@@ -53,7 +56,6 @@ import type {
   FieldReadbackItem,
   FormFieldSpec,
   Lang,
-  LedgerData,
   OverviewData,
   PendingInterrupt,
   RunHistoryItem,
@@ -62,6 +64,8 @@ import type {
 } from "../types";
 
 interface WorkspaceViewProps {
+  bindingOnly?: boolean;
+  openExcel?: import("../flash/desktop-excel").OpenExcel;
   lang: Lang;
   developerMode?: boolean;
   browserMode?: string;
@@ -74,7 +78,6 @@ interface WorkspaceViewProps {
   webProfiles: TargetSystemProfile[];
   desktopProfiles: DesktopAppProfile[];
   overview: OverviewData | null;
-  ledger: LedgerData | null;
   runs: RunHistoryItem[];
   liveProdB64: string;
   liveTwinB64: string;
@@ -225,8 +228,19 @@ function pendingDesktopSave(report: ExecutionReportData | null) {
 
 // Keep a draft while switching tabs or polling the same target. Never carry fields,
 // staged files or a one-time desktop approval into a different application.
-export const WorkspaceView: React.FC<WorkspaceViewProps> = props =>
-  <TargetWorkspace key={props.selectedKind + ":" + props.selectedProfileId} {...props} />;
+export const WorkspaceView: React.FC<WorkspaceViewProps> = props => {
+  if (!props.bindingOnly) return <TargetWorkspace key={props.selectedKind + ":" + props.selectedProfileId} {...props} />;
+  const profile=props.desktopProfiles.find(p=>p.profile_id==="dispatchdemo");
+  const t=(zh:string,en:string)=>tr(props.lang,zh,en);
+  return <section className="wb-practice">
+    <h1>{t("单笔填报练习","Practice filling a form")}</h1>
+    <p>{t("使用本次启动的发运登记窗口，核对字段后填写一张表单。",
+      "Map the fields and fill one form in the dispatch window started for this exercise.")}</p>
+    {profile ? <ControlBindingLauncher lang={props.lang} profile={profile} localPractice/> :
+      <button type="button" className="of-link" onClick={props.onRefresh}>{t("重新读取练习窗口","Refresh practice window")}</button>}
+    <ControlBindingLauncher lang={props.lang} localPractice/>
+  </section>;
+};
 
 const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
   lang,
@@ -241,7 +255,6 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
   webProfiles,
   desktopProfiles,
   overview,
-  ledger,
   runs,
   liveProdB64,
   liveTwinB64,
@@ -251,7 +264,7 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
   skillVersion,
   onSelectTarget,
   onOpenApprovals,
-  onOpenOrders,
+  onOpenOrders, openExcel,
   onOpenOnboarding,
   onOpenSettings,
   onReloadSettings,
@@ -264,6 +277,7 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
   const [splitViewport, setSplitViewport] = useState(false);
   const activeWeb = selectedKind === "web"
     ? webProfiles.find(p => p.profile_id === selectedProfileId) ?? null : null;
+  const requiresOrderKey = !!activeWeb?.is_builtin_demo;
   const activeDesktop = selectedKind === "desktop"
     ? desktopProfiles.find(p => p.profile_id === selectedProfileId) ?? null : null;
   const activeTarget = activeWeb || activeDesktop;
@@ -384,7 +398,8 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
     null
   );
 
-  const busy = running || rediscovering || rediscoveringDesk || loadingWindows || !!uploadingKey || capturing || openingResident || launchingCdp;
+  const [addingVisual,setAddingVisual]=useState(false);
+  const busy = addingVisual || running || rediscovering || rediscoveringDesk || loadingWindows || !!uploadingKey || capturing || openingResident || launchingCdp;
   const pendingSave = pendingDesktopSave(latestReport) ? latestReport : selectedKind === "desktop" &&
     runs.find(row => row.profile_id === selectedProfileId && pendingDesktopSave(row));
   const loadingChoices = !!binding && !pickingWindow && !requireScan && !observed;
@@ -448,12 +463,19 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
     try {
       const res = await api.discoverWebProfile({
         url: targetEntryUrl,
+        refresh_registered: true,
         profile_id: activeWeb.profile_id,
         display_name: activeWeb.display_name,
         list_path: activeWeb.list_path || undefined,
         capture_screenshot: true,
       });
       const fresh = res.profile;
+      if (activeWeb.amount_field_key && !fresh.custom_fields.some(field =>
+          field.key===activeWeb.amount_field_key && ["number","text"].includes(field.field_type))) {
+        setCdpNotice(tr(lang,"未找到原金额字段。已保留原配置，请核对登录状态和表单。",
+          "The original amount field is missing. Settings kept. Check the login and the form."));
+        return;
+      }
       if (!canRefreshNativePost(activeWeb, fresh)) {
         setCdpNotice(tr(lang, "提交路径或表单结构已变化，请重新核对并登记应用。",
           "The submission URL or form structure changed. Review and register the app again."));
@@ -796,8 +818,6 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
     ) + " · " + [...stale].join(", "));
   }, [activeDesktop, lang]);
 
-  const requiresOrderKey = !!activeWeb &&
-    ["dolibarr-erp-sync", "legacy-expense-portal", "internal-expense-ticket"].includes(activeWeb.profile_id);
   const useCustomWebFields = Boolean(
     activeWeb &&
       activeWeb.custom_fields &&
@@ -895,7 +915,7 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
         vendor: useCustomWebFields ? String(payload.vendor ?? activeWeb.display_name).trim() : vendor.trim(),
         ...(useCustomWebFields ? {} : { amount: Number(amount) }),
         tax_id: useCustomWebFields ? String(payload.tax_id ?? "CUSTOM-APP").trim() : taxId.trim(),
-        sync_treasury: activeWeb.profile_id === "dolibarr-erp-sync",
+        sync_treasury: false,
         payload: useCustomWebFields ? payload : {},
       });
       if (typeof res.screenshot_b64 === "string" && res.screenshot_b64.length > 1000) {
@@ -1036,6 +1056,9 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
           "请在目标窗口核对原单，手动保存或放弃草稿，再打开报告重新查账。请勿重复执行。",
           "Review the original record in the target window. Save or discard the draft, then open the report to check the ledger. Do not run again."
         )].filter(Boolean).join(" · "));
+      } else if (status === "INPUT_UNVERIFIED" && !report.save_attempted &&
+                 /文字光标|编辑器边界与登记区域|登记区域内有多个候选编辑器|未取得输入焦点|未找到独立编辑器/.test(msg)) {
+        setFeedback([reference,msg].filter(Boolean).join(" · "));
       } else if (status === "INPUT_UNVERIFIED") {
         const fields = Array.isArray(res.suggestions) ? res.suggestions.join(", ") : "";
         setFeedback([status, reference, msg, fields, tr(lang,
@@ -1072,6 +1095,7 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
       if (!deskDryRun) {
         setDeskAutoSave(false);
         setDeskReceipt(false);
+        setDeskDryRun(true);
       }
       setRunning(false);
     }
@@ -1110,9 +1134,6 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
     currentRun?.twin_state === "NOT_RUN" ? tr(lang, "未运行", "Not run") :
     currentRun?.twin_state === "FAILED" ? tr(lang, "未通过", "Failed") : noRecord;
   const twinCheck = (flag?: boolean) => flag === true ? "✓" : flag === false ? "✗" : "—";
-  const ledgerTarget = selectedKind === "web" &&
-    (selectedProfileId === "dolibarr-erp-sync" || selectedProfileId === "legacy-expense-portal");
-  const targetLedger = ledger && (!ledger.profile_id || ledger.profile_id === selectedProfileId) ? ledger : null;
   const hasDefaults = !!Object.keys(activeWeb?.native_post_defaults ?? {}).length;
 
   if (ordersOpen) return (
@@ -1143,17 +1164,17 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                 {desktopProfiles.map(p => <option key={p.profile_id} value={"desktop:" + p.profile_id}>
                   [{tr(lang, "桌面", "Desktop")}] {p.display_name}</option>)}
               </optgroup>
-              <optgroup label={tr(lang, "内置模板", "Built-in templates")}>
-                {webProfiles.filter(p => p.is_builtin_demo && p.profile_id !== "internal-expense-ticket").map(p =>
-                  <option key={p.profile_id} value={"web:" + p.profile_id}>[{tr(lang, "模板", "Template")}] {p.display_name}</option>)}
-              </optgroup>
             </select>
           </label>
           {developerMode && activeWeb && skillVersion && <code>Skill v{skillVersion}</code>}
         </div>
         <div className="ws-actions">
+          {openExcel && selectedKind==="desktop" &&
+            <button type="button" onClick={()=>openExcel({fresh:true})} data-testid="workspace-excel">
+              <FileSpreadsheet size={16}/>{tr(lang,"Excel 批量填报","Excel to desktop")}
+            </button>}
           <button type="button" onClick={onOpenOrders ?? (() => setOrdersOpen(true))}>
-            <FileCheck2 size={16}/>{tr(lang, "批量订单", "Batch orders")}
+            <FileCheck2 size={16}/>{openExcel ? tr(lang,"标准订单预检","Order preflight") : tr(lang, "批量订单", "Batch orders")}
           </button>
           {pendingInterrupts.length > 0 && <button type="button" onClick={()=>onOpenApprovals()}>
             <ShieldAlert size={16}/>{tr(lang, "待审批", "Pending approvals")} {pendingInterrupts.length}
@@ -1178,9 +1199,7 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
       <section {...panel("task")} className="ws-document">
           {activeWeb ? (
             <form onSubmit={handleWebSubmit} className="space-y-4">
-              <h2>{activeWeb.profile_id === "legacy-expense-portal" ? tr(lang, "报销单", "Expense claim") :
-                activeWeb.profile_id === "dolibarr-erp-sync" ? tr(lang, "ERP 订单", "ERP order") :
-                tr(lang, "表单字段", "Form fields")}</h2>
+              <h2>{tr(lang, "表单字段", "Form fields")}</h2>
               {developerMode && <code>{activeWeb.profile_id}</code>}
               {(activeWeb.reconcile_mode === "none" || hasDefaults) && <div className="ws-hint">
                 <Info size={16}/>
@@ -1787,15 +1806,11 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                     </div>
                     <div>
                       <label htmlFor="ws-tax" className="block text-xs font-medium text-slate-600">
-                        {activeWeb.profile_id === "legacy-expense-portal"
-                          ? tr(lang, "成本中心", "Cost Center")
-                          : tr(lang, "税号 / 标识", "Tax ID")}
+                        {tr(lang, "税号 / 标识", "Tax ID")}
                       </label>
                       <input
                         id="ws-tax" type="text"
-                        placeholder={activeWeb.profile_id === "legacy-expense-portal"
-                          ? tr(lang, "请输入成本中心", "Enter cost center")
-                          : tr(lang, "请输入税号或标识", "Enter tax ID or reference")}
+                        placeholder={tr(lang, "请输入税号或标识", "Enter tax ID or reference")}
                         required
                         value={taxId}
                         onChange={(e) => setTaxId(e.target.value)}
@@ -1819,7 +1834,7 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
               </div>
             </form>
           ) : selectedKind === "desktop" && activeDesktop ? (
-            <form onSubmit={handleDesktopRun} className="space-y-4">
+            <form onSubmit={handleDesktopRun} className="space-y-4 wb-desktop-form" data-live={!deskDryRun}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-slate-900">
                   {tr(lang, "桌面任务", "Desktop task")}
@@ -1863,6 +1878,9 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                 </div>
               </div>
 
+              {deskAi?.vlm_status && <p className="text-xs text-slate-600" role="status" data-testid="workspace-layout-status">
+                {layoutFeedback(deskAi,lang)}
+              </p>}
               {(deskAi?.enhanced || deskSkipped > 0) && (
                 <div className="flex flex-wrap gap-1.5 text-[11px]">
                   {deskAi?.enhanced && (
@@ -1889,6 +1907,14 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                 </div>
               )}
 
+              {!pickingWindow && !requireScan && !stepMode && <VisualInputPicker
+                key={[activeDesktop.profile_id,activeDesktop.ai_enhancement?.scan_id].join("/")}
+                profile={activeDesktop} lang={lang} workspace disabled={desktopBlocked}
+                onBusy={setAddingVisual} onAdded={async()=>{
+                  setDeskDryRun(true);setDeskGoal("");setDeskAutoSave(false);
+                  setDeskReceipt(false);setApprovalPreview("");
+                  await onRefresh();
+                }}/>}
               {!rescanRequest && <p role="alert" className="ws-hint">
                 {tr(lang, "缺少已登记的进程名或窗口规则。请重新接入并核对目标，再重新识别控件。",
                   "The registered process name or window pattern is missing. Reconnect the app and check its target before rescanning.")}
@@ -2118,11 +2144,16 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                         setShowAdvancedParams(custom.length > 0);
                         setDeskDryRun(true);
                         setImportNote(tr(lang,
-                          "已匹配 " + Object.keys(values).length + " 项。另有 " + custom.length + " 项需在补充联动字段或业务编号（高级）中核对。请选择保存方式后预检。",
+                          "已匹配 " + Object.keys(values).length + " 项。另有 " + custom.length + " 项需在高级字段中核对。已切回仅预检，请重新选择保存方式。",
                           "Matched " + Object.keys(values).length + " fields. Review " + custom.length + " extra parameters, choose a save mode and preflight."));
                       } catch (err) { setImportNote((err as Error).message); }
                     }}>{tr(lang, "应用到草稿", "Apply to draft")}</button>
-                  {importNote && <p role="status">{importNote}</p>}
+                  {importNote && <p role="status">{importNote} <button type="button" className="of-link" onClick={e=>{
+                        const form=e.currentTarget.form;
+                        const group=form?.querySelector("#desk-fill-only") || form?.querySelector('[name="desktop-mode"]')?.closest("fieldset");
+                        group?.scrollIntoView({block:"center"});
+                        group?.querySelector<HTMLInputElement>("input:checked")?.focus({preventScroll:true});
+                      }}>{tr(lang,"核对执行方式","Review modes")}</button></p>}
                 </details>
                 {deskEditControls.length > 0 ? (
                   <div className="ws-fields">
@@ -2158,7 +2189,7 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                               {c.field_key} · {c.control_type}
                             </span>
                           )}
-                          {c.control_type === "Edit" && (
+                          {c.control_type === "Edit" && c.class_name!=="CUA:VisualEdit" && (
                             <label className="flex shrink-0 items-center gap-1">
                               <input type="checkbox" checked={deskFieldValues[key] === null}
                                 onChange={e => setDeskValue(key, e.target.checked ? null : "")} />
@@ -2363,6 +2394,18 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
                   `An amount of ${highAmountThreshold.toLocaleString()} or another policy trigger requires review before writing.`)}
               </p>}
               <div className="ws-submit">
+              <button type="button" className="wb-mode-jump" disabled={busy}
+                title={tr(lang,"定位执行方式","Review execution mode")}
+                onClick={e=>{
+                  const radio=e.currentTarget.form?.querySelector<HTMLInputElement>('input[name="desktop-mode"]:checked');
+                  radio?.scrollIntoView({block:"center"});
+                  radio?.focus({preventScroll:true});
+                }}>
+                {deskDryRun ? tr(lang,"仅预检 · 不写入","Preflight · no writes") :
+                 stepMode || deskGoal.trim() ? tr(lang,"实际执行 · 指定操作","Live · named action") :
+                 useReceipt ? tr(lang,"实际执行 · 核对回执","Live · check receipt") :
+                 autoSave ? tr(lang,"实际执行 · 保存","Live · save") : tr(lang,"实际执行 · 仅填写","Live · fill only")}
+              </button>
                 <button type="button" onClick={() => openTab("target")}>{tr(lang, "核对目标窗口", "Review window")}</button>
                 <button type="submit" disabled={desktopBlocked || teamUnavailable || (stepMode && !workflow)}>
                   {running ? <Loader2 className="animate-spin" size={16}/> : <Play size={16}/>}
@@ -2375,8 +2418,11 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
               </div>
             </form>
           ) : (
-            <div className="py-10 text-center text-xs text-slate-500">
-              {tr(lang, "请先在应用目录选择或接入一个目标系统。", "Select or connect a target app first.")}
+            <div className="wb-app-empty">
+              <h2>{tr(lang,"选择一个目标应用","Choose an application")}</h2>
+              <p>{tr(lang,"从应用列表选择目标，或在这里接入正在使用的软件。","Choose an app or connect one here.")}</p>
+              <button type="button" className="of-link" onClick={()=>onOpenOnboarding("desktop")}>{tr(lang,"添加桌面软件","Add desktop app")}</button>
+              <button type="button" className="of-link" onClick={()=>onOpenOnboarding("web")}>{tr(lang,"添加网页应用","Add web app")}</button>
             </div>
           )}
       </section>
@@ -2501,74 +2547,6 @@ const TargetWorkspace: React.FC<WorkspaceViewProps> = ({
           </button>
         </div>
 
-        {ledgerTarget && <>
-          <h3>{selectedProfileId === "dolibarr-erp-sync"
-            ? tr(lang, "双库台账 · Dolibarr ERP 与财务库", "Dolibarr ERP and treasury ledgers")
-            : tr(lang, "报销门户台账", "Expense portal ledger")}</h3>
-          {(!targetLedger || targetLedger.available === false || targetLedger.error) ?
-            <p className="ws-hint">{targetLedger?.error || tr(lang, "暂无可用台账数据。", "Ledger unavailable.")}</p> :
-            <div className="ws-scroll" role="region" tabIndex={0} aria-label={tr(lang, "目标台账", "Target ledger")}>
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 text-slate-500">
-                <tr>
-                  <th className="py-2 pr-3 font-medium">{tr(lang, "幂等单号", "Key")}</th>
-                  <th className="py-2 pr-3 font-medium">{tr(lang, "供应商", "Vendor")}</th>
-                  <th className="py-2 pr-3 font-medium">{tr(lang, "金额", "Amount")}</th>
-                  <th className="py-2 pr-3 font-medium">{tr(lang, "税号 / 成本中心", "Tax / CC")}</th>
-                  <th className="py-2 pr-3 font-medium">{tr(lang, "主库状态", "Primary")}</th>
-                  <th className="py-2 font-medium">{tr(lang, "对账 / 财务", "Reconcile")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {(targetLedger.rows || targetLedger.erp_rows || []).map((row, idx) => {
-                  const key = String(row.idempotency_key || "—");
-                  const st = String(row.status || "-");
-                  return (
-                    <tr key={`${key}-${idx}`} className="hover:bg-slate-50/70">
-                      <td className="py-2.5 pr-3 font-mono text-slate-800">{key}</td>
-                      <td className="py-2.5 pr-3 text-slate-700">{String(row.vendor || "-")}</td>
-                      <td className="py-2.5 pr-3 font-mono text-slate-800">
-                        {formatLedgerAmount(row.amount, lang)}
-                      </td>
-                      <td className="py-2.5 pr-3 font-mono text-slate-500">
-                        {String(row.tax_id || "-")}
-                      </td>
-                      <td className="py-2.5 pr-3">
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                            st === "POSTED"
-                              ? "bg-emerald-50 text-emerald-700"
-                              : st === "VOIDED"
-                              ? "bg-rose-50 text-rose-700"
-                              : "bg-amber-50 text-amber-700"
-                          }`}
-                        >
-                          {st}
-                        </span>
-                      </td>
-                      <td className="py-2.5 font-mono text-slate-500">
-                        {selectedProfileId === "dolibarr-erp-sync"
-                          ? String(
-                              (targetLedger.treasury_rows || []).find(
-                                (trow) => row.idempotency_key && trow.idempotency_key === row.idempotency_key
-                              )?.status || "-"
-                            )
-                          : tr(lang, "见运行历史", "See run history")}
-                      </td>
-                    </tr>
-                  );
-                })}
-                {(targetLedger.rows || targetLedger.erp_rows || []).length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="py-6 text-center text-slate-400">
-                      {tr(lang, "本次查询未返回台账记录。", "No ledger rows returned.")}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-            </div>}
-        </>}
         <div className="ws-subhead">
           <label>
             {tr(lang, "查找运行记录", "Find a run")}

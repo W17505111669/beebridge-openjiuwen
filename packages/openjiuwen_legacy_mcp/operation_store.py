@@ -540,6 +540,18 @@ def finish(db: Path, key: Key, action_id: str, result: dict, *, evidence_ref: st
     """Seal proven results only. A later readback may resolve an uncertain send."""
     verified = bool(evidence_ref.strip() and _proven(result, key[2].strip(), evidence_ref))
     state = "VERIFIED" if verified else "UNVERIFIED"
+    if (key[1].startswith("desktop:") and key[2]=="EXECUTE" and result.get("approval_id")
+            and result.get("status")=="FILLED_ONLY" and result.get("audit_status")=="SEALED"
+            and result.get("evidence_level")=="DESKTOP_READBACK"
+            and evidence_ref and result.get("audit_sha256")==evidence_ref):
+        # An approved edit with a sealed, complete readback did not dispatch a save.
+        # Hold this number against replay. Do not record it as a verified submission.
+        state="HOLD"
+    if (key[2] == "FILL" and key == intent.draft_identity(result.get("profile_id", ""), action_id)
+            and result.get("status") == "FILLED_ONLY" and result.get("audit_status") == "SEALED"
+            and evidence_ref and result.get("audit_sha256") == evidence_ref):
+        # Complete field readback does not attest to a save.
+        state = "FILLED_ONLY"
     with _key_transaction(db, key) as (con, k):
         if key[2] == "SUBMIT":
             old = _row(con, k)

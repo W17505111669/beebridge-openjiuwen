@@ -8,7 +8,7 @@ _RISK = re.compile(r"金额|账户|付款|单价|数量|成功|错误|保存|提
                    r"amount|total|account|payment|saved|posted|error|deleted|created|failed", re.I)
 
 
-def diagram(before, after):
+def diagram(before, after, drift=()):
     """Reconstruct just the two layouts. No pixels, text or values from the desktop."""
     from PIL import Image, ImageDraw
     image = Image.new("RGB",(896,392),"white")
@@ -21,7 +21,7 @@ def diagram(before, after):
             x,y,w,h = node["rel_bbox"]
             if min(x,y,w,h)<0 or max(x+w,y+h)>1.01:
                 continue
-            changed = key not in before or before[key]!=node
+            changed = key in drift or key not in before or before[key]!=node
             draw.rectangle((offset+8+430*x,30+350*y,offset+8+430*(x+w),30+350*(y+h)),
                            outline="red" if changed else "gray",width=2)
     return image

@@ -78,8 +78,8 @@ test("approval reads cannot overrule missing, pending or stale batch details", a
  for(const local of ["loading","failed","ready"]){
   for(const global of ["failed","degraded","loading"])assert.equal(queueState(global,local,false),global);
  }
- assert.equal(queueState("ready","loading",true),"mismatch");
- assert.equal(queueState("ready","failed",true),"mismatch");
+ assert.equal(queueState("ready","loading",true),"loading");
+ assert.equal(queueState("ready","failed",true),"failed");
  assert.equal(queueState("ready","ready",false),"mismatch");
  assert.equal(queueState("ready","ready",true),"ready");
 });

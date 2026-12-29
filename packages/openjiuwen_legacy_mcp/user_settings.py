@@ -17,6 +17,7 @@ import httpx
 from pydantic import BaseModel, Field, field_validator
 
 from packages.openjiuwen_legacy_mcp.credential_vault import CredentialVault
+from packages.openjiuwen_legacy_mcp.amounts import APPROVAL_CEILING
 from packages.openjiuwen_legacy_mcp.storage_utils import atomic_write_json, locked_read_json
 
 logger = logging.getLogger(__name__)
@@ -152,8 +153,10 @@ class UserRuntimeSettings(BaseModel):
     llm_model_name: str = Field(default="")
     vlm_base_url: str = Field(default="")
     vlm_model_name: str = Field(default="")
-    high_amount_threshold: float = Field(default=50000.0)
+    high_amount_threshold: float = Field(default=float(APPROVAL_CEILING))
     developer_mode: bool = Field(default=False)
+    # Separate opt-in for automatic synthetic layouts. Does not authorize screenshots or text.
+    desktop_sparse_layout_remote: bool = Field(default=False, strict=True)
 
     @field_validator("cdp_url")
     @classmethod
@@ -182,9 +185,9 @@ class UserRuntimeSettings(BaseModel):
     @field_validator("high_amount_threshold")
     @classmethod
     def _validate_threshold(cls, v: float) -> float:
-        if not math.isfinite(v) or v <= 0 or v > 1_000_000_000:
-            raise ValueError("high_amount_threshold must be a finite number in (0, 1_000_000_000]")
-        return round(float(v), 2)
+        if not math.isfinite(v) or not 0.01 <= v <= APPROVAL_CEILING or v != round(v, 2):
+            raise ValueError("审批门槛须在 0.01 至 50,000.00 元之间，最多两位小数。")
+        return v
 
 
 def _settings_path(runtime_dir: Path) -> Path:
@@ -229,6 +232,14 @@ def load_user_settings(runtime_dir: Path) -> UserRuntimeSettings:
             except ValueError:
                 logger.warning("Ignoring invalid HIGH_AMOUNT_THRESHOLD=%r", env_thresh)
 
+    # Clamp a previously accepted setting on read without discarding the user's other preferences.
+    if "high_amount_threshold" in data:
+        try:
+            prior = float(data["high_amount_threshold"])
+            if math.isfinite(prior) and prior >= 0.01:
+                data["high_amount_threshold"] = min(round(prior, 2), float(APPROVAL_CEILING))
+        except (TypeError, ValueError, OverflowError):
+            logger.warning("Invalid stored approval limit; validating with the settings schema")
     try:
         return UserRuntimeSettings.model_validate(data)
     except Exception as exc:

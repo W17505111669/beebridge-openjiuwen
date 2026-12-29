@@ -37,3 +37,9 @@ docs/reference/
 /.nocode-session.lock
 *.dpapi
 *.tsbuildinfo
+# Local builds of the synthetic Windows form and temporary client data.
+/examples/formlab/dist/
+/examples/formlab/data/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm

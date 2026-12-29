@@ -153,7 +153,7 @@ class TargetSystemProfile(BaseModel):
     secondary_field_aliases: List[str] = Field(default_factory=lambda: ["tax_id"])
     list_table_id: str = "twin-records-table"
     list_columns: List[str] = Field(
-        default_factory=lambda: ["AliasKey", "Entity", "Amount", "SecondaryID", "Status"]
+        default_factory=lambda: ["ID", "AliasKey", "Entity", "Amount", "SecondaryID", "Status"]
     )
     base_url: str = ""
     login_path: str = ""

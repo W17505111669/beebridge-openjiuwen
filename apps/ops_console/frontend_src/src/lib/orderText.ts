@@ -8,6 +8,7 @@ const states: Labels = {
   RUNNING: ["运行中", "Running"], FROZEN: ["已冻结", "Frozen"], PAUSED: ["已暂停", "Paused"],
   COMPLETED: ["队列已结束", "Queue finished"], CANCELLED: ["已取消", "Cancelled"],
   AWAITING_APPROVAL: ["等待审批", "Awaiting approval"], PENDING_APPROVAL: ["待审批", "Pending approval"],
+  APPROVED_WAITING: ["已批准，待执行", "Approved, awaiting execution"],
   NEEDS_APPROVAL: ["需审批", "Needs approval"], REQUEST_CREATE: ["预计新增", "Expected new"],
   READY: ["可预检", "Ready for lookup"], EXISTING: ["已有记录", "Existing"],
   WAIT_FIRST: ["等待首行", "Waiting for first row"], CONFLICT: ["订单冲突", "Conflict"],

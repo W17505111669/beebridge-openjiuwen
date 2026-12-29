@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from email import policy
+from email.errors import UndecodableBytesDefect
 from email.parser import BytesParser
 from hashlib import sha256
 from pathlib import Path
@@ -90,6 +91,22 @@ class Upload:
         return cls(source.name, source.read_bytes())
 
 
+def _browser_disposition(part) -> bool:
+    """Chromium uses literal UTF-8 inside quoted multipart file names (RFC 7578)."""
+    defects = part["Content-Disposition"].defects
+    if not defects:
+        return True
+    if any(not isinstance(issue, UndecodableBytesDefect) for issue in defects):
+        return False
+    raw = next(value for key, value in part.raw_items() if key.lower() == "content-disposition")
+    # Accept only the unambiguous browser form, with valid UTF-8 and no folded
+    # headers, duplicate parameters, controls, or alternative encodings.
+    decoded = raw.encode("ascii", "surrogateescape").decode("utf-8")
+    match = re.fullmatch(r'form-data; name="([^"\\\x00-\x1f\x7f]+)"; filename="([^"\\\x00-\x1f\x7f]+)"', decoded)
+    return bool(match and not match[2].isascii() and
+                match.groups() == (part.get_param("name", header="content-disposition"), part.get_filename()))
+
+
 def _fields(content_type: str, raw: bytes) -> list[tuple[str, str | Upload]]:
     media, _, params = content_type.partition(";")
     if media.lower() == "application/x-www-form-urlencoded":
@@ -107,7 +124,7 @@ def _fields(content_type: str, raw: bytes) -> list[tuple[str, str | Upload]]:
         name = part.get_param("name", header="content-disposition")
         if (part.get_content_disposition() != "form-data" or not name or part.is_multipart()
                 or part.get("Content-Transfer-Encoding") or len(part.get_all("Content-Disposition")) != 1
-                or part["Content-Disposition"].defects):
+                or not _browser_disposition(part)):
             raise ValueError("Ambiguous multipart form")
         content = part.get_payload(decode=True)
         filename = part.get_filename()

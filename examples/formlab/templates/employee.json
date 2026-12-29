@@ -1,0 +1,105 @@
+{
+  "id": "employee",
+  "name": "人员调动登记",
+  "version": "2.0",
+  "key": "number",
+  "button": "保存单据",
+  "fields": [
+    {
+      "id": "dept",
+      "label": "调入部门",
+      "type": "select",
+      "required": true,
+      "options": [
+        "研发中心",
+        "质检部",
+        "生产一部"
+      ]
+    },
+    {
+      "id": "name",
+      "label": "姓名",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "mode",
+      "label": "工作模式",
+      "type": "radio",
+      "required": true,
+      "value": "驻场",
+      "options": [
+        "驻场",
+        "混合",
+        "远程"
+      ]
+    },
+    {
+      "id": "number",
+      "label": "员工编号",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "device",
+      "label": "领用设备",
+      "type": "check",
+      "required": false,
+      "value": "false"
+    },
+    {
+      "id": "onboard",
+      "label": "生效日期",
+      "type": "date",
+      "required": true
+    },
+    {
+      "id": "asset",
+      "label": "资产编号",
+      "type": "text",
+      "required": true,
+      "when": "device",
+      "equals": "true"
+    },
+    {
+      "id": "pass",
+      "label": "开通门禁",
+      "type": "check",
+      "required": false,
+      "value": "false"
+    },
+    {
+      "id": "zone",
+      "label": "门禁区域",
+      "type": "select",
+      "required": true,
+      "when": "pass",
+      "equals": "true",
+      "options": [
+        "研发区",
+        "工厂区",
+        "全园区"
+      ]
+    },
+    {
+      "id": "note",
+      "label": "调动说明",
+      "type": "memo",
+      "required": false
+    },
+    {
+      "id": "source",
+      "label": "来源",
+      "type": "text",
+      "required": true,
+      "readOnly": true,
+      "value": "调配中心"
+    }
+  ],
+  "columns": [],
+  "rows": [],
+  "lockedValues": {
+    "dept": "质检部",
+    "name": "郝一鸣"
+  }
+}

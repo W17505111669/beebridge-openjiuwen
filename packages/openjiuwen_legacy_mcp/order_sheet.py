@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter, defaultdict
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from io import BytesIO
@@ -94,10 +94,11 @@ class _OrderParser(WorkSheetParser):
             return dict(row=row, column=col, data_type="invalid", value=number)
         if cell["data_type"] == "n" and number:
             cell["number"] = number
+            cell["style"] = int(element.get("s", "0"))
         return cell
 
 
-def _columns(cells: dict, mapping: dict, fields=FIELDS) -> dict:
+def header_labels(cells: dict) -> dict:
     labels = {}
     for index, cell in cells.items():
         value = cell["value"]
@@ -110,9 +111,14 @@ def _columns(cells: dict, mapping: dict, fields=FIELDS) -> dict:
             raise SheetError("表头存在重复列名")
         if label:
             labels[label] = index
+    return labels
+
+
+def _columns(cells: dict, mapping: dict, fields=FIELDS, *, allow_extra=False) -> dict:
+    labels = header_labels(cells)
     if not set(mapping.values()).issubset(labels):
         raise SheetError("表头缺少必填列")
-    if fields != FIELDS and set(mapping.values()) != set(labels):
+    if not allow_extra and fields != FIELDS and set(mapping.values()) != set(labels):
         raise SheetError("隔离发运仅接受已映射的五个文本列，请移除额外列")
     return {key: labels[mapping[key]] for key in fields}
 
@@ -181,7 +187,7 @@ def _check_visible_columns(dimensions: dict, columns: dict) -> None:
 
 
 def _rows(page, mapping: dict, header_row: int, include_hidden: bool, *,
-          fields=FIELDS, row_factory=_order_row) -> tuple[list[dict], list[int]]:
+          fields=FIELDS, row_factory=_order_row, allow_extra=False) -> tuple[list[dict], list[int]]:
     rows = []
     hidden_rows = []
     previous = 0
@@ -213,7 +219,7 @@ def _rows(page, mapping: dict, header_row: int, include_hidden: bool, *,
             if n == header_row:
                 if hidden and not include_hidden:
                     raise SheetError("表头位于隐藏行，需明确纳入")
-                columns = _columns(cells, mapping, fields)
+                columns = _columns(cells, mapping, fields, allow_extra=allow_extra)
                 if not include_hidden:
                     _check_visible_columns(parser.column_dimensions, columns)
                 continue
@@ -240,6 +246,21 @@ def _read(content: bytes, sheet: str, mapping: dict, header_row: int, include_hi
             or not all(isinstance(v, str) and v.strip() for v in mapping.values())
             or len(set(mapping.values())) != len(fields)):
         raise SheetError("映射必须指定四个不同列名" if fields==FIELDS else "请为所有字段指定不同列名")
+    with open_workbook(content) as book:
+        if sheet not in {page.title for page in book.worksheets}:
+            raise SheetError("未找到指定工作表")
+        rows, hidden_rows = _rows(book[sheet], mapping, header_row, include_hidden,
+                                  fields=fields, row_factory=row_factory)
+        excluded = [p.title for p in book.worksheets if p.sheet_state != "visible"
+                    and not (include_hidden and p.title == sheet)]
+        return dict(rows=rows, hidden_rows=hidden_rows, excluded_sheets=excluded)
+
+
+@contextmanager
+def open_workbook(content: bytes):
+    """Open a bounded, read-only .xlsx without following external references."""
+    if len(content) > MAX_FILE:
+        raise SheetLimit("文件超过 10 MiB")
     try:
         with ZipFile(BytesIO(content)) as archive:
             if sum(entry.file_size for entry in archive.infolist()) > 64 * 1024 * 1024:
@@ -250,13 +271,7 @@ def _read(content: bytes, sheet: str, mapping: dict, header_row: int, include_hi
             ):
                 raise SheetError("仅支持 .xlsx 工作簿")
         with closing(load_workbook(BytesIO(content), read_only=True, data_only=False, keep_links=False)) as book:
-            if sheet not in {page.title for page in book.worksheets}:
-                raise SheetError("未找到指定工作表")
-            rows, hidden_rows = _rows(book[sheet], mapping, header_row, include_hidden,
-                                      fields=fields, row_factory=row_factory)
-            excluded = [p.title for p in book.worksheets if p.sheet_state != "visible"
-                        and not (include_hidden and p.title == sheet)]
-            return dict(rows=rows, hidden_rows=hidden_rows, excluded_sheets=excluded)
+            yield book
     except SheetError:
         raise
     except Exception as exc:

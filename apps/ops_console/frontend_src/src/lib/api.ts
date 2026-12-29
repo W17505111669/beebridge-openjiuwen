@@ -1,3 +1,4 @@
+import * as consoleCatalog from "../flash/console-catalog.js";
 import type {
   BatchId,
   OrderBatch,
@@ -7,12 +8,13 @@ import type {
   AuditBundleItem,
   BrowserMode,
   DesktopAppProfile,
+  VisualSelection,
+  DesktopControlSpec,
   DesktopWindowInfo,
   DiscoveredDesktopControl,
   DiscoveredDomElement,
   HealthInfo,
   LaunchCdpBrowserResponse,
-  LedgerData,
   OverviewData,
   PendingInterrupt,
   RunHistoryItem,
@@ -20,7 +22,6 @@ import type {
   SettingsUpdateRequest,
   TargetSystemProfile,
   TestLlmResponse,
-  TutorialStatusResponse,
 } from "../types";
 import {parseBatch, parsePreview, parseRecent, parseTargets} from "./orders.ts";
 import {visionClient} from "./windowsVision.ts";
@@ -67,9 +68,29 @@ export class ApiError extends Error {
 
 class BeeBridgeApiClient {
   private apiKey = "";
+  private readonly visualOffers = new Map<string,VisualSelection & {
+    image:string; expires:number; binding:string; profileId:string
+  }>();
+
+  visualSelection(profile:DesktopAppProfile) {
+    const grant=this.visualOffers.get(profile.ai_enhancement?.scan_id ?? "");
+    return grant && grant.binding===profile.window_binding && grant.profileId===profile.profile_id ? grant : undefined;
+  }
+
+  async addVisualField(profile:DesktopAppProfile, region:string, name:string) {
+    const grant=this.visualSelection(profile);
+    if (!grant || grant.expires<=Date.now() || !grant.regions.includes(region))
+      throw new Error("本次选区已过期，请重新识别。");
+    return this.request<{profile:DesktopAppProfile;control:DesktopControlSpec;message:string;
+      click_dispatched:false;stored:boolean;region:string;action_id:string;status:"FIELD_REGISTERED"}>(
+      "/api/desktop/visual-input", {method:"POST",cache:"no-store",body:JSON.stringify({
+        ticket:grant.ticket,scan_id:grant.scan_id,region,name,confirm_registration:true,
+      })});
+  }
   private onUnauthorized?: () => void;
 
   setApiKey(key: string) {
+    if (this.apiKey !== key.trim()) this.visualOffers.clear();
     this.apiKey = key.trim();
   }
 
@@ -305,7 +326,7 @@ class BeeBridgeApiClient {
       token,revision,reviewed:true,declare_save:true,wait_s:5
     },{signal:AbortSignal.timeout(15000)});
   }
-  planCatalog() { return this.planRequest<PlanCatalog>("/catalog"); }
+  planCatalog() { return this.planRequest<PlanCatalog>("/catalog").then(consoleCatalog.planCatalog); }
   plans() { return this.planRequest<{items:PlanRecord[]}>(""); }
   validatePlan(flow:Flow) { return this.planRequest<Validation>("/validate",{flow}); }
   draftPlan(text:string) { return this.planRequest<Validation & {flow:Flow}>("/draft",{text}); }
@@ -411,10 +432,11 @@ class BeeBridgeApiClient {
       mcp_tools: Array<Record<string, unknown>>;
       templates: Record<string, TargetSystemProfile>;
       registered_server_tools: Array<Record<string, unknown>>;
-    }>("/api/profiles");
+    }>("/api/profiles").then(consoleCatalog.profiles);
   }
 
   discoverWebProfile(body: {
+    refresh_registered?: boolean;
     url: string;
     purpose?: string;
     profile_id?: string;
@@ -508,7 +530,7 @@ class BeeBridgeApiClient {
   }
 
   bindingHistory() {
-    return this.bindingRequest("history", {}).then(parseHistory);
+    return this.bindingRequest("history", {}).then(parseHistory).then(consoleCatalog.visibleRows);
   }
 
   checkHandoff(action_id: string) {
@@ -522,7 +544,7 @@ class BeeBridgeApiClient {
       desktop_supported: boolean;
       profiles: DesktopAppProfile[];
       mcp_tools: Array<Record<string, unknown>>;
-    }>("/api/desktop/profiles");
+    }>("/api/desktop/profiles").then(consoleCatalog.profiles);
   }
 
   getDesktopWindows() {
@@ -558,7 +580,7 @@ class BeeBridgeApiClient {
     });
   }
 
-  discoverDesktopApp(body: {
+  async discoverDesktopApp(body: {
     title_regex: string;
     window_pin?: string;
     profile_id?: string;
@@ -567,7 +589,8 @@ class BeeBridgeApiClient {
     capture_preview?: boolean;
     enable_ai_enhance?: boolean;
   }) {
-    return this.request<{
+    const result=await this.request<{
+      visual_selection?: VisualSelection;
       access?: DesktopAccess;
       status: string;
       controls_discovered: number;
@@ -586,6 +609,17 @@ class BeeBridgeApiClient {
       method: "POST",
       body: JSON.stringify(body),
     });
+    const grant=result.visual_selection;
+    const profile=result.profile;
+    for (const [id,old] of this.visualOffers) {
+      if (old.expires<=Date.now() || old.profileId===profile.profile_id) this.visualOffers.delete(id);
+    }
+    if (grant && grant.scan_id===profile.ai_enhancement?.scan_id && profile.window_binding) {
+      this.visualOffers.set(grant.scan_id,{...grant,image:result.screenshot_b64,
+        expires:Date.now()+grant.expires_in*1000,binding:profile.window_binding,profileId:profile.profile_id});
+      while (this.visualOffers.size>4) this.visualOffers.delete(this.visualOffers.keys().next().value!);
+    }
+    return result;
   }
 
   captureDesktopSnapshot(titleRegex: string, profileId = "desktop-preview") {
@@ -691,13 +725,7 @@ class BeeBridgeApiClient {
     if (profileId) qs.set("profile_id", profileId);
     return this.request<{ profile_id: string; count: number; items: RunHistoryItem[] }>(
       `/api/runs?${qs.toString()}`
-    );
-  }
-
-  getLiveLedger(profileId: string) {
-    return this.request<LedgerData>(
-      `/api/ledger/live?profile_id=${encodeURIComponent(profileId)}`
-    );
+    ).then(consoleCatalog.records);
   }
 
   getCurrentSkill(profileId: string) {
@@ -711,7 +739,7 @@ class BeeBridgeApiClient {
   getApprovals() {
     return this.request<{ items: PendingInterrupt[]; checkpointer_available: boolean; review_required?:import("./inbox").Review[] }>(
       "/api/approvals"
-    );
+    ).then(consoleCatalog.records);
   }
 
   resumeApproval(
@@ -738,7 +766,7 @@ class BeeBridgeApiClient {
       audit_chain_valid: boolean;
       total: number;
       items: AuditBundleItem[];
-    }>(`/api/audit/bundles?limit=${limit}`);
+    }>(`/api/audit/bundles?limit=${limit}`).then(consoleCatalog.records);
   }
 
   getBenchmarks() {
@@ -746,30 +774,7 @@ class BeeBridgeApiClient {
   }
 
   getEcosystemTelemetry() {
-    return this.request<Record<string, unknown>>("/api/ecosystem/telemetry");
-  }
-
-  getTutorialStatus() {
-    return this.request<TutorialStatusResponse>("/api/tutorial/status");
-  }
-
-  startLocalSandbox() {
-    return this.request<{
-      status: string;
-      available?: boolean;
-      url?: string;
-      message?: string;
-      [key: string]: unknown;
-    }>("/api/tutorial/start-local-sandbox", {
-      method: "POST",
-    });
-  }
-
-  runTutorialScenario(scenarioId: "A" | "B" | "C", profileId: string) {
-    return this.request<Record<string, unknown>>(
-      `/api/scenarios/${scenarioId}?profile_id=${encodeURIComponent(profileId)}`,
-      { method: "POST" }
-    );
+    return this.request<Record<string, unknown>>("/api/ecosystem/telemetry").then(consoleCatalog.ecosystem);
   }
 
   setChaosFaults(faults: string[]) {
@@ -781,12 +786,6 @@ class BeeBridgeApiClient {
 
   resetChaos() {
     return this.request<{ active_faults: string[] }>("/api/chaos/reset", {
-      method: "POST",
-    });
-  }
-
-  resetDemoEnvironment() {
-    return this.request<Record<string, unknown>>("/api/demo/reset", {
       method: "POST",
     });
   }
@@ -844,8 +843,16 @@ class BeeBridgeApiClient {
     });
   }
 
-  getDiagnostics() {
-    return this.request<Record<string, unknown>>("/api/settings/diagnostics");
+  async getDiagnostics() {
+    const [report, web, desktop] = await Promise.all([
+      this.request<Record<string, unknown>>("/api/settings/diagnostics"),
+      this.getWebProfiles(), this.getDesktopProfiles()
+    ]);
+    return {
+      ...report, profiles_count: web.profiles.length + desktop.profiles.length,
+      web_profiles_count: web.profiles.length, desktop_profiles_count: desktop.profiles.length,
+      recent_run_statuses: consoleCatalog.visibleRows(report.recent_run_statuses),
+    };
   }
 }
 

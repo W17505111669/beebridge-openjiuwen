@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import httpx
@@ -54,9 +55,9 @@ def flash_key(root, new=None):
     return win32crypt.CryptUnprotectData(path.read_bytes(), None, None, None, 1)[1].decode()
 
 
-def inference_options(url, model):
+def inference_options(url, model, *, deliberate=False):
     if url.startswith("https://api.deepseek.com/") and model=="deepseek-flash":
-        return {"thinking":{"type":"disabled"}}
+        return {"thinking":{"type":"enabled" if deliberate else "disabled"}}
     return {}
 
 
@@ -109,11 +110,53 @@ def challenge(target):
     return f'计算 {a} + {b}。仅返回一个 JSON 对象，唯一键为 answer，值为整数。', check
 
 
-async def completion(config, messages, *, limit=96, timeout=18, transport=None):
+@dataclass(frozen=True)
+class ToolCall:
+    name: str
+    call_id: str = ""
+
+
+class InvalidToolRequest(ValueError):
+    """Carry only metering information when an untrusted tool response fails validation."""
+    def __init__(self,tokens):
+        super().__init__("unapproved tool request")
+        self.tokens=tokens
+
+
+def _parse_tools(message, schemas) -> tuple[ToolCall,...]:
+    calls=message["tool_calls"]
+    if not schemas or not isinstance(calls,list) or not 1<=len(calls)<=len(schemas):
+        raise ValueError("unexpected tool count")
+    allowed={s["function"]["name"] for s in schemas}
+    seen=set()
+    batch=[]
+    for item in calls:
+        function=item["function"]
+        name=function["name"]
+        call_id=item["id"]
+        if (item.get("type")!="function" or not isinstance(call_id,str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",call_id) or call_id in seen
+                or name not in allowed or not isinstance(function["arguments"],str)
+                or json.loads(function["arguments"])!={}):
+            raise ValueError("unapproved tool request")
+        seen.add(call_id)
+        allowed.remove(name)
+        batch.append(ToolCall(name,call_id))
+    return tuple(batch)
+
+
+async def completion(config, messages, *, limit=96, timeout=18, transport=None, tools=None, json_mode=False,
+                     deliberate=False, temperature=0.0, capture=None):
     url, model, key = config
     headers = {"Authorization":"Bearer "+key} if key else {}
-    body = dict(model=model, messages=messages, max_tokens=limit, temperature=0, stream=False)
-    body.update(inference_options(url, model))
+    body = dict(model=model, messages=messages, max_tokens=limit, stream=False)
+    body.update(inference_options(url, model, deliberate=deliberate))
+    if body.get("thinking",{}).get("type")!="enabled":
+        body["temperature"]=temperature
+    if tools:
+        body.update(tools=tools,tool_choice="auto")
+    elif json_mode:
+        body["response_format"]={"type":"json_object"}
     async with httpx.AsyncClient(timeout=timeout, transport=transport, trust_env=False, follow_redirects=False) as client:
         async with client.stream("POST", url, headers=headers, json=body) as response:
             response.raise_for_status()
@@ -124,9 +167,20 @@ async def completion(config, messages, *, limit=96, timeout=18, transport=None):
                     raise ValueError("response too long")
     data = json.loads(raw)
     top = data["choices"][0]
-    text = top["message"]["content"].strip()
-    if not text or top["message"].get("tool_calls") or top.get("finish_reason") == "length":
-        raise ValueError("invalid completion")
+    message=top["message"]
     usage = data.get("usage") or {}
     tokens = usage.get("total_tokens") if isinstance(usage,dict) else None
-    return text, tokens if type(tokens) is int and 0 <= tokens < 1_000_000 else None
+    tokens = tokens if type(tokens) is int and 0 <= tokens < 1_000_000 else None
+    if capture is not None:
+        capture(message.get("content"),status="received",tokens=tokens,finish=top.get("finish_reason"))
+    if top.get("finish_reason") in {"length","content_filter"}:
+        raise ValueError("truncated response")
+    if message.get("tool_calls"):
+        try:
+            return _parse_tools(message,tools),tokens
+        except (ValueError,KeyError,TypeError,AttributeError,RecursionError):
+            raise InvalidToolRequest(tokens) from None
+    text = message["content"].strip()
+    if not text:
+        raise ValueError("missing completion")
+    return text,tokens

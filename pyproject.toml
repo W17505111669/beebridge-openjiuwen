@@ -48,6 +48,9 @@ dev = [
 where = ["."]
 include = ["packages*", "apps*", "benchmarks*"]
 
+[tool.setuptools.package-data]
+"packages.swarm_agents" = ["agents/*/*.md", "agent_templates.yaml"]
+
 [project.scripts]
 beebridge = "packages.openjiuwen_legacy_mcp.cli:main"
 

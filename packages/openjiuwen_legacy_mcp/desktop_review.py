@@ -165,8 +165,9 @@ def _read(db,ledger,action):
         result=json.loads(row["result"])
         require(isinstance(result.get("profile_id"),str) and isinstance(result.get("business_id"),str)
                 and isinstance(key,list) and len(key)==4 and result.get("run_id") and result.get("action_id")
-                and key[:3]==["local","desktop:"+result["profile_id"].casefold(),"EXECUTE"]
-                and result["business_id"]==key[3] and result["action_id"]==action
+                and (key==list(intent.draft_identity(result["profile_id"],action)) or
+                     (key[:3]==["local","desktop:"+result["profile_id"].casefold(),"EXECUTE"]
+                      and result["business_id"]==key[3])) and result["action_id"]==action
                 and row["root_run_id"]==result["run_id"] and not row["interrupt_id"])
         trail=con.execute("SELECT phase,evidence_ref FROM operation_events WHERE action_id=? AND k=? ORDER BY seq",
                           (action,row["k"])).fetchall()
@@ -188,7 +189,9 @@ def _read(db,ledger,action):
     require(source.outcome=="UNVERIFIED" and source.run_id==result["run_id"]
             and source.tool_name=="desktop.auto."+result["profile_id"]
             and source.bundle_sha256==trail[3]["evidence_ref"]==result["audit_sha256"]
-            and refs.get("business_id")==key[3] and result.get("audit_status")=="SEALED")
+            and refs.get("business_id")==result["business_id"] and result.get("audit_status")=="SEALED")
+    if key[2]=="FILL":
+        require(refs.get("draft") is True and not result.get("save_attempted"))
     plan=refs.get("fill_review")
     require(plan and plan.get("version") in (1,2) and plan["fields"]>0)
     if row["state"]!="UNVERIFIED":

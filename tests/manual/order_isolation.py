@@ -29,6 +29,7 @@ def _files(root):
                 if name.endswith(".py"):
                     yield (current / name).relative_to(root)
     for pattern in (DIST + "/assets/*.css", DIST + "/assets/*.js", "packages/swarm_agents/*.yaml",
+                    "packages/swarm_agents/agents/*/*.md",
                     "packages/twin_sandbox/profiles/*.json", "packages/twin_sandbox/profiles/desktop/*.json",
                     "packages/swarm_agents/skills/*/SKILL.md", "apps/*/injected/*.js",
                     "packages/*/injected/*.js", "apps/legacy_expense_portal/migrations/*.sql"):

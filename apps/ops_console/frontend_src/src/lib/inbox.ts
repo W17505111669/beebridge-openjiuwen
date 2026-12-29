@@ -38,7 +38,8 @@ export function queueState(global:ReadState, workbook:ReadState, synced:boolean)
   if(global!=="ready") return global;
   // A valid global view cannot authorize the UI to rely on an obsolete local workbook.
   // Mismatch guards batch decisions only. Web and desktop rely on their own approvals.
-  return workbook==="ready" && synced ? "ready" : "mismatch";
+  if (workbook !== "ready") return workbook==="loading" ? "loading" : "failed";
+  return synced ? "ready" : "mismatch";
 }
 
 export function approvalBadgeCurrent(batch:OrderBatch|null, pending:PendingInterrupt[]){

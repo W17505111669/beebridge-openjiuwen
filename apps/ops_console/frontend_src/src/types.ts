@@ -1,12 +1,33 @@
 export type Lang = "zh" | "en";
 
-export type NavSection = "orders" | "plans" | "inbox" | "apps" | "workspace" | "approvals" | "insights" | "settings";
+export type NavSection = "excel" | "orders" | "plans" | "inbox" | "apps" | "workspace" | "approvals" | "insights" | "settings";
 
 export type AppKind = "web" | "desktop";
 
 export type BrowserMode = "resident" | "visible_persistent" | "cdp" | "headless";
 
+export interface VisualRegion {
+  id: string;
+  kind?: string;
+  role?: string;
+  state?: string;
+  bounds: [number,number,number,number];
+}
+
+export interface VisualSelection {
+  ticket:string;
+  scan_id:string;
+  regions:string[];
+  expires_in:number;
+}
+
 export interface AiEnhancementMeta {
+  vlm_status?: string;
+  vlm_requested?: boolean;
+  threshold?: number;
+  regions?: number;
+  scan_id?: string;
+  region_details?: VisualRegion[];
   enhanced: boolean;
   mode?: string;
   model_name?: string;
@@ -197,7 +218,28 @@ export interface FieldReadbackItem {
   matched: boolean;
 }
 
+export interface RoleBudget {
+  used: number;
+  limit: number;
+  recovery: number;
+  recovery_limit: number;
+}
+
 export interface StepTimelineItem {
+  budget?: RoleBudget;
+  roles?: Record<string, RoleBudget>;
+  decision_data?: {
+    problem?: string;
+    evidence?: string[];
+    proposed_action?: string;
+    next_agent?: string | null;
+    requires_approval?: boolean | null;
+    requested_tools?: string[];
+    provided_refs?: string[];
+    memory_queried?: boolean;
+    memory_ref?: string | null;
+    memory_use?: string;
+  };
   model?: string;
   role?: string;
   tokens?: number | null;
@@ -344,7 +386,11 @@ export interface FeedItem {
   hash?: string;
 }
 
+export type ConsoleScope = "main" | "binding" | "orders" | "order-plans" | "transfer" | "teaching" | "nocode";
 export interface HealthInfo {
+  console_scope?: ConsoleScope;
+  plans_enabled?: boolean;
+  desktop_batches_enabled?: boolean;
   status: string;
   auth_required: boolean;
   public_demo_mode: boolean;
@@ -388,6 +434,7 @@ export interface CdpStatusInfo {
 }
 
 export interface UserRuntimeSettings {
+  desktop_sparse_layout_remote?: boolean;
   browser_mode: BrowserMode;
   browser_channel: "auto" | "msedge" | "chrome" | "chromium" | string;
   cdp_url: string;
@@ -401,6 +448,7 @@ export interface UserRuntimeSettings {
 }
 
 export interface SettingsPayload {
+  model_locked?: boolean;
   settings: UserRuntimeSettings;
   presets: Record<string, ModelPreset>;
   llm_key_configured: boolean;
@@ -425,6 +473,7 @@ export interface SettingsUpdateRequest extends Partial<UserRuntimeSettings> {
 }
 
 export interface TestLlmResponse {
+  missingKey?: boolean;
   ok: boolean;
   target: string;
   latency_ms: number;

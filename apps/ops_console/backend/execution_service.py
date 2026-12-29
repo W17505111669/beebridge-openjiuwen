@@ -683,7 +683,16 @@ async def _execute_heterogeneous_profile(req: Any, *, root_run_id: str = "") -> 
     if profile_id == "dolibarr-erp-sync":
         raise HTTPException(422, detail={"error_code": "PROFILE_MISMATCH"})
     eff_run = f"swarm_{uuid.uuid4().hex[:8]}"
-    eff_key = req.idempotency_key.strip()
+    try:
+        prof = (await asyncio.to_thread(_resolve_profile_sync, profile_id)).model_copy(deep=True)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, detail={"error_code":"PROFILE_NOT_FOUND","message":"请重新选择应用"}) from exc
+    if prof.profile_id != profile_id:
+        raise HTTPException(422, detail={"error_code": "PROFILE_MISMATCH"})
+    try:
+        eff_key = intent.web_reference(req.idempotency_key, prof.custom_fields, req.payload)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"error_code": "ORDER_MISMATCH", "message":str(exc)}) from exc
     if not eff_key:
         raise HTTPException(422, detail={"error_code": "ORDER_REQUIRED", "message": "请提供业务单号或持久业务引用"})
     db = _api().RUNTIME_DIR / "web_requests.db"
@@ -733,9 +742,6 @@ async def _execute_heterogeneous_profile(req: Any, *, root_run_id: str = "") -> 
             )
 
     try:
-        prof = (await asyncio.to_thread(_resolve_profile_sync, profile_id)).model_copy(deep=True)
-        if prof.profile_id != profile_id:
-            raise HTTPException(422, detail={"error_code": "PROFILE_MISMATCH"})
         expense = profile_id in {"legacy-expense-portal", "internal-expense-ticket"}
         base_url = _get_expense_portal_url() if expense else prof.base_url.rstrip("/")
         if not base_url:
@@ -1412,7 +1418,13 @@ def _collect_ecosystem_telemetry_sync() -> Dict[str, Any]:
                     evo_records_count += len(raw_evo.get("records") or raw_evo.get("entries") or raw_evo)
             except Exception:
                 logger.warning("Failed to parse evolution history %s", evo_file, exc_info=True)
-    active_skill = _load_active_skill_sync(_api().EVENT_BUS.active_profile_id or "dolibarr-erp-sync")
+    # A catalog deletion can race a telemetry poll. Keep the rest of the
+    # diagnostics available without reporting a different application's skill.
+    active_profile = _api().EVENT_BUS.active_profile_id
+    try:
+        active_skill = _load_active_skill_sync(active_profile) if active_profile else None
+    except FileNotFoundError:
+        active_skill = None
     topo = load_swarm_topology()
     all_checkpoints = _api().CHECKPOINTER.list_all()
     total_checkpoints = len(all_checkpoints)
@@ -1453,8 +1465,8 @@ def _collect_ecosystem_telemetry_sync() -> Dict[str, Any]:
             "recoveries_count": min(total_checkpoints, persisted_resolved),
         },
         "evolution_and_skill_rail": {
-            "active_skill_id": active_skill.skill_id,
-            "active_skill_version": active_skill.version,
+            "active_skill_id": active_skill.skill_id if active_skill else "",
+            "active_skill_version": active_skill.version if active_skill else "",
             "evolved_records_count": evo_records_count,
             "skill_zip_count": len(evolved_zips),
             "zero_token_hits": max(_api().EVENT_BUS.zero_token_hits_count, zero_token_bundles),
@@ -1466,5 +1478,3 @@ def _collect_ecosystem_telemetry_sync() -> Dict[str, Any]:
             "plaintext_leaks_blocked": 0,
         },
     }
-
-

@@ -802,6 +802,8 @@ async def discover_profile_with_preview(
     headless: bool = True,
     capture_screenshot: bool = True,
     browser_channel: str = "",
+    registered_login=None,
+    require_entry: bool = False,
 ) -> tuple[TargetSystemProfile, List[Dict[str, Any]], str]:
     """启动 Playwright 自动巡检目标网页可交互控件信号，并返回草稿 Profile、元素清单及预览截图。"""
     # Validate target URL upfront via schema validator before opening Playwright
@@ -831,11 +833,15 @@ async def discover_profile_with_preview(
             )
             page = await context.new_page()
             login_meta: Optional[Dict[str, str]] = None
-            if login_url.strip():
+            if registered_login:
+                await registered_login(page)
+            elif login_url.strip():
                 TargetSystemProfile._validate_safe_url(login_url, "login_url", allow_relative=False)
                 await page.goto(login_url.strip(), wait_until="domcontentloaded")
                 login_meta = await _maybe_login(page, login_url.strip(), username, password)
             await page.goto(url, wait_until="domcontentloaded")
+            if require_entry and page.url != url:
+                raise ValueError("当前页面与登记的表单地址不一致，请核对登录状态和表单路径。")
             dom_info = await _extract_interactive_elements(page)
             screenshot_b64 = ""
             if capture_screenshot:

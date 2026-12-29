@@ -332,6 +332,7 @@ from apps.ops_console.backend.routers import (  # noqa: E402
     approvals,
     desktop,
     desktop_bindings,
+    desktop_batches,
     order_batches,
     plans,
     demonstrations,
@@ -343,7 +344,7 @@ from apps.ops_console.backend.routers import (  # noqa: E402
 )
 
 _RUNTIME_MCP_SERVER: LegacyMCPServer = profiles.build_profile_server(list_target_profiles(RUNTIME_DIR / "profiles"))
-_ROUTER_MODULES: tuple[Any, ...] = (telemetry, approvals, desktop, desktop_bindings, order_batches, plans,
+_ROUTER_MODULES: tuple[Any, ...] = (telemetry, approvals, desktop, desktop_bindings, desktop_batches, order_batches, plans,
                                     demonstrations, transfers, profiles, scenarios, settings)
 for _router_mod in _ROUTER_MODULES:
     app.include_router(_router_mod.router)

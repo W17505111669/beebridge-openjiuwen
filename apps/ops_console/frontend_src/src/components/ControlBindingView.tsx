@@ -17,10 +17,10 @@ import { WindowsVisionReview } from "./WindowsVisionReview";
 import { validVisionInstance } from "../lib/windowsVision";
 import "./controlBinding.css";
 
-type Props = {lang: Lang; profile?: DesktopAppProfile; disabled?: boolean; onOpen?: () => void};
+type Props = {lang: Lang; localPractice?: boolean; profile?: DesktopAppProfile; disabled?: boolean; onOpen?: () => void};
 type Page = "mapping" | "form" | "preview" | "history";
 
-export function ControlBindingLauncher({profile, lang, disabled, onOpen}: Props) {
+export function ControlBindingLauncher({profile, localPractice, lang, disabled, onOpen}: Props) {
   const [open, setOpen] = useState(false);
   const title = profile ? tr(lang,"字段标定与单笔填报","Map fields & fill one form") : tr(lang,"交接记录","Handoffs");
   // Render outside the legacy desktop form. Enter in this dialog must never submit that form.
@@ -30,11 +30,11 @@ export function ControlBindingLauncher({profile, lang, disabled, onOpen}: Props)
       {profile ? <ClipboardList size={16}/> : <History size={16}/>}{title}
     </button>
     {open && createPortal(<ControlBindingView key={JSON.stringify([profile?.profile_id, profile?.window_title_regex, profile?.executable_name])}
-      profile={profile} lang={lang} title={title} close={() => setOpen(false)}/>, document.body)}
+      profile={profile} localPractice={localPractice} lang={lang} title={title} close={() => setOpen(false)}/>, document.body)}
   </>;
 }
 
-function ControlBindingView({lang, profile, title, close}: Props & {title: string; close: () => void}) {
+function ControlBindingView({lang, localPractice, profile, title, close}: Props & {title: string; close: () => void}) {
   const t = (zh: string, en: string) => tr(lang, zh, en);
   const [windowTitle, setWindowTitle] = useState("");
   const [ambiguous, setAmbiguous] = useState(false);
@@ -237,7 +237,7 @@ function ControlBindingView({lang, profile, title, close}: Props & {title: strin
             <BindingHistory lang={lang} items={items} check={check}/>
           </> : snapshot && review && <>
             {showMap && <>
-              {target && !busy && !historyOnly && !historyError && validVisionInstance(snapshot.vision_instance) &&
+              {!localPractice && target && !busy && !historyOnly && !historyError && validVisionInstance(snapshot.vision_instance) &&
                 <WindowsVisionReview lang={lang} mapping={snapshot.controls}
                   target={{mode:"B2",profile_id:target.profile_id,title_regex:target.title_regex,
                     fingerprint:snapshot.fingerprint,vision_instance:snapshot.vision_instance}}/>}

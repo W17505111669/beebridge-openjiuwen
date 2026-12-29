@@ -11,34 +11,16 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 from uuid import uuid4
-import webbrowser
-import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def stage(check):
-    if sys.platform != "win32" or not (ROOT / ".git").exists():
-        raise RuntimeError("请在 Windows 开发副本中启动。")
     sys.path.insert(0, str(ROOT / "tests/manual"))
-    from order_isolation import environment
-    work = Path(tempfile.mkdtemp(prefix="BeeBridge-Practice-", dir=ROOT.parent))
-    print("本轮独立练习目录", work, flush=True)
-    archive = work / "source.zip"
-    subprocess.run(["git", "archive", "--format=zip", "--output", str(archive), "HEAD",
-                    "apps", "packages", ".env.example", "pyproject.toml", "tests/manual/DispatchDesk.cs"],
-                   cwd=ROOT, check=True)
-    source = work / "src"
-    with zipfile.ZipFile(archive) as z:
-        if any({".env",".runtime","node_modules","logs"}.intersection(Path(k).parts) for k in z.namelist()):
-            raise RuntimeError("Unexpected runtime content")
-        z.extractall(source)
-    shutil.copyfile(source/".env.example",source/".env")
-    env = environment(work)
-    env.update(BEEBRIDGE_LOCAL_NO_AUTH="true", BEEBRIDGE_LOCAL_ONLY="true")
+    from portable_practice import prepare
+    work, source, env = prepare("binding")
     compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     exe = work / "DispatchDesk.exe"
     subprocess.run([compiler, "/nologo", "/codepage:65001", "/target:winexe", "/out:"+str(exe),
@@ -109,6 +91,8 @@ def worker(title,check):
         @api.app.middleware("http")
         async def only_practice(request, call_next):
             path = request.url.path
+            if path == "/api/health":
+                request.state.console_scope = "binding"
             if request.headers.get("host") != host or request.headers.get("origin",url) != url:
                 return JSONResponse(status_code=403,content={"detail":"Local practice only"})
             if request.method not in ("GET","HEAD"):
@@ -138,15 +122,7 @@ def worker(title,check):
 
         print("\n只用合成资料。打开操作台，选择发运登记练习，再点“字段标定与单笔填报”。")
         print("按 Ctrl+C 停止控制台，关闭前请先核对交接记录。",url,flush=True)
-        import threading
         server = uvicorn.Server(uvicorn.Config(api.app,host="127.0.0.1",log_level="warning"))
-        def launch():
-            for _ in range(100):
-                if server.started:
-                    webbrowser.open(url)
-                    return
-                time.sleep(.1)
-        threading.Thread(target=launch,daemon=True).start()
         server.run(sockets=[sock])
         return 0
     finally:

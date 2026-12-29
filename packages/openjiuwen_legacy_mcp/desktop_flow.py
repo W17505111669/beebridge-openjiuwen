@@ -100,7 +100,10 @@ def registered_root(backend, pid, title, declaration):
         _block("无法核实子窗口对应的原应用。")
     leaf.check()
     for owner, child in zip(chain, chain[1:]):
-        matches = owner.backend.matching_windows(owner.pattern)
+        # The registered pattern covers the whole workflow, including its child.
+        # Resolve the already-bound owner by its exact title within that scope.
+        matches = [item for item in owner.backend.matching_windows(owner.pattern)
+                   if item[1] == owner.title]
         if (owner.pid != pid or len(matches) != 1 or matches[0][:2] != (owner.hwnd, owner.title)
                 or backend.window_process_id(owner.hwnd) != pid
                 or backend.owner_handle(child.hwnd) != owner.hwnd):

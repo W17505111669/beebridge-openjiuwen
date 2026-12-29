@@ -9,11 +9,14 @@ import {withNodes} from "../src/lib/planSteps.ts";
 const server=await createServer({root:fileURLToPath(new URL("../",import.meta.url)),configFile:false,
   server:{middlewareMode:true,hmr:false,watch:null},optimizeDeps:{noDiscovery:true}});
 after(()=>server.close());
-test("workflow practice tells both languages to run in the development copy",async()=>{
-  const {tutorialLessons}=await server.ssrLoadModule("/src/components/TutorialLessons.ts");
+test("workflow lessons point to the shipped order, recording and transfer exercises",async()=>{
+  const {guideLessons}=await import("../src/flash/tutorial-lessons.js");
   for(const lang of ["zh","en"]) {
-    const lesson=tutorialLessons(lang).find(x=>x.command?.includes("Start-D14-Practice.cmd"));
-    assert.match(lesson.commandHint,/BeeBridge-Dev/);
+    const lessons=guideLessons(lang);
+    for (const [id,n] of [["flows",14],["record",15],["transfer",16]]) {
+      const page=lessons.find(x=>x.id===id);
+      assert.ok(JSON.stringify(page).includes("Start-D"+n+"-Practice.cmd"),id);
+    }
   }
 });
 async function html(name,props) {

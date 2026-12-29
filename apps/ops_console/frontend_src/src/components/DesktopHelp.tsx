@@ -18,6 +18,16 @@ export function DesktopHelp({lang,profileId,binding,runId,provided,busy}:Props) 
   const generation=useRef(0);
   const disabled=!binding || loading || busy;
   const inputs=JSON.stringify(provided);
+  const reasonMessages:Record<string,[string,string]>={
+    NO_MODEL:["本次未调用模型。请检查配置和本轮远端授权。","No model was called. Check configuration and permission."],
+    MODEL_TIMEOUT:["模型回复超时，已显示本机诊断。","The model timed out. Showing local checks."],
+    MODEL_AUTH:["模型服务拒绝了凭据或访问权限，已显示本机诊断。","Model access was denied. Showing local checks."],
+    MODEL_QUOTA:["模型额度不足或请求受限，已显示本机诊断。","The model is rate-limited or out of quota."],
+    MODEL_UNAVAILABLE:["模型服务请求失败，已显示本机诊断。","The model request failed. Showing local checks."],
+    MODEL_FORMAT:["无法解析模型返回的内容或工具请求，已显示本机诊断。","The model response or tool request could not be parsed."],
+    UNVERIFIED_MODEL:["模型已回复，但内容未通过答复校验，已显示本机诊断。","The model replied, but the answer failed validation."],
+  };
+  const reasonMessage=reply && Object.hasOwn(reasonMessages,reply.reason) ? reasonMessages[reply.reason] : undefined;
   useEffect(()=>{
     generation.current++;
     setReply(undefined);
@@ -85,11 +95,7 @@ export function DesktopHelp({lang,profileId,binding,runId,provided,busy}:Props) 
         </div>}
         <strong>{reply.source==="LLM"?t("模型分析","Model analysis")+" · "+reply.model:t("本机规则诊断","Local diagnostic")}</strong>
         <p className="mt-1 whitespace-pre-wrap break-words">{reply.answer}</p>
-        {reply.reason==="NO_MODEL" && <p className="mt-1 text-slate-500">{t(
-          "未调用模型。可在设置中检查本机模型地址和名称。",
-          "No model called. Check the local model address and name in Settings.")}</p>}
-        {["MODEL_UNAVAILABLE","UNVERIFIED_MODEL"].includes(reply.reason) && <p className="mt-1 text-slate-500">
-          {t("没有可采用的模型回答，已显示本机诊断。","No usable model reply. Showing local checks.")}</p>}
+        {reasonMessage && <p className="mt-1 text-slate-500">{t(...reasonMessage)}</p>}
       </div>}
     </div>
   </details>;

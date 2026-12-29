@@ -91,7 +91,7 @@ def contract(spec,path):
         create = writable.keys()==fields.keys() and all(
             not writable[k][2] and not fields[k][2] and writable[k][1]==fields[k][1] for k in fields)
     except (KeyError, TypeError, ValueError, AttributeError):
-        pass
+        create = False  # A readable endpoint may lack a usable write contract.
     return fields, create
 
 
@@ -112,7 +112,7 @@ def discover(spec,profile):
         try:
             fields,create=contract(spec,path)
         except (KeyError,ValueError,TypeError,AttributeError):
-            pass
+            fields, create = {}, False
         for key,(title,_,_) in fields.items():
             matches=[label for label in editable if normalized(label) in {normalized(key),normalized(title)}]
             if len(matches)==1:

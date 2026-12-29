@@ -210,6 +210,14 @@ export function getStatusMeta(report: ExecutionReportData, lang: Lang): {
     if (closedReviewWarning(report.reviewResult)) {
       return {tone:"warn",label:tr(lang,"原任务已结束，本次查账无法印证历史结果","Task closed. This check cannot confirm the recorded outcome.")};
     }
+    if (s === "DRY_RUN" && report.summary?.includes("待验证焦点")) {
+      return {tone:"warn",label:tr(lang,"已定位视觉区域，输入焦点待核实。本次仅预检。","Region located. Focus still needs to be verified. Preflight only.")};
+    }
+    if (s === "INPUT_UNVERIFIED" && /控件位置与登记的视觉输入框不一致|编辑器边界与登记区域|登记区域内有多个候选编辑器|文字光标|未取得输入焦点/.test(report.summary ?? "")) {
+      return {tone:"warn",label:report.dry_run_dialog_cancel
+        ? tr(lang,"未确认目标编辑器。本次预检未点击、未写入。","Editor not confirmed. No clicks or writes in preflight.")
+        : tr(lang,"未核实编辑器或文字焦点，请检查原输入框。","Could not verify the editor or caret. Check the field.")};
+    }
     if (report.dry_run_dialog_cancel && (s === "INPUT_UNVERIFIED" || s === "REVIEW_REQUIRED")) {
       const why = [report.summary, ...(report.suggestions || [])].join(" ");
       if (s === "INPUT_UNVERIFIED") {
@@ -310,7 +318,12 @@ export function getStatusMeta(report: ExecutionReportData, lang: Lang): {
     return { tone: "warn", label: tr(lang, "需人工核对目标系统", "Manual review required") };
   }
   if (s === "INPUT_UNVERIFIED") {
-    return { tone: "warn", label: tr(lang, "字段未核实，已停止保存。窗口可能已有变化，请勿重投。", "Input unverified. Save stopped. The window may have changed. Do not retry.") };
+    const rows = fieldObservations(report.field_observations);
+    if (report.app_type === "desktop" && rows.length && rows.every(r => r.attempted === false) &&
+        !report.save_attempted) {
+      return { tone: "warn", label: tr(lang, "本次未尝试写入。请查看下方停止原因和执行时间轴。", "No write was attempted. Check the stop reason and timeline below.") };
+    }
+    return { tone: "warn", label: tr(lang, "字段未核实，已停止保存。请核对原任务的输入和回读结果。", "Input unverified, save stopped. Check the original task and readback.") };
   }
   if (s === "NO_MATCH") {
     return { tone: "warn", label: tr(lang, "未匹配到目标控件", "No Matching Target") };
@@ -501,10 +514,34 @@ export const ExecutionReportModal: React.FC<ExecutionReportModalProps> = ({
               key={JSON.stringify([reviewId, report.run_id, report.business_id, report.status])}/>}
             {agents.length>0 && <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3 text-xs">
               <strong>{tr(lang,"模型有效回答 ","Valid replies ")}{agents.filter(e=>e.status==="LLM").length} / {agents.length}</strong>
-              <ol>{agents.map((event,i)=><li key={i} className="flex gap-3 border-b py-2 last:border-0">
-                <b>{event.intent}</b><span className="grow">{event.detail}</span>
-                <span>{event.model} · {event.ms} ms{event.tokens!=null ? " · "+event.tokens+" tok" : ""}</span>
-              </li>)}</ol>
+              <p className="mt-1 text-slate-500">{tr(lang,"以下是模型建议，实际审批与操作结果以系统记录为准。","These are recommendations. System records determine approvals and outcomes.")}</p>
+              <ol>{agents.map((event,i)=>{
+                const d = event.decision_data;
+                return <li key={i} className="border-b py-2 leading-5 last:border-0">
+                  <div className="flex flex-wrap gap-x-3">
+                    <b>{event.intent}</b><span className="grow">{event.detail}</span>
+                    <span>{event.model} · {event.ms} ms{event.tokens!=null ? " · "+event.tokens+" tok" : ""}</span>
+                  </div>
+                  {d?.problem && <div className="break-words">
+                    <p>{d.problem}{d.next_agent && <> · {tr(lang,"建议交接 ","Suggested next ")}{d.next_agent}</>}
+                      {d.requires_approval!=null && <> · {d.requires_approval ? tr(lang,"建议审批","Approval suggested") : tr(lang,"模型未建议审批","No approval suggested")}</>}
+                    </p>
+                    <p className="text-slate-600">{tr(lang,"引用证据 ","Evidence ")}{d.evidence?.join(" · ")}
+                      {" / "}{tr(lang,"主动调用 ","Requested tools ")}{d.requested_tools?.join(" · ") || tr(lang,"无","None")}</p>
+                    <p className="text-slate-600">{tr(lang,"提供经验 ","Available memory ")}{d.provided_refs?.length || 0}
+                      {d.memory_queried && tr(lang," · 主动查询过记忆"," · Queried memory")}
+                      {" · "}{d.memory_ref ? tr(lang,"引用 ","Cited ")+d.memory_ref : tr(lang,"未引用","No citation")}
+                      {d.memory_use==="unconfirmed" && tr(lang,"（未确认沿用）"," (reuse unconfirmed)")}</p>
+                  </div>}
+                </li>;
+              })}</ol>
+              {timeline.filter(e=>e.step==="role_budgets" && e.roles).map((e,i)=><details key={i} className="mt-2">
+                <summary className="cursor-pointer">{tr(lang,"各角色查询额度与恢复复查","Per-role queries and recovery")}</summary>
+                {Object.entries(e.roles || {}).map(([role,b])=><p key={role} className="leading-5">
+                  {agents.find(a=>a.role===role)?.intent || role} · {tr(lang,"主动查询 ","Queries ")}{b.used}/{b.limit}
+                  {" · "}{tr(lang,"恢复复查 ","Recovery ")}{b.recovery}/{b.recovery_limit}
+                </p>)}
+              </details>)}
             </div>}
             {differences.length>0 && <section className="mt-3 text-xs leading-6">
               <strong>{tr(lang,"复查依据与处理结果","Evidence and recovery")}</strong>
@@ -767,7 +804,9 @@ export const ExecutionReportModal: React.FC<ExecutionReportModalProps> = ({
                     {report.app_type === "desktop" && (
                       report.readback_verified?.[k] === true
                         ? <span className="text-emerald-700">{tr(lang, "一致", "Match")}</span>
-                        : <span className="text-amber-800">{report.readback_verified?.[k] === false
+                        : <span className="text-amber-800">{observations.some(o => o.field === k && o.attempted === false && o.verified === null)
+                          ? tr(lang, "未尝试写入", "No write attempted")
+                          : report.readback_verified?.[k] === false
                           ? tr(lang, "回读不一致或失败", "Mismatch or failed readback")
                           : tr(lang, "未核验", "Unverified")}</span>
                     )}
@@ -923,12 +962,13 @@ function ObservationList({data, lang}: {data: unknown; lang: Lang}) {
   return <div className="mt-2 rounded bg-white p-3">
     <strong>{tr(lang, "输入经过与回读", "Input attempts and readbacks")}</strong>
     <ul className="divide-y divide-slate-100">
-      {observations.map(({field, attempted, changed, verified}, i) => <li key={i} className="py-1">
+      {observations.map(({field, attempted, changed, verified, unchanged_verified}, i) => <li key={i} className="py-1">
         <strong>{field}</strong> · {attempted === null ? tr(lang, "尝试情况未知", "Attempt unknown")
           : attempted ? tr(lang, "已尝试", "Attempted") : tr(lang, "未尝试", "Not attempted")}
         {" · "}{changed === null ? tr(lang, "变化未知", "Change unknown")
           : changed ? tr(lang, "已观察到变化", "Change observed") : tr(lang, "未观察到变化", "No change observed")}
-        {" · "}{verified === null ? tr(lang, "回读未知", "Readback unknown")
+        {" · "}{unchanged_verified ? tr(lang, "原值已符合，重新读回一致", "Existing value checked and matched")
+          : verified === null ? tr(lang, "回读未知", "Readback unknown")
           : verified ? tr(lang, "回读一致", "Readback matched") : tr(lang, "回读未通过", "Readback failed")}
       </li>)}
     </ul>

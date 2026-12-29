@@ -119,6 +119,9 @@ def guard(app, port, *, plans=False):
                 if scope["type"] == "websocket":
                     return await send({"type": "websocket.close", "code": 1008})
                 return await Response(status_code=403)(scope, receive, send)
+            if path == "/api/health":
+                scope = {**scope, "state": {**scope.get("state", {}), "plans_enabled": plans,
+                                             "console_scope": "order-plans" if plans else "orders"}}
         await app(scope, receive, send)
 
     return restricted

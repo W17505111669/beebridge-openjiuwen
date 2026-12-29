@@ -186,7 +186,7 @@ class Grid:
             n.class_name.lower() == "edit" and n.control_id.isdecimal()
             and self.native.u.GetParent(w.HWND(int(n.control_id))) == self.native.surface)]
 
-    def prepare(self, native, params):
+    def prepare(self, native, params, *, draft=False):
         self.native = native
         self.before = native.headers()
         target = dict(zip(_HEADERS, self.before))
@@ -199,9 +199,13 @@ class Grid:
             elif (cell and 1 <= int(cell[1]) <= native.count and int(cell[1]) not in self.cells
                   and _NUMBER.fullmatch(str(value))):
                 self.cells[int(cell[1])] = key, str(value)
-            else:
+            elif not draft:
                 self.blocked.append(f"{key} 不可写、重复或数值无效")
         self.target = tuple(target.values())
+        if draft:
+            self.active = native.current()
+            _require(not self.active or self.active in self.cells, "当前单元格正在编辑。")
+            return
         with _lock:
             previous = _confirmed.get(native.key)
         changed = any(old and old != new for old, new in zip(self.before, self.target))
@@ -278,7 +282,7 @@ class Grid:
                     _confirmed.pop(next(iter(_confirmed)))
 
 
-def plan(hwnd, backend, controls, params: dict, goal: str, *, check_write=None) -> Grid | None:
+def plan(hwnd, backend, controls, params: dict, goal: str, *, check_write=None, draft=False) -> Grid | None:
     surfaces = [n for n in controls if n.text == "盘点明细" and n.visible
                 and n.class_name.lower().startswith("windowsforms10.window.")]
     if not surfaces:
@@ -287,7 +291,7 @@ def plan(hwnd, backend, controls, params: dict, goal: str, *, check_write=None) 
     try:
         surface = _one(surfaces)
         _require(surface.enabled and surface.control_id.isdecimal(), "盘点表格不可编辑")
-        grid.prepare(_NativeGrid(hwnd, backend, surface, controls, check_write), params)
+        grid.prepare(_NativeGrid(hwnd, backend, surface, controls, check_write), params, draft=draft)
     except (_Unsafe, OSError) as exc:
         grid.blocked.append(str(exc))
     return grid

@@ -28,6 +28,8 @@ def test_official_pack_passes_zero_leaks_and_zero_broken_links(tmp_path: Path) -
     with zipfile.ZipFile(zip_path, "r") as zf:
         names = set(zf.namelist())
         assert f"{OFFICIAL_NAME}/README.md" in names
+        assert f"{OFFICIAL_NAME}/docs/flash18.md" in names
+        assert f"{OFFICIAL_NAME}/docs/screenshots/flash18-mapping.png" in names
         assert f"{OFFICIAL_NAME}/docs/soak_test_report.json" in names
         assert f"{OFFICIAL_NAME}/docs/soak_test_summary.md" in names
         assert f"{OFFICIAL_NAME}/ecosystem/ecosystem_report.md" in names
@@ -96,6 +98,7 @@ def test_links_json_and_media_replacement_strict_final_passes(tmp_path: Path) ->
     for rel in (
         "README.md",
         "docs/architecture.md",
+        "docs/flash18.md",
         "docs/technical_solution.md",
         "docs/deployment.md",
         "docs/soak_test_report.json",

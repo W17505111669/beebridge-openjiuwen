@@ -115,6 +115,7 @@ async def _resume_desktop(rec: Any, payload: dict) -> dict:
     # Never infer a new plan or grant new remote consent when resuming a signed request.
     agent.desktop_model = None
     agent.plan_context = rec.payload.get("workflow_plan")
+    agent.excel_row = rec.payload.get("desktop_excel_row")
     from packages.swarm_agents.runtime import Run
     from uuid import uuid4
 

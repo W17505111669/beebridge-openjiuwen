@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 
 from apps.ops_console.backend import execution_service as svc
 from apps.ops_console.backend.api import (
@@ -85,6 +85,12 @@ def _safe_resident_browser_status() -> Dict[str, Any]:
 
 def _overlay_env_model_settings(settings_dict: Dict[str, Any]) -> bool:
     """当已保存配置缺失模型端点/模型名时，以 .env 对应非密钥环境变量回填展示值。"""
+    if flash_mode():
+        preset = LLM_PROVIDER_PRESETS["deepseek"]
+        settings_dict["llm_provider"] = "deepseek"
+        for field_name, _ in _ENV_SYNC_FIELDS:
+            settings_dict[field_name] = preset[field_name]
+        return True
     synced = False
     for field_name, env_name in _ENV_SYNC_FIELDS:
         if str(settings_dict.get(field_name) or "").strip():
@@ -117,7 +123,8 @@ async def _build_settings_response(settings: UserRuntimeSettings) -> Dict[str, A
         "settings": settings_dict,
         "env_synced": bool(env_synced),
         "resident_browser_status": _safe_resident_browser_status(),
-        "presets": LLM_PROVIDER_PRESETS,
+        "model_locked": flash_mode(),
+        "presets": ({"deepseek": LLM_PROVIDER_PRESETS["deepseek"]} if flash_mode() else LLM_PROVIDER_PRESETS),
         "llm_key_configured": bool(llm_key),
         "llm_key_masked": mask_secret(llm_key),
         "vlm_key_configured": bool(vlm_key),
@@ -139,6 +146,7 @@ class UpdateSettingsRequest(BaseModel):
     vlm_model_name: Optional[str] = None
     high_amount_threshold: Optional[float] = None
     developer_mode: Optional[bool] = None
+    desktop_sparse_layout_remote: Optional[StrictBool] = None
     llm_api_key: Optional[str] = None
     vlm_api_key: Optional[str] = None
 

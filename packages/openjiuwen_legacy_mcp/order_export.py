@@ -24,6 +24,7 @@ _ADVICE = {
     "UNVERIFIED": "仅查账核对，禁止重投", "SENDING": "等待回读，仅查账核对",
     "INVALID": "核对原表字段", "EXCLUDED": "确认隐藏行范围", "WAIT_FIRST": "查看首行结果",
     "PENDING_APPROVAL": "请转审批中心", "FAILED": "核对拒收原因", "REJECTED_BLOCKED": "查看驳回决定",
+    "APPROVED_WAITING": "已批准，等待原批次执行",
     "CANCELLED": "已取消", "REVIEW_REQUIRED": "人工核对订单及目标记录", "VERIFIED": "核验完成",
 }
 _META = ("batch_id", "target", "worksheet", "source_sha256", "source_count", "state", "export_revision", "snapshot_at")

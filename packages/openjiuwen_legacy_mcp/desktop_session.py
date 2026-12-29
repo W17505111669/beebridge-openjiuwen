@@ -68,8 +68,41 @@ def application(backend, pid, title, declaration):
     return "program:" + executable
 
 
-def _frozen(rows, key, root, *, candidate=None):
-    """Never clear uncertain sends on exit. Only a proven navigation may lead to a new effect."""
+def _legacy_edits(ledger, target):
+    """Identify pre-split edits from both the sealed bundle and console history, without rewriting either."""
+    if ledger is None:
+        return {}
+    try:
+        from .storage_utils import locked_read_text
+        entries = json.loads(locked_read_text(ledger.ledger_path.parent / "run_history.json", "[]"))
+        edits = {r["action_id"]: r for r in entries if (
+            r.get("app_type")=="desktop" and "desktop:"+r["profile_id"].casefold()==target
+            and r.get("status")=="UNVERIFIED" and r.get("goal")=="" and r.get("save_attempted") is False
+            and r.get("dry_run_dialog_cancel") is False and r.get("button_clicked")==""
+            and r.get("menu_command_executed")=="" and not r.get("review_action_id")
+            and r.get("readback_verified") and all(v is True for v in r["readback_verified"].values())
+            and any(e.get("step")=="route" and e.get("review")=="fields" and e.get("write")=="Windows"
+                    for e in r.get("step_timeline",[])))}
+        if not edits or not ledger.verify_audit_chain():
+            return {}
+        proven = {}
+        for bundle in ledger.list_bundles():
+            facts = bundle.evidence_v2 or {}
+            action = facts.get("action_id")
+            record = edits.get(action)
+            if (record and bundle.run_id==record["run_id"] and bundle.outcome=="UNVERIFIED"
+                    and bundle.tool_name=="desktop.auto."+record["profile_id"]
+                    and bundle.bundle_sha256 and bundle.bundle_sha256==record["audit_sha256"]
+                    and facts.get("reason")=="已尝试填写字段，未点击按钮或菜单，保存结果未核实。"
+                    and facts.get("evidence_refs")=={"business_id":record["business_id"]}):
+                proven[action]=(record["business_id"],bundle.run_id,bundle.bundle_sha256)
+        return proven
+    except (AttributeError,ValueError,TypeError,KeyError,OSError,RuntimeError):
+        return {}
+
+
+def _frozen(rows, key, root, *, candidate=None, prior_edits=None):
+    """Keep uncertain submissions frozen. A positively identified historical edit is not a send."""
     transitions = {}
     for existing, row in rows:
         if existing == key or existing[:2] != key[:2]:
@@ -81,7 +114,14 @@ def _frozen(rows, key, root, *, candidate=None):
             # The command was restricted to opening an empty form. An independent
             # blank editor and stable register can now admit a fill, not another New.
             continue
-        status = json.loads(row["result"]).get("status")
+        result = json.loads(row["result"])
+        status = result.get("status")
+        if (prior_edits and existing[2]=="EXECUTE" and existing[3]!=key[3]
+                and row["state"]==status=="UNVERIFIED" and result.get("audit_status")=="SEALED"
+                and result.get("action_id")==row["action_id"]
+                and result.get("audit_sha256")==row["evidence_ref"]
+                and prior_edits.get(row["action_id"])==(existing[3],row["root_run_id"],row["evidence_ref"])):
+            continue
         if status in _TRANSITIONS and row["state"] == "UNVERIFIED":
             transitions[row["action_id"]] = row
             continue
@@ -124,25 +164,26 @@ def require_generic_access(directory, application_id, executable=None):
         raise WindowRefused("REVIEW_REQUIRED","无法核实桌面仅填范围，已停止写入。") from exc
 
 
-def bind(db, key, application_id, root, *, fill_only=False, candidate=None, preview=False, new_form=False):
+def bind(db, key, application_id, root, *, fill_only=False, candidate=None, preview=False, new_form=False,
+         ledger=None):
     """Pin one canonical profile per program and account. Keep UI work outside this transaction."""
     if not fill_only:
         require_generic_access(db.parent, application_id)
     account, target = key[:2]
-    owner = intent.digest([account, application_id])
-    if preview and not db.exists() and not db.with_name(db.name+".identity").exists():
+    if preview:
+        # Availability of the submit key is checked at actual dispatch, not during a dry run.
         return
-    with operation_store.transaction(db, initialize=not preview) as con:
-        if not preview:
-            con.execute("""CREATE TABLE IF NOT EXISTS desktop_targets (
-                owner TEXT PRIMARY KEY, target TEXT NOT NULL UNIQUE)""")
-        exists = con.execute("SELECT 1 FROM sqlite_master WHERE name='desktop_targets'").fetchone()
-        bindings = dict(con.execute("SELECT owner,target FROM desktop_targets")) if exists else {}
+    owner = intent.digest([account, application_id])
+    edits = _legacy_edits(ledger,target)
+    with operation_store.transaction(db, initialize=True) as con:
+        con.execute("""CREATE TABLE IF NOT EXISTS desktop_targets (
+            owner TEXT PRIMARY KEY, target TEXT NOT NULL UNIQUE)""")
+        bindings = dict(con.execute("SELECT owner,target FROM desktop_targets"))
         if (bindings.get(owner, target) != target
                 or (owner not in bindings and target in bindings.values())):
             raise WindowRefused("REVIEW_REQUIRED", "应用别名与已登记目标不一致，请核对账套和程序。")
         rows = [(intent.identity(*json.loads(row["k"])), row) for row in con.execute(
-            """SELECT k,state,root_run_id,action_id,result FROM operations
+            """SELECT k,state,root_run_id,action_id,result,evidence_ref FROM operations
                WHERE k LIKE '["local","desktop:%'""")]
         if any(k[1] not in bindings.values() for k, _ in rows):
             raise WindowRefused("REVIEW_REQUIRED", "存在尚未绑定应用的旧桌面登记，请先人工核对。")
@@ -162,12 +203,8 @@ def bind(db, key, application_id, root, *, fill_only=False, candidate=None, prev
                 exc.review_action_id=row["action_id"]
                 exc.save_attempted=bool(pending.get("save_attempted"))
                 raise exc
-        if prior := _frozen(rows, key, root, candidate=candidate):
+        if prior := _frozen(rows, key, root, candidate=candidate,prior_edits=edits):
             raise WindowRefused("REVIEW_REQUIRED",
                                 f"桌面目标已暂停，请人工核对原动作 {prior['action_id']}（{prior['state']}）。")
-        if preview:
-            if any(existing==key for existing,_ in rows):
-                raise WindowRefused("REVIEW_REQUIRED","单号已有执行记录，请先核对原任务。")
-            return
         if owner not in bindings:
             con.execute("INSERT INTO desktop_targets(owner,target) VALUES(?,?)", (owner, target))

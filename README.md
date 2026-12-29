@@ -1,6 +1,70 @@
-# 蜂桥 BeeBridge 4.0（`beebridge-openjiuwen`）
+# 蜂桥 BeeBridge
 
-**Windows 4.1 桌面工作台** · [安装、模型配置、人工审批与验收范围](docs/windows-desktop.md) · [独立视觉联调](WINDOWS_VISION.md)
+面向没有稳定业务接口的 Windows 软件和网页表单，BeeBridge 将 Excel 或单笔资料映射到当前窗口。操作员先核对预检，再决定仅填写还是保存。执行器按业务单号防重，达到金额门槛时暂停等人审批，结果不明确时保留原单供复核。
+
+**Windows 4.1.0 / Flash-18 R4.1**　[安装、验证与排障](docs/flash18.md)　[系统架构](docs/architecture.md)　[生态使用与贡献](docs/ecosystem_report.md)
+
+## 从源码启动
+
+在 Windows 10/11 x64 安装 Python 3.11 x64，进入仓库根目录，在 PowerShell 运行以下命令。首次安装需要联网获取锁定依赖和 Chromium。前端构建产物已提交，体验时无需 Node.js、Office、Docker、Redis 或模型密钥。
+
+```powershell
+py -3.11 -m venv .venv
+.\Setup-BeeBridge.bat --unattended
+.\Check-BeeBridge.bat --unattended
+.\Start-BeeBridge.bat
+```
+
+按终端显示的本机地址打开工作台。要用 DeepSeek 和自动视觉补充，可在关闭常规入口后改用 `.\Start-BeeBridge-DeepSeek.cmd`，在「设置 → 模型配置」填写自己的密钥并单独授权。不要把密钥、截图、浏览器配置或工作账本提交到仓库。
+
+使用已经解压的 Windows 离线包时，直接打开它的 `BeeBridge.exe`。离线安装包与源码的目录布局不同，详见 [Windows 使用手册](docs/flash18.md)。
+
+![在运费结算模拟窗口中把工作表的 4 列映射到桌面控件](docs/screenshots/flash18-mapping.png)
+
+## 用模拟单据验证一次填报
+
+另开一个 PowerShell 窗口，在仓库根目录构建并打开随项目提供的 WinForms 测试台。需要 .NET Framework 4.8 和 Windows 自带的 64 位 C# 编译器。下列命令用独立的临时账套，不连接真实业务系统。
+
+```powershell
+.\examples\formlab\build.ps1
+$labData = Join-Path $env:TEMP ("BeeBridge-Lab-" + [guid]::NewGuid())
+.\examples\formlab\dist\FormLabPro.exe --template alternate --scenario base --tag TRIAL --data $labData
+```
+
+1. 在主工作台选「新建 → Excel 批量填报」，导入 `examples/desktop/桌面批量填报-运费结算.xlsx`，接入当前运费结算窗口，保存后返回映射。
+2. 将“外部单号”映射到“结算单号”，“含税金额”映射到“本次付款”。站点和承运商按同名对应，说明列不映射。
+3. 在允许连续新增的空白模拟表单中，选点击“保存单据”并核对回执，点击「预检填报」。确认 9 行里有 3 行普通、2 行需审批、1 行重复、2 行冲突、1 行无效。预检时目标写入次数为 0。
+4. 仅对这份练习样本，确认全部 5 行后开始。批准 `TR-913`（50,000.00 元），驳回 `TR-914`（50,000.01 元）。每次回到原批次，按提示继续。
+5. 导出结果，在测试台验收记录中核对 `TR-911`、`TR-912`、`TR-913`、`TR-915` 各 1 笔。在同一安装目录、同一登记目标下重新预检原表，预期可新增 0 笔。用 Ctrl+K 搜单号可回看工作表源行、审批和审计记录。
+
+| 要做的事 | 入口 |
+| --- | --- |
+| 按自定义字段连续录入桌面软件 | 主工作台「Excel 批量填报」 |
+| 只检查标准四列表格 | 主工作台「标准订单预检」 |
+| 单笔填报与回读 | 「操作台 → 导入录入资料」，可用 `examples/desktop/alternate.json` |
+| 体验隔离账套的百行订单 | `.\Start-Orders.bat`，按终端提示选择本轮工作簿 |
+
+**写入边界。** 门槛最高为 50,000 元，含等于，可设置更低门槛。审批只对原单、目标和动作生效。仅填写、收到回执和独立核账分别记录。取消不会回滚已派发的动作。断连或结果未知时先在原系统查账，不要换号重投。只在获授权的个人测试环境中使用模拟资料。
+
+## 开发与测试
+
+前端源文件在 `apps/ops_console/frontend_src`。使用 Node.js 22.18+ 或 24+，从仓库根目录执行以下命令。Vite 构建同时更新便携版资源清单。请将源码、当前的前端产物和清单一起提交。
+
+```powershell
+Push-Location apps/ops_console/frontend_src
+npm ci
+npm run build
+node --test tests/*.test.mjs
+Pop-Location
+.\.venv\Scripts\python.exe -B -X utf8 apps/ops_console/frontend/test_workbench.py
+.\.venv\Scripts\python.exe -B -X utf8 apps/ops_console/frontend/test_excel_source.py
+```
+
+更多测试、审批证据、独立练习和版本差异见 [Flash-18 开发与验证说明](docs/flash18.md)。下方保留 4.0 网页实验、开源归属和比赛材料说明。历史基准只适用于其对应环境。
+
+---
+
+## BeeBridge 4.0 网页实验与历史材料
 
 > **面向无 API 遗留系统的零试错自愈型可信 MCP 网关（2026 openJiuwen 智能体创新大赛决赛作品 · 参赛团队：`U一点难队`）**
 >

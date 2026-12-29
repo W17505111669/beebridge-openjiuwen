@@ -1,0 +1,56 @@
+{
+  "id": "dispatch",
+  "name": "多地址发运",
+  "version": "2.0",
+  "key": "number",
+  "button": "保存单据",
+  "fields": [
+    {
+      "id": "recipient",
+      "label": "收件人",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "number",
+      "label": "订单号",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "back",
+      "label": "收件人",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "service",
+      "label": "发运方式",
+      "type": "select",
+      "required": true,
+      "options": [
+        "陆运",
+        "航空",
+        "到店取货"
+      ]
+    },
+    {
+      "id": "phone",
+      "label": "联系电话",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "remark",
+      "label": "配送备注",
+      "type": "memo",
+      "required": false
+    }
+  ],
+  "columns": [],
+  "rows": [],
+  "lockedValues": {
+    "recipient": "贺安",
+    "back": "任明"
+  }
+}

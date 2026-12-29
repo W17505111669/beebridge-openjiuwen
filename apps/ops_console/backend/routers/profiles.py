@@ -90,6 +90,7 @@ class ProfileDiscoverRequest(BaseModel):
     list_path: str = ""
     capture_screenshot: bool = True
     enable_ai_enhance: bool = True
+    refresh_registered: bool = False
 
 
 class ProfileCredentialsRequest(BaseModel):
@@ -118,6 +119,15 @@ def build_profile_server(profiles: list[TargetSystemProfile]) -> LegacyMCPServer
 
 
 async def _save_profile(prof: TargetSystemProfile) -> dict:
+    if prof.reconcile_mode == "ui_table" and not prof.is_builtin_demo:
+        from packages.openjiuwen_legacy_mcp.ui_profile_adapter import _known_ledger_columns
+        try:
+            valid = bool(prof.list_path.strip()) and _known_ledger_columns(prof, prof.list_columns)
+        except ValueError:
+            valid = False
+        if not valid:
+            raise HTTPException(422, detail={"error_code":"INVALID_LEDGER_MAPPING",
+                "message":"请填写台账路径并核对表头，前六列须依次为记录 ID、单号、主体、金额、辅助标识、状态。"})
     if not prof.profile_id.strip() or re.search(r"[/\\:]", prof.profile_id):
         raise HTTPException(422, detail={"error_code": "INVALID_PROFILE", "message": "请填写有效应用 ID"})
     folder = _api().RUNTIME_DIR / "profiles"
@@ -182,6 +192,24 @@ async def discover_profile_api(req: ProfileDiscoverRequest) -> Dict[str, Any]:
             detail={"error_code": "INVALID_TARGET_URL", "message": str(exc)},
         ) from exc
 
+    login = None
+    if req.refresh_registered:
+        if not req.profile_id or req.login_url or req.username or req.password:
+            raise HTTPException(422, detail="重新识别只能使用原应用的登录配置。")
+        profiles = await asyncio.to_thread(list_target_profiles, _api().RUNTIME_DIR / "profiles")
+        saved = next((item for item in profiles if item.profile_id == req.profile_id), None)
+        if not saved or req.url != saved.base_url + saved.entry_path:
+            raise HTTPException(409, detail="应用或表单地址已变化，请刷新应用目录。")
+        if saved.requires_auth or saved.login_path:
+            from packages.openjiuwen_legacy_mcp.ui_profile_adapter import login_profile_page
+            vault = _api().get_profile_vault()
+            handle = vault.get_handle(f"{saved.profile_id}_pwd")
+            if not saved.login_path or not handle or not saved.login_username:
+                raise HTTPException(409, detail="请先在应用目录核对登录页并保存登录凭据。")
+
+            async def login(page):
+                await login_profile_page(page, saved, saved.base_url, vault, handle)
+
     try:
         browser_opts = await asyncio.to_thread(
             resolve_effective_browser_options,
@@ -200,6 +228,8 @@ async def discover_profile_api(req: ProfileDiscoverRequest) -> Dict[str, Any]:
             headless=_api()._CFG.playwright_headless,
             capture_screenshot=req.capture_screenshot,
             browser_channel=str(browser_opts.get("browser_channel") or ""),
+            registered_login=login,
+            require_entry=req.refresh_registered,
         )
     except ValueError as exc:
         raise HTTPException(
@@ -212,7 +242,7 @@ async def discover_profile_api(req: ProfileDiscoverRequest) -> Dict[str, Any]:
             detail={"error_code": "WEB_DISCOVERY_FAILED", "message": str(exc)},
         ) from exc
 
-    if req.enable_ai_enhance:
+    if req.enable_ai_enhance and not req.refresh_registered:
         try:
             profile, _enhance_meta = await enhance_web_profile_with_vlm(
                 profile,
@@ -373,6 +403,8 @@ async def delete_profile_api(profile_id: str) -> Dict[str, Any]:
         except ValueError as exc:
             raise HTTPException(400, detail={"error_code": "BUILTIN_PROTECTED", "message": str(exc)}) from exc
         _api()._RUNTIME_MCP_SERVER = server
+        if _api().EVENT_BUS.active_profile_id == profile_id:
+            _api().EVENT_BUS.active_profile_id = ""
     vault = _api().get_profile_vault()
     vault.delete_secret(f"{profile_id}_pwd")
     return {"status": "DELETED", "profile_id": profile_id}

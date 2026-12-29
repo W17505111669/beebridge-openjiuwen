@@ -1,3 +1,4 @@
+import {displayMoney,type OpenExcel} from "../flash/desktop-excel";
 import {findApproval,type ApprovalFocus} from "../lib/inbox";
 import React, { useState } from "react";
 import {
@@ -19,6 +20,7 @@ import { tr } from "../lib/i18n";
 import type { Lang, PendingInterrupt } from "../types";
 
 interface ApprovalsViewProps {
+  openExcel?: OpenExcel;
   read?:import("../lib/inbox").ReadState;
   reviews?:import("../lib/inbox").Review[];
   focusId?:ApprovalFocus;
@@ -33,7 +35,7 @@ interface ApprovalsViewProps {
 }
 
 export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
-  lang, read="ready", reviews=[], focusId, openOrder,
+  lang, openExcel, read="ready", reviews=[], focusId, openOrder,
   pending,
   publicDemoMode,
   localDesktopMode = false,
@@ -65,7 +67,7 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
         approverKey.trim() || undefined
       );
       if (item.tool_name === "erp.create_order") {
-        setIsErr(res.status !== "VERIFIED" && res.status !== "REJECTED_BLOCKED");
+        setIsErr(!["VERIFIED", "REJECTED_BLOCKED", "APPROVED_WAITING"].includes(String(res.status)));
         setMsg([item.payload.business_id, decision === "APPROVE"
           ? tr(lang, "已批准", "Approved") : tr(lang, "已驳回", "Rejected"),
           orderText(lang, String(res.status))].join(" · "));
@@ -149,7 +151,7 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
         </div>
       )}
 
-      {read!=="ready"&&<p role="alert" className="of-note">{read==="loading"?tr(lang,"正在核对待办…","Checking approvals…"):read==="mismatch"?tr(lang,"批次与审批列表尚未同步。请刷新核对，暂不可审批批量订单。","Batch and approvals are out of sync. Refresh before reviewing batch orders."):read==="degraded"?tr(lang,"审批服务降级，暂不可决定。请刷新核对。","Approval service degraded. Refresh before deciding."):tr(lang,"待办读取失败，状态未知。请刷新。","Could not read approvals. Refresh before deciding.")}</p>}
+      {read!=="ready"&&<p role={read==="loading" ? "status":"alert"} className="of-note">{read==="loading"?tr(lang,"正在核对待办…","Checking approvals…"):read==="mismatch"?tr(lang,"批次与审批列表尚未同步。请刷新核对，暂不可审批批量订单。","Batch and approvals are out of sync. Refresh before reviewing batch orders."):read==="degraded"?tr(lang,"审批服务降级，暂不可决定。请刷新核对。","Approval service degraded. Refresh before deciding."):tr(lang,"待办读取失败，状态未知。请刷新。","Could not read approvals. Refresh before deciding.")}</p>}
       {reviews.map(i=><p key={i.interrupt_id} className="of-note">{tr(lang,"审批记录需人工复核","Manual review required")} · {i.run_id} · {i.reason_code}</p>)}
       {chosen!==undefined&&!first&&read==="ready"&&<div role="alert" className="of-note">{tr(lang,"未找到对应审批。请在列表中重新选择并核对单据。","No matching approval. Select and verify the record again.")}</div>}
       {pending.length===0 && (read!=="ready"||reviews.length) ? null : pending.length === 0 ? (
@@ -173,6 +175,7 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
           {ordered.map((item) => {
             const p = item.payload || {};
             const isDesktop = p.app_type === "desktop";
+            const row = p.desktop_excel_row as {source_row:number;batch:string;amount?:string} | undefined;
             const order = item.tool_name === "erp.create_order";
             const busy = busyId === item.interrupt_id;
             return (
@@ -181,6 +184,15 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
                 data-order-id={order ? String(p.business_id) : undefined}
                 className="of-decision"
               >
+                {isDesktop && row && openExcel && <div className="wb-approval-context">
+                  <b>Excel · {tr(lang,"源行 ","Row ")}{row.source_row}</b>
+                  <span>{String(p.business_id)}</span>
+                  {row.amount && <strong>{displayMoney(row.amount)}</strong>}
+                  <button type="button" className="of-link" disabled={!!busyId}
+                    onClick={()=>openExcel({job:row.batch,row:row.source_row})}>
+                    {tr(lang,"查看填报原行","View source row")}
+                  </button>
+                </div>}
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="flex items-start gap-3">
                     <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
@@ -226,8 +238,8 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
                 </div>
 
                 {!order&&!isDesktop&&<div className="mt-3 break-all text-sm">
-                  {tr(lang,"目标","Target")} · {String(p.profile_id||p.display_name||"—")}　
-                  {tr(lang,"写入阶段","Write phase")} · {String(p.write_phase||"—")}　
+                  {tr(lang,"目标","Target")} · {String(p.profile_id||p.display_name||"—")}
+                  {tr(lang,"写入阶段","Write phase")} · {String(p.write_phase||"—")}
                   {tr(lang,"同步资金","Treasury sync")} · {p.sync_treasury===true?tr(lang,"是","Yes"):p.sync_treasury===false?tr(lang,"否","No"):tr(lang,"未记录","Not recorded")}
                 </div>}
                 {order ? (

@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 
 from packages.openjiuwen_legacy_mcp.intent import digest, identity, web_target
 from packages.openjiuwen_legacy_mcp.user_settings import load_user_settings
+from packages.openjiuwen_legacy_mcp.amounts import APPROVAL_CEILING
 from packages.openjiuwen_legacy_mcp.metrics import record_hitl_outcome
 from packages.openjiuwen_legacy_mcp.storage_utils import (
     atomic_write_json,
@@ -256,7 +257,7 @@ class PolicyEngine:
             return self._threshold
         if self.runtime_dir is not None:
             return load_user_settings(self.runtime_dir).high_amount_threshold
-        return 50000.0
+        return float(APPROVAL_CEILING)
 
     @high_amount_threshold.setter
     def high_amount_threshold(self, value: float) -> None:
@@ -273,7 +274,7 @@ class PolicyEngine:
         if (not tool_name.strip() or tool_name.strip() in self.DENY_TOOLS or not math.isfinite(amount)
                 or not math.isfinite(threshold) or threshold <= 0):
             return "deny"
-        if amount >= threshold or is_first_l2_heal or is_ambiguous:
+        if amount >= min(threshold, APPROVAL_CEILING) or is_first_l2_heal or is_ambiguous:
             return "ask"
         return "allow"
 

@@ -1,0 +1,63 @@
+{
+  "id": "transfer",
+  "name": "渠道切换",
+  "version": "2.0",
+  "key": "number",
+  "button": "保存单据",
+  "fields": [
+    {
+      "id": "number",
+      "label": "单据编号",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "channel",
+      "label": "支付渠道",
+      "type": "select",
+      "required": true,
+      "value": "线下",
+      "options": [
+        "银行",
+        "电子券",
+        "线下"
+      ]
+    },
+    {
+      "id": "customer",
+      "label": "对方单位",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "trace",
+      "label": "银行流水",
+      "type": "text",
+      "required": true,
+      "when": "channel",
+      "equals": "银行"
+    },
+    {
+      "id": "coupon",
+      "label": "券编号",
+      "type": "text",
+      "required": true,
+      "when": "channel",
+      "equals": "电子券"
+    },
+    {
+      "id": "money",
+      "label": "金额",
+      "type": "money",
+      "required": true,
+      "min": "0",
+      "max": "9999999.99"
+    }
+  ],
+  "columns": [],
+  "rows": [],
+  "lockedValues": {
+    "channel": "银行",
+    "customer": "杉舟商贸"
+  }
+}

@@ -49,7 +49,7 @@ def native_canvas(declaration, controls, goal, box):
     return matches[0]
 
 
-def _read(backend, hwnd, controls, grid, read_uia):
+def _read(backend, hwnd, controls, grid, read_uia, *, navigation_from=""):
     """UIA text is an accessible name, never a substitute for the current value."""
     shape, values, labels = {}, {}, {}
     indicator = getattr(grid.native, "indicator", None) if grid else None
@@ -58,12 +58,13 @@ def _read(backend, hwnd, controls, grid, read_uia):
     live = read_uia(hwnd, uia)
     if uia != live.keys():
         _refuse("无法核验全部 UIA 字段。")
+    headers = tabs.passive_tab_headers(backend, hwnd, controls, navigation_from=navigation_from)
     for node in controls:
         cid = node.control_id
         if not cid or cid in shape:
             _refuse("控件标识缺失或重复。")
-        if node.evidence_role == "unverified":
-            _refuse("控件身份、标签或选项与可核验证据不一致。")
+        if node.evidence_role == "unverified" and cid not in headers:
+            _refuse(f"控件身份、标签或选项与可核验证据不一致（{node.class_name}）。")
         attributes = shape[cid] = asdict(node)
         if node.evidence_role == "tabular":
             if not (node.visible and node.read_only and control_kind(node.class_name) == "edit"
@@ -115,7 +116,8 @@ def _amount_label(label):
 def _validate_amounts(values):
     for key, value in values.items():
         if _amount_label(key) and money.amount(value) is None:
-            _refuse("存在空白或无法读取的金额或数量，请先核对。")
+            from .desktop_help import safe_field
+            _refuse(f"「{safe_field(key,1)}」的金额或数量为空或无法读取，未继续写入。")
 
 
 def _draft_progress(before, after, attempted):
@@ -151,13 +153,15 @@ def _draft_progress(before, after, attempted):
 class Form:
     """Only edits already issued by this Runner may change the expected observation."""
 
-    def __init__(self, agent, hwnd, controls, menus, grid, read_uia):
+    def __init__(self, agent, hwnd, controls, menus, grid, read_uia, *, navigation_from=""):
         self.backend, self.hwnd = agent.backend, hwnd
         self.deltas = getattr(agent, "deltas", [])
         self.team = getattr(agent, "team", None)
         self.menus = dict(menus)
         self.grid, self.read_uia = grid, read_uia
-        self.shape, self.expected, self.labels = _read(self.backend, hwnd, controls, grid, read_uia)
+        self.navigation_from = navigation_from
+        self.shape, self.expected, self.labels = _read(self.backend, hwnd, controls, grid, read_uia,
+                                                       navigation_from=navigation_from)
         self.original = self.expected.copy()
         self.approved = {}
         self.keys = {}
@@ -276,7 +280,8 @@ class Form:
         inspect = getattr(self.backend, "inspect_menu_tree", None)
         if (inspect(self.hwnd) if inspect else {}) != self.menus:
             return False
-        fresh = _read(self.backend, self.hwnd, controls, self.grid, self.read_uia)
+        fresh = _read(self.backend, self.hwnd, controls, self.grid, self.read_uia,
+                      navigation_from=self.navigation_from)
         if self.save_control and self.attempted:
             old=self.shape.get(self.save_control)
             changed=fresh[0].get(self.save_control)
@@ -308,13 +313,17 @@ class Form:
             return True
         from .desktop_delta import classify
         delta = classify(self.shape, fresh[0], self.expected, self.attempted)
+        drift={k for k in self.expected.keys() & fresh[1].keys() if self.expected[k]!=fresh[1][k]}
+        delta["value_changes"]=len(drift)
+        if drift and delta["kind"]=="changed":
+            delta["kind"]="value_changed"
         delta["safe"] = bool(delta["safe"] and not self.action_started and not self.review_plan
                              and fresh[1:] == (self.expected, self.labels))
         if len(self.deltas) < 10 and (not self.deltas or self.deltas[-1] != delta):
             self.deltas.append(delta)
             if self.team and self.team.vision and not delta["safe"]:
                 from .desktop_delta import diagram
-                self.team.picture = diagram(self.shape, fresh[0])
+                self.team.picture = diagram(self.shape, fresh[0],drift)
         if delta["safe"]:
             self.shape = fresh[0]
             return True
@@ -335,7 +344,8 @@ class Form:
         """Read the bound inputs without actions. Unreadable and replaced controls stay unknown."""
         rows = list(self.grid.observations()) if self.grid else []
         try:
-            shape, values, labels = _read(self.backend, self.hwnd, scan(), self.grid, self.read_uia)
+            shape, values, labels = _read(self.backend, self.hwnd, scan(), self.grid, self.read_uia,
+                                         navigation_from=self.navigation_from)
         except Exception:
             shape, values, labels = {}, {}, {}
         for cid, before in self.original.items():
@@ -348,4 +358,7 @@ class Form:
             rows.append(dict(field=self.keys.get(cid) or self.labels[cid], attempted=attempted,
                              changed=changed, verified=values[cid] == self.approved[cid]
                              if known and attempted else None))
+            if (not attempted and known and changed is False and cid in self.approved
+                    and values[cid]==self.approved[cid]):
+                rows[-1]["unchanged_verified"]=True
         return rows
