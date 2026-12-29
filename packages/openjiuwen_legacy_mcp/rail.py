@@ -8,6 +8,8 @@ from openjiuwen.core.single_agent.rail.base import AgentCallbackContext
 from openjiuwen.harness.rails.base import DeepAgentRail
 from openjiuwen.harness.rails.skills.skill_use_rail import SkillUseRail
 
+from packages.openjiuwen_legacy_mcp import intent
+from packages.openjiuwen_legacy_mcp.audit_facts import evidence, projection
 from packages.openjiuwen_legacy_mcp.audit_ledger import (
     AuditLedger,
     ExternalMemoryStore,
@@ -52,8 +54,11 @@ class BeeBridgeLegacyMCPRail(DeepAgentRail):
         skill_id: str = "dolibarr-erp-sync",
     ) -> None:
         super().__init__()
-        self.policy_engine = policy_engine or PolicyEngine()
         self.checkpointer = checkpointer or PersistentInterruptCheckpointer()
+        policy_root = getattr(getattr(self.checkpointer, "store_path", None), "parent", None)
+        if audit_ledger:
+            policy_root = audit_ledger.ledger_path.parent
+        self.policy_engine = policy_engine or PolicyEngine(runtime_dir=policy_root)
         self.memory_store = memory_store or ExternalMemoryStore()
         self.audit_ledger = audit_ledger
         self.skill_id = skill_id
@@ -79,6 +84,8 @@ class BeeBridgeLegacyMCPRail(DeepAgentRail):
         tool_name, args = _extract_tool_call_info(ctx)
         if not tool_name:
             return
+        if self.audit_ledger and tool_name not in {"erp.void_voucher", "finance.reconcile_ledger"}:
+            self.audit_ledger.check_write()
         amount = float(args.get("amount", 0.0) or 0.0)
         is_first_l2 = bool(args.get("is_first_l2_heal", False))
         is_ambiguous = bool(args.get("is_ambiguous", False))
@@ -92,25 +99,35 @@ class BeeBridgeLegacyMCPRail(DeepAgentRail):
         ctx.extra["last_tool_name"] = tool_name
         ctx.extra["last_tool_args"] = args
 
-        if decision == "deny":
-            raise PermissionError(f"PolicyEngine denied high-risk tool call: {tool_name}")
+        approved_id = str(args.pop("approved_interrupt_id", "") or "")
+        key = str(args.get("idempotency_key") or "").strip()
+        session = getattr(getattr(ctx, "session", None), "session_id", "")
+        session_id = str(session() if callable(session) else session)
+        run_id = str(args.get("run_id") or session_id or "rail_run")
+        verdict = intent.gate(decision, bound=False)
+        if verdict == "DENY" or (not key and (approved_id or verdict == "PENDING_APPROVAL"
+                                              or tool_name.startswith(("erp.", "desktop.", "dolibarr.")))):
+            raise PermissionError(f"Policy denied or missing order: {tool_name}")
 
-        if decision == "ask":
-            approved_id = str(args.get("approved_interrupt_id", "") or "")
+        if approved_id or verdict == "PENDING_APPROVAL":
+            scope = intent.scope("rail:" + self.skill_id, tool_name, key,
+                                 plan=[session_id, args], skill=self.skill_id, threshold=self.policy_engine.high_amount_threshold)
             if approved_id:
-                rec = await self.checkpointer.aget(approved_id)
-                if rec.status == "APPROVED":
-                    ctx.extra["approved_interrupt"] = rec.model_dump()
-                    return
-            run_id = str(args.get("run_id") or getattr(ctx.session, "session_id", lambda: "rail_run")())
+                rec = await self.checkpointer.claim_approval(
+                    approved_id, tool=tool_name, key=key, scope=scope, root=run_id, attempt=run_id,
+                )
+                if not rec or intent.gate(decision, bound=True) != "ALLOW":
+                    raise PermissionError("Approval is invalid or already used")
+                ctx.extra["approved_interrupt"] = rec.model_dump()
+                return
             rec = await self.checkpointer.asuspend(
                 run_id=run_id,
-                idempotency_key=str(args.get("idempotency_key", run_id)),
+                idempotency_key=key,
                 tool_name=tool_name,
                 reason=f"PolicyEngine gate=ask (amount={amount}, first_l2={is_first_l2}, ambiguous={is_ambiguous})",
                 risk_level="high",
                 step_index=int(args.get("step_index", 11)),
-                payload=args,
+                payload={"arguments": args, "write_phase": "PRE_SUBMIT", "intent": scope},
             )
             ctx.extra["suspended_interrupt_id"] = rec.interrupt_id
             raise self.checkpointer.to_graph_interrupt(rec)
@@ -118,25 +135,25 @@ class BeeBridgeLegacyMCPRail(DeepAgentRail):
     async def after_tool_call(self, ctx: AgentCallbackContext) -> None:
         tool_name, args = _extract_tool_call_info(ctx)
         sig = str(args.get("experience_signature") or f"{tool_name}:tier1")
-        fault_code = str(args.get("fault_code") or "NONE")
-        self.memory_store.record_outcome(sig, self.skill_id, fault_code, success=True)
         self.lifecycle_log.append({"event": "after_tool_call", "tool_name": tool_name, "signature": sig})
 
         if self.audit_ledger is not None and tool_name:
             run_id = str(args.get("run_id") or "rail_run")
-            idem_key = str(args.get("idempotency_key") or run_id)
+            idem_key = str(args.get("idempotency_key") or "")
             approver_sig = str(ctx.extra.get("approved_interrupt", {}).get("approver_signature", "auto_policy_allow"))
-            self.audit_ledger.append(
+            bundle = self.audit_ledger.seal(
                 AuditBundle(
                     run_id=run_id,
                     idempotency_key=idem_key,
                     tool_name=tool_name,
                     tier_used=str(args.get("tier_used", "Tier1_Compiled")),
-                    twin_verified=bool(args.get("twin_verified", True)),
-                    reconciliation_rate=float(args.get("reconciliation_rate", 1.0)),
+                    twin_verified=False, reconciliation_rate=None, outcome="UNVERIFIED",
+                    evidence_v2=evidence(run_id, self.skill_id, "UNVERIFIED", reason="Tool callback only"),
                     approver_signature=approver_sig,
                 )
             )
+
+            ctx.extra.update(projection(bundle))
 
     async def on_tool_exception(self, ctx: AgentCallbackContext) -> None:
         tool_name, args = _extract_tool_call_info(ctx)

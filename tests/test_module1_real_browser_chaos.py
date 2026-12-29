@@ -115,7 +115,8 @@ async def test_dual_dolibarr_real_browser_flow(dolibarr_targets: Dict[str, str])
         await page.goto(f"{erp_url}/societe/list.php", wait_until="domcontentloaded")
         assert key in await page.locator("table.tagtable").first.inner_text()
 
-        void_res = void_dolibarr_record(ERP_DB_NAME, key, reason="M1 smoke test void")
+        void_res = void_dolibarr_record(ERP_DB_NAME, key, reason="M1 smoke test void",
+                                    rowid=str(erp_rows[0]["rowid"]), expected=erp_rows[0])
         assert void_res["status"] == "VOIDED"
         assert query_dolibarr_records(ERP_DB_NAME, idempotency_key=key)[0]["status"] == "VOIDED"
 
@@ -128,7 +129,8 @@ async def test_dual_dolibarr_real_browser_flow(dolibarr_targets: Dict[str, str])
         fin_rows = query_dolibarr_records(TREASURY_DB_NAME, idempotency_key=key)
         assert len(fin_rows) == 1 and fin_rows[0]["amount"] == pytest.approx(12500.0)
 
-        void_dolibarr_record(TREASURY_DB_NAME, key, reason="M1 smoke test void")
+        void_dolibarr_record(TREASURY_DB_NAME, key, reason="M1 smoke test void",
+                                    rowid=str(fin_rows[0]["rowid"]), expected=fin_rows[0])
         assert query_dolibarr_records(TREASURY_DB_NAME, idempotency_key=key)[0]["status"] == "VOIDED"
 
         await context.close()

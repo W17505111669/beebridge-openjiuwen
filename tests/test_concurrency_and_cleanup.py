@@ -20,6 +20,7 @@ from packages.openjiuwen_legacy_mcp.dolibarr_adapter import (
     TREASURY_DB_NAME,
     delete_dolibarr_test_records,
     ensure_legacy_stack_ready,
+    query_dolibarr_records,
 )
 from packages.openjiuwen_legacy_mcp.tier1_compiled import (
     BrowserSessionManager,
@@ -197,7 +198,16 @@ class TestConcurrencyAndCleanup(unittest.TestCase):
         try:
             r1, r2 = asyncio.run(_run())
             self.assertEqual(r1["status"], "POSTED")
-            self.assertEqual(r2["status"], "ROLLED_BACK")
+            # F12 changes a business field, which rules out automatic compensation.
+            self.assertEqual(r2["status"], "REVIEW_REQUIRED")
+            self.assertEqual(r2["rollback_steps"], [])
+            for name, db, amount in [("erp", ERP_DB_NAME, 19200.0), ("treasury", TREASURY_DB_NAME, 17280.0)]:
+                rows = query_dolibarr_records(db, k2)
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(len(r2[name + "_rows"]), 1)
+                self.assertEqual(rows[0]["rowid"], r2[name + "_rows"][0]["rowid"])
+                self.assertEqual(rows[0]["status"], "POSTED")
+                self.assertEqual(rows[0]["amount"], amount)
             self.assertEqual(get_active_browser_count(), 0)
         finally:
             delete_dolibarr_test_records([k1, k2], ERP_DB_NAME)

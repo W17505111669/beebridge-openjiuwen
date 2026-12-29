@@ -1,0 +1,68 @@
+{
+  "id": "returncard",
+  "name": "退货质检",
+  "version": "2.0",
+  "key": "number",
+  "button": "保存单据",
+  "fields": [
+    {
+      "id": "kind",
+      "label": "退货类型",
+      "type": "radio",
+      "required": true,
+      "value": "退货",
+      "options": [
+        "退货",
+        "换货",
+        "返修"
+      ]
+    },
+    {
+      "id": "number",
+      "label": "订单号",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "user",
+      "label": "经办人",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "rma",
+      "label": "维修工单",
+      "type": "text",
+      "required": true,
+      "when": "kind",
+      "equals": "返修"
+    },
+    {
+      "id": "newcode",
+      "label": "换货编码",
+      "type": "text",
+      "required": true,
+      "when": "kind",
+      "equals": "换货"
+    },
+    {
+      "id": "urgent",
+      "label": "加急",
+      "type": "check",
+      "required": false,
+      "value": "false"
+    },
+    {
+      "id": "note",
+      "label": "说明",
+      "type": "memo",
+      "required": false
+    }
+  ],
+  "columns": [],
+  "rows": [],
+  "lockedValues": {
+    "kind": "返修",
+    "user": "田野"
+  }
+}

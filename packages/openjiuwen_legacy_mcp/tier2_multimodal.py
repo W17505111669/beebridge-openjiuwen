@@ -1,6 +1,8 @@
 """Module 2：真实 OpenAI-Compatible LLM/VLM 多模态自愈引擎（SoM 视觉穿透 + L1/L2 结构化补丁）。"""
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import asyncio
 import base64
 import json
@@ -17,6 +19,7 @@ import httpx
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field, ValidationError
 
+from packages.openjiuwen_legacy_mcp.config import is_local_only
 from packages.openjiuwen_legacy_mcp.errors import ConfigurationError, ModelOutputInvalidError
 from packages.openjiuwen_legacy_mcp.sanitizer import sanitize_html, sanitize_text, verify_no_secret_leak
 from packages.openjiuwen_legacy_mcp.schemas import ElementFingerprint, SOPStep
@@ -28,6 +31,22 @@ _PLACEHOLDER_KEYS = {"", "your_api_key_here", "your_vlm_api_key_here"}
 
 
 logger = logging.getLogger(__name__)
+
+
+class RetryBudgetExhausted(RuntimeError):
+    """No more model requests for this run. Audit and settlement stay available."""
+
+
+_budget = ContextVar("healing_budget", default=None)
+
+
+@contextmanager
+def meter_replies(ledger):
+    token = _budget.set(ledger)
+    try:
+        yield
+    finally:
+        _budget.reset(token)
 
 
 class SiteNode(BaseModel):
@@ -124,10 +143,10 @@ class Tier2MultimodalHealer:
         self.timeout_seconds = float(timeout_seconds if timeout_seconds is not None else os.getenv("LLM_TIMEOUT_SECONDS", "60"))
 
     def has_live_llm(self) -> bool:
-        return bool(self.llm_base_url and self.llm_api_key not in _PLACEHOLDER_KEYS)
+        return not is_local_only() and bool(self.llm_base_url and self.llm_api_key not in _PLACEHOLDER_KEYS)
 
     def has_live_vlm(self) -> bool:
-        return bool(self.vlm_base_url and self.vlm_api_key not in _PLACEHOLDER_KEYS)
+        return not is_local_only() and bool(self.vlm_base_url and self.vlm_api_key not in _PLACEHOLDER_KEYS)
 
     async def call_live_llm_or_vlm(
         self,
@@ -170,12 +189,29 @@ class Tier2MultimodalHealer:
         data: Dict[str, Any] = {}
         async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
             for attempt in range(4):
+                budget = _budget.get()
+                if budget is not None and budget.exhausted:
+                    raise RetryBudgetExhausted
                 try:
                     resp = await client.post(
                         f"{base_url}/chat/completions",
                         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                         json=payload,
                     )
+                    # Even a retryable HTTP failure can report billable work. Successful
+                    # replies are charged by heal_in_twin before parsing the model output.
+                    if resp.is_error and budget is not None:
+                        try:
+                            error_data = resp.json()
+                        except ValueError:
+                            error_data = None
+                        if isinstance(error_data, dict):
+                            usage = error_data.get("usage") or {}
+                            cost = sum(max(0, int(usage.get(k, 0))) for k in ("prompt_tokens", "completion_tokens"))
+                            budget.add(cost)
+                            budget.add_phase("weaver", cost)
+                            if budget.exhausted:
+                                raise RetryBudgetExhausted
                     if resp.status_code in {429, 502, 503, 504} and attempt < 3:
                         delay = random.uniform(0.5, min(15.0, 1.0 * (2**attempt)))
                         logger.warning(
@@ -283,12 +319,19 @@ class Tier2MultimodalHealer:
         last_error = ""
 
         for attempt in range(max_retries + 1):
+            budget = _budget.get()
+            if budget is not None and budget.exhausted:
+                raise RetryBudgetExhausted
             resp = await self.call_live_llm_or_vlm(
                 system_prompt,
                 current_user_prompt,
                 screenshot_bytes=som_screenshot_bytes,
                 registered_secrets=secrets_list,
             )
+            if budget is not None:
+                charged = int(resp["prompt_tokens"]) + int(resp["completion_tokens"])
+                budget.add(charged)
+                budget.add_phase("weaver", charged)
             total_prompt_tokens += resp["prompt_tokens"]
             total_completion_tokens += resp["completion_tokens"]
             total_latency_ms += resp["latency_ms"]

@@ -30,8 +30,8 @@ def sanitize_text(text: str, registered_secrets: Iterable[str] = ()) -> str:
 def sanitize_html(html: str, registered_secrets: Iterable[str] = ()) -> str:
     soup = BeautifulSoup(html, "html.parser")
     for inp in soup.find_all("input"):
-        input_type = (inp.get("type") or "").lower()
-        name = (inp.get("name") or "").lower()
+        input_type = str(inp.get("type") or "").lower()
+        name = str(inp.get("name") or "").lower()
         if input_type == "password" or "secret" in name or "token" in name:
             if inp.has_attr("value"):
                 inp["value"] = "***REDACTED***"

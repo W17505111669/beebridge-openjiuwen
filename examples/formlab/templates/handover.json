@@ -1,0 +1,51 @@
+{
+  "id": "handover",
+  "name": "交接清单",
+  "version": "2.0",
+  "key": "number",
+  "button": "保存单据",
+  "fields": [
+    {
+      "id": "number",
+      "label": "交接单号",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "person",
+      "label": "负责人",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "site",
+      "label": "交接点",
+      "type": "select",
+      "required": false,
+      "options": [
+        "东仓",
+        "西仓",
+        "南仓"
+      ]
+    },
+    {
+      "id": "sealed",
+      "label": "加封",
+      "type": "check",
+      "required": false,
+      "value": "false"
+    },
+    {
+      "id": "note",
+      "label": "备注",
+      "type": "memo",
+      "required": false
+    }
+  ],
+  "columns": [],
+  "rows": [],
+  "lockedValues": {
+    "person": "余青",
+    "site": "西仓"
+  }
+}

@@ -29,6 +29,23 @@ def _api() -> Any:
     return ops_api
 
 
+@router.get("/api/tutorial/status", dependencies=[Depends(require_demo_or_console_auth)])
+async def get_tutorial_status() -> Dict[str, Any]:
+    """探测免 Docker 内置报销门户与 Dolibarr Docker 靶场状态（只读非侵入）。"""
+    return await asyncio.to_thread(svc.check_tutorial_sandboxes_status)
+
+
+@router.post("/api/tutorial/start-local-sandbox", dependencies=[Depends(require_demo_or_console_auth)])
+async def start_local_tutorial_sandbox() -> Dict[str, Any]:
+    """按需自动拉起免 Docker 的本地内置报销门户 (:8104) 并返回状态。"""
+    start_res = await asyncio.to_thread(svc.ensure_local_expense_portal_running)
+    sandboxes = await asyncio.to_thread(svc.check_tutorial_sandboxes_status)
+    return {
+        **start_res,
+        "sandboxes": sandboxes,
+    }
+
+
 @router.post("/api/metrics/reset", dependencies=[Depends(require_console_auth)])
 async def reset_console_metrics() -> Dict[str, Any]:
     _api().EVENT_BUS.reset_metrics()
@@ -111,6 +128,7 @@ async def trigger_preset_scenario(
             MCPTriggerRequest(
                 profile_id=profile_id,
                 idempotency_key=key,
+                tax_id="DEMO-A",
                 vendor="剧本A-孪生自愈采购",
                 amount=15800.0,
                 faults=[FaultId.F02, FaultId.F08],
@@ -123,6 +141,7 @@ async def trigger_preset_scenario(
             MCPTriggerRequest(
                 profile_id=profile_id,
                 idempotency_key=key,
+                tax_id="DEMO-B",
                 vendor="剧本B-高额合规签批",
                 amount=68500.0,
                 faults=[],
@@ -134,6 +153,7 @@ async def trigger_preset_scenario(
         MCPTriggerRequest(
             profile_id=profile_id,
             idempotency_key=key,
+            tax_id="DEMO-C",
             vendor="剧本C-跨库篡改冲销",
             amount=19200.0,
             faults=[FaultId.F12],

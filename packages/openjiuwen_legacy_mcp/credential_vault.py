@@ -51,6 +51,23 @@ class CredentialVault:
             self._storage_path.write_text(json.dumps(self._store, indent=2), encoding="utf-8")
         return VaultHandle(ref_key=ref_key)
 
+    def has_secret(self, ref_key: str) -> bool:
+        return ref_key in self._store
+
+    def get_handle(self, ref_key: str) -> Optional[VaultHandle]:
+        if ref_key in self._store:
+            return VaultHandle(ref_key=ref_key)
+        return None
+
+    def delete_secret(self, ref_key: str) -> bool:
+        if ref_key not in self._store:
+            return False
+        del self._store[ref_key]
+        if self._storage_path:
+            self._storage_path.parent.mkdir(parents=True, exist_ok=True)
+            self._storage_path.write_text(json.dumps(self._store, indent=2), encoding="utf-8")
+        return True
+
     def _decrypt_internal(self, handle: VaultHandle) -> str:
         if handle.ref_key not in self._store:
             raise KeyError(f"Secret ref not found: {handle.ref_key}")

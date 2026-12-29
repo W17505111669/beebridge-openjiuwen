@@ -8,12 +8,15 @@ import subprocess
 import sys
 import time
 from typing import Any, Dict, List, Optional
-from urllib.parse import parse_qs, quote, urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import httpx
 import pymysql
+from playwright.async_api import Error as PlaywrightError
 
-from packages.openjiuwen_legacy_mcp.config import get_settings
+from packages.swarm_agents.runtime import guarded_adapter
+from packages.openjiuwen_legacy_mcp.config import get_settings, is_local_only
+from packages.openjiuwen_legacy_mcp.order_evidence import EvidenceRows, amount_minor, parse_amount_text, unique_rows
 from packages.openjiuwen_legacy_mcp.credential_vault import CredentialVault, VaultHandle
 from packages.openjiuwen_legacy_mcp.schemas import CompiledSkillSpec, ElementFingerprint, SOPStep
 
@@ -106,6 +109,8 @@ def _build_container_start_cmd() -> List[str]:
 
 def ensure_legacy_stack_ready(wait_seconds: float = 20.0) -> Optional[subprocess.Popen[bytes]]:
     """确保 Redis 7、MariaDB 10.11 与双 Dolibarr 容器已唤醒且端口就绪（跨平台 Docker / 可选 WSL）。"""
+    if is_local_only():
+        raise RuntimeError("BEEBRIDGE_LOCAL_ONLY 已禁用 Dolibarr、MariaDB 和容器自动启动。")
     if _is_stack_listening():
         return None
 
@@ -146,15 +151,9 @@ async def login_dolibarr_page(
 def extract_card_url_from_receipt(receipt_text: str) -> str:
     """从 Tier1 提交回执（POSTED:http.../societe/card.php?socid=...）中提取卡片详情 URL。"""
     txt = str(receipt_text or "").strip()
-    if txt.startswith("POSTED:") and "socid=" in txt:
-        return txt.split("POSTED:", 1)[1].strip()
-    return ""
-
-
-def _parse_amount_text(raw: str) -> float:
-    cleaned = str(raw or "").replace("\xa0", " ").replace(" ", "").replace(",", "")
-    m = re.search(r"[-+]?\d+(?:\.\d+)?", cleaned)
-    return float(m.group(0)) if m else 0.0
+    # Both the legacy raw URL and Tier1's POSTED: URL still need a ledger match.
+    url = txt.removeprefix("POSTED:").strip()
+    return url if url.startswith(("http://", "https://")) and "socid=" in url else ""
 
 
 async def parse_dolibarr_card_from_page(page: Any, expected_key: str = "") -> Dict[str, Any]:
@@ -164,12 +163,38 @@ async def parse_dolibarr_card_from_page(page: Any, expected_key: str = "") -> Di
     rowid = int(qs["socid"][0]) if "socid" in qs and qs["socid"][0].isdigit() else 0
 
     raw_data = await page.evaluate(
-        """() => {
-            const aliasEl = document.querySelector('.banner-object-name-alias, .refidno.opacitymedium');
-            const alias = aliasEl ? aliasEl.textContent.trim() : '';
+        """async () => {
+            const one = selector => {
+                const nodes = document.querySelectorAll(selector);
+                return nodes.length === 1 ? nodes[0] : null;
+            };
+            const visible = el => el && !el.closest('[hidden], [aria-hidden=true]') &&
+                el.checkVisibility({checkOpacity:true, checkVisibilityCSS:true}) &&
+                [...el.getClientRects()].some(rect => rect.width > 0 && rect.height > 0);
+            const aliasSelector = '.banner-object-name-alias, .refidno.opacitymedium';
+            const badgeSelector = '.statusref .badge-status, .statusref span';
+            const aliasEl = document.querySelector(aliasSelector);
+            const refidEl = one('.arearef .refid');
+            const badge = one(badgeSelector);
+            const panel = one('.statusref');
+            const snapshot = () => {
+                if (document.readyState !== 'complete' ||
+                    document.querySelector('[aria-busy=true], .jnotify-error, div.error, #username') ||
+                    !visible(aliasEl) || one(aliasSelector) !== aliasEl ||
+                    !visible(refidEl) || one('.arearef .refid') !== refidEl ||
+                    !visible(panel) || one('.statusref') !== panel ||
+                    !visible(badge) || one(badgeSelector) !== badge ||
+                    badge.innerText.trim() !== badge.textContent.trim() ||
+                    panel.innerText.trim() !== badge.innerText.trim() || !badge.innerText.trim()) return '';
+                return JSON.stringify([location.href, aliasEl.innerText, refidEl.innerText,
+                    badge.className, badge.innerText]);
+            };
+            const initial = snapshot();
+            if (initial) await new Promise(resolve => setTimeout(resolve, 50));
+            const stable = initial && initial === snapshot();
+            const alias = aliasEl ? aliasEl.innerText.trim() : '';
 
             let vendor = '';
-            const refidEl = document.querySelector('.arearef .refid');
             if (refidEl) {
                 for (const node of refidEl.childNodes) {
                     if (node.nodeType === 3) {
@@ -183,9 +208,8 @@ async def parse_dolibarr_card_from_page(page: Any, expected_key: str = "") -> Di
                 }
             }
 
-            const statusBadge = document.querySelector('.statusref .badge-status, .statusref span');
-            const statusClass = statusBadge ? (statusBadge.className || '') : '';
-            const statusText = statusBadge ? statusBadge.textContent.trim() : '';
+            const statusClass = stable ? badge.className : '';
+            const statusText = stable ? badge.innerText.trim() : '';
 
             let capitalText = '';
             let profId1Text = '';
@@ -215,47 +239,127 @@ async def parse_dolibarr_card_from_page(page: Any, expected_key: str = "") -> Di
         }"""
     )
 
-    cls = str(raw_data.get("statusClass", "")).lower()
-    stxt = str(raw_data.get("statusText", "")).lower()
-    if "badge-status6" in cls or "badge-status5" in cls or "ceased" in stxt or "closed" in stxt or "停" in stxt:
-        status = "VOIDED"
-    elif "badge-status4" in cls or "open" in stxt or "in activity" in stxt or "活跃" in stxt or "活动" in stxt:
-        status = "POSTED"
-    else:
-        status = "POSTED"
+    classes = str(raw_data.get("statusClass") or "").casefold().split()
+    text = str(raw_data.get("statusText") or "").strip().casefold()
+    states = set()
+    for badge in classes:
+        if badge.startswith("badge-status") and badge != "badge-status":
+            states.add({"badge-status4": "POSTED", "badge-status5": "VOIDED",
+                        "badge-status6": "VOIDED"}.get(badge, "UNKNOWN"))
+    if text in {"open", "in activity", "active", "活跃", "活动", "启用"}:
+        states.add("POSTED")
+    elif text in {"closed", "ceased", "activity ceased", "inactive", "停用", "已关闭"}:
+        states.add("VOIDED")
+    elif text:
+        states.add("UNKNOWN")
+    status = states.pop() if len(states) == 1 else "UNKNOWN"
+    if (not rowid or parsed.query != f"socid={rowid}" or not parsed.path.endswith("/societe/card.php")
+            or parsed.fragment or page.url != parsed.geturl()
+            or (expected_key and raw_data.get("alias") != expected_key)):
+        status = "UNKNOWN"
 
     return {
         "rowid": rowid,
         "card_url": page.url,
-        "idempotency_key": str(raw_data.get("alias") or expected_key or "").strip(),
+        "idempotency_key": str(raw_data.get("alias") or "").strip(),
         "vendor": str(raw_data.get("vendor") or "").strip(),
-        "amount": _parse_amount_text(str(raw_data.get("capitalText") or "")),
+        "amount": parse_amount_text(str(raw_data.get("capitalText") or "")),
         "tax_id": str(raw_data.get("profId1Text") or "").strip(),
         "status": status,
         "source": "ui_playwright",
     }
 
 
-async def _find_card_urls_via_list_page(page: Any, base_url: str, idempotency_key: str) -> List[str]:
+_LIST_SNAPSHOT = r"""() => {
+    const tables = document.querySelectorAll('table.liste');
+    if (tables.length !== 1 || document.readyState !== 'complete' ||
+        document.querySelector('[aria-busy=true], .jnotify-error, div.error, #username')) {
+        return {loaded: false};
+    }
+    const links = [];
+    let noRows = false;
+    const empty = /^(no records found|no record found|no results|暂无记录|没有找到记录|无记录)$/i;
+    for (const tr of tables[0].rows) {
+        const cards = [...tr.querySelectorAll('a[href*="card.php?"]')]
+            .filter(a => a.pathname.endsWith('/societe/card.php') && new URL(a.href).searchParams.has('socid'));
+        if (!cards.length && tr.matches('.liste_titre, .liste_titre_filter, .liste_titre_create')) continue;
+        if (!cards.length && tr.cells.length === 1 && tr.cells[0].hasAttribute('colspan') &&
+                empty.test(tr.innerText.trim()) && !noRows) {
+            noRows = true;
+            continue;
+        }
+        if (!tr.matches('.oddeven, .pair, .impair') ||
+            new Set(cards.map(a => new URL(a.href).searchParams.get('socid'))).size !== 1)
+            return {loaded: false};
+        links.push(cards[0].href);
+    }
+    const next = [...document.querySelectorAll(
+        'a[rel=next], a.paginationnext, .paginationnext a, a:has(.fa-chevron-right)')];
+    const end = document.querySelector('.paginationnext.disabled, [rel=next][aria-disabled=true]');
+    const destinations = new Set(next.filter(a => !a.closest('.disabled, [aria-disabled=true]')).map(a => a.href));
+    if (destinations.size > 1 || (destinations.size && (end || noRows)) || (noRows && links.length))
+        return {loaded: false};
+    const count = document.querySelector('.listtotal, .liste_titre .opacitymedium');
+    const match = count && count.textContent.trim().match(/^\(?(\d+)\)?$/);
+    return {links, loaded: links.length > 0 || noRows, next: [...destinations][0] || '',
+            last: !!end || noRows, total: match ? Number(match[1]) : null};
+}"""
+
+
+def _card_id(url: str, origin: str) -> int:
+    if url.split("?")[0] != f"{origin}/societe/card.php":
+        return 0
+    values = parse_qs(urlsplit(url).query).get("socid", [])
+    return int(values[0]) if len(values) == 1 and values[0].isdigit() else 0
+
+
+def card_matches_rows(card_url: str, origin: str, rows: list[dict]) -> bool:
+    """A receipt must name an observed row on this ledger, with one canonical ID."""
+    prefix = f"{origin}/societe/card.php?socid="
+    rid = card_url.removeprefix(prefix)
+    return bool(card_url.startswith(prefix) and re.fullmatch("[1-9][0-9]*", rid)
+                and any(str(row.get("rowid")) == rid for row in rows))
+
+
+async def _find_card_urls_via_list_page(page: Any, base_url: str, idempotency_key: str) -> tuple[list[str], bool]:
+    # Scan all statuses and aliases. A name-only search can omit a matching name_alias.
     origin = base_url.rstrip("/")
-    search_url = f"{origin}/societe/list.php?search_nom={quote(idempotency_key)}&search_status=-1"
-    await page.goto(search_url, wait_until="domcontentloaded")
-    hrefs = await page.evaluate(
-        """() => {
-            const urls = [];
-            const seen = new Set();
-            for (const a of document.querySelectorAll('table.liste a[href*="card.php?socid="], div.div-table-responsive a[href*="card.php?socid="]')) {
-                const href = a.getAttribute('href') || '';
-                const m = href.match(/socid=\\d+/);
-                if (m && !seen.has(m[0])) {
-                    seen.add(m[0]);
-                    urls.push(a.href);
-                }
-            }
-            return urls.slice(0, 5);
-        }"""
-    )
-    return [str(u) for u in (hrefs or [])]
+    path = f"{origin}/societe/list.php"
+    url = f"{path}?search_status=-1"
+    urls = []
+    seen = set()
+    total = None
+    for number in range(1000):
+        if url in seen or url.split("?")[0] != path:
+            return urls, False
+        params = parse_qs(urlsplit(url).query, keep_blank_values=True)
+        # Page numbers are meaningful only with a stable page size, sort and scope.
+        if params.pop("page", ["0"]) != [str(number)] or params != {"search_status": ["-1"]}:
+            return urls, False
+        seen.add(url)
+        response = await page.goto(url, wait_until="load")
+        if not response or not response.ok or page.url != url:
+            return urls, False
+        data = await page.evaluate(_LIST_SNAPSHOT)
+        if not isinstance(data, dict) or data.get("loaded") is not True or not isinstance(data.get("links"), list):
+            return urls, False
+        if data.get("total") is not None:
+            if total is not None and total != data["total"]:
+                return urls, False
+            total = data["total"]
+        for href in data["links"]:
+            link = urljoin(url, href)
+            rid = _card_id(link, origin)
+            if not rid:
+                return urls, False
+            urls.append(f"{origin}/societe/card.php?socid={rid}")
+        if not data.get("next"):
+            terminal = data.get("last") is True and (number == 0 or bool(data["links"]))
+            return urls, terminal and (total is None or len(set(urls)) == total)
+        if data.get("last") or not data["links"]:
+            return urls, False
+        url = urljoin(url, data["next"])
+    return urls, False
 
 
 async def query_dolibarr_records_via_ui(
@@ -266,27 +370,99 @@ async def query_dolibarr_records_via_ui(
     secret_handle: VaultHandle,
     headless: bool = True,
     card_url: str = "",
-) -> List[Dict[str, Any]]:
-    """[UI-ONLY 生产对账] 经 Playwright 只读访问 Dolibarr 列表/详情页反查已入账单据（严禁直连 MariaDB）。"""
+) -> EvidenceRows:
+    """Only an independent, complete list plus matching details can prove uniqueness."""
     from packages.openjiuwen_legacy_mcp.tier1_compiled import BrowserSessionManager
 
-    records: List[Dict[str, Any]] = []
-    async with BrowserSessionManager(
-        headless=headless,
-        dolibarr_login={"base_url": base_url, "vault": vault, "secret_handle": secret_handle},
-    ) as page:
-        urls = [card_url] if (card_url and "socid=" in card_url) else await _find_card_urls_via_list_page(page, base_url, idempotency_key)
-        for u in urls:
-            target = u if u.startswith("http") else urljoin(base_url.rstrip("/") + "/", u)
-            await page.goto(target, wait_until="domcontentloaded")
-            if "socid=" not in (page.url or ""):
-                continue
-            row = await parse_dolibarr_card_from_page(page, expected_key=idempotency_key)
-            if not idempotency_key or row["idempotency_key"] == idempotency_key or row["rowid"] > 0:
+    origin = base_url.rstrip("/")
+    records = []
+    complete = False
+    try:
+        async with BrowserSessionManager(
+            headless=headless,
+            dolibarr_login={"base_url": base_url, "vault": vault, "secret_handle": secret_handle},
+        ) as page:
+            urls, complete = await _find_card_urls_via_list_page(page, base_url, idempotency_key)
+            for target in urls:
+                response = await page.goto(target, wait_until="load")
+                if not response or not response.ok or page.url != target:
+                    complete = False
+                    continue
+                row = await parse_dolibarr_card_from_page(page)
+                if (not row["idempotency_key"] or row["rowid"] != _card_id(target, origin)
+                        or row["status"] == "UNKNOWN" or row["card_url"] != target):
+                    complete = False
                 records.append(row)
-    return records
+    except Exception:
+        # A partial observation can never authorize a new submission.
+        complete = False
+    distinct = unique_rows(records, complete=complete)
+    matches = [r for r in distinct if r["idempotency_key"] == idempotency_key]
+    if card_url and not card_matches_rows(card_url, origin, matches):
+        distinct.complete = False
+    return EvidenceRows(matches, complete=distinct.complete and bool(idempotency_key.strip()))
 
 
+def _valid_object(key: str, rowid: str, expected: dict | None) -> bool:
+    return bool(
+        expected and key.strip() and key == expected.get("idempotency_key")
+        and re.fullmatch("[1-9][0-9]*", str(rowid))
+        and all(str(expected.get(k) or "").strip() for k in ("vendor", "tax_id"))
+        and amount_minor(expected.get("amount")) is not None
+    )
+
+
+# Validate and act in one browser task. A change handler may replace any part of
+# the form, so the save phase starts again from the document and its live values.
+_VOID_FORM = r"""({edit, card, id, vendor, key, tax, minor, save}) => {
+    const one = selector => {
+        const nodes = document.querySelectorAll(selector);
+        return nodes.length === 1 ? nodes[0] : null;
+    };
+    const form = one('form[name="formsoc"]');
+    const status = one('[name="status"]');
+    const button = one('[name="save"]');
+    // The hidden action=update control shadows form.action in HTMLFormElement.
+    const property = name => Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, name).get.call(form);
+    if (location.href !== edit || !form || property('method') !== 'post' ||
+        ![card, card.split('?')[0]].includes(property('action')) ||
+        !['', '_self'].includes(property('target')) || document.querySelector('base[target]') ||
+        !(status instanceof HTMLSelectElement) || status.multiple || status.form !== form ||
+        !(button instanceof HTMLInputElement || button instanceof HTMLButtonElement) ||
+        button.type !== 'submit' || button.form !== form || button.matches(':disabled') ||
+        ['formaction', 'formmethod', 'formtarget', 'formenctype'].some(a => button.hasAttribute(a)))
+        return false;
+    const data = new FormData(form, button);
+    const value = name => {
+        const controls = [...property('elements')].filter(el => el.name === name);
+        const values = data.getAll(name);
+        return controls.length === 1 && values.length === 1 ? values[0] : null;
+    };
+    // Reject alternate or array-shaped request keys instead of relying on server precedence.
+    for (const name of data.keys()) {
+        const base = name.split('[')[0].replace(/[ .]/g, '_').toLowerCase();
+        if (['id', 'rowid', 'soc_id', 'fk_soc', 'societe_id'].includes(base) ||
+            (['socid', 'action', 'name', 'name_alias', 'capital', 'idprof1', 'status', 'save'].includes(base)
+                && base !== name)) return false;
+    }
+    const capital = value('capital');
+    if (value('socid') !== id || value('action') !== 'update' ||
+        value('name') !== vendor || value('name_alias') !== key || value('idprof1') !== tax ||
+        !/^[0-9]+(?:\.[0-9]{1,2}0*)?$/.test(capital) || Math.round(Number(capital) * 100) !== minor ||
+        value('status') !== (save ? '0' : '1') || value('save') === null ||
+        [...status.options].filter(o => o.value === '0' && !o.matches(':disabled')).length !== 1)
+        return false;
+    if (save) {
+        button.click();
+    } else {
+        status.value = '0';
+        status.dispatchEvent(new Event('change', {bubbles: true}));
+    }
+    return true;
+}"""
+
+
+@guarded_adapter
 async def void_dolibarr_record_via_ui(
     base_url: str,
     idempotency_key: str,
@@ -296,54 +472,75 @@ async def void_dolibarr_record_via_ui(
     reason: str = "",
     headless: bool = True,
     card_url: str = "",
+    rowid: str = "",
+    expected: dict | None = None,
+    check_write=None,
 ) -> Dict[str, Any]:
-    """[UI-ONLY Saga 逆向补偿] 通过 Dolibarr 编辑页面 UI 将 Status 置为 0 (ActivityCeased/Closed) 并点击 Save。"""
+    """Operate only on the authorized card. The caller still needs a fresh ledger read."""
     from packages.openjiuwen_legacy_mcp.tier1_compiled import BrowserSessionManager
 
-    affected = 0
+    origin = base_url.rstrip("/")
+    result = {
+        "mode": "ui_playwright", "base_url": origin, "rowid": str(rowid), "reason": reason,
+        "idempotency_key": idempotency_key, "affected": None, "status": "UNVERIFIED",
+        "action_sent": False, "observed_status": "UNKNOWN",
+    }
+    if not _valid_object(idempotency_key, rowid, expected):
+        return result
+    url = f"{origin}/societe/card.php?socid={rowid}"
+    if card_url and card_url != url:
+        return result
+
+    def observe(record: dict) -> str:
+        if (str(record.get("rowid")) == str(rowid)
+            and all(record.get(k) == expected[k] for k in ("idempotency_key", "vendor", "tax_id"))
+            and amount_minor(record.get("amount")) == amount_minor(expected["amount"])):
+            result["observed_status"] = record["status"]
+        return result["observed_status"]
+
+    def on_request(request):
+        if request.method == "POST" and request.url in (url, url.split("?")[0]):
+            result.update(action_sent=True, observed_status="UNKNOWN")
+
     async with BrowserSessionManager(
         headless=headless,
         dolibarr_login={"base_url": base_url, "vault": vault, "secret_handle": secret_handle},
     ) as page:
-        urls = [card_url] if (card_url and "socid=" in card_url) else await _find_card_urls_via_list_page(page, base_url, idempotency_key)
-        for u in urls:
-            target = u if u.startswith("http") else urljoin(base_url.rstrip("/") + "/", u)
-            await page.goto(target, wait_until="domcontentloaded")
-            parsed_before = await parse_dolibarr_card_from_page(page, expected_key=idempotency_key)
-            if parsed_before["idempotency_key"] and idempotency_key and parsed_before["idempotency_key"] != idempotency_key:
-                continue
-            edit_loc = page.locator('a.butAction[href*="&action=edit"], a.butAction[href*="?action=edit"]').first
-            if await edit_loc.count() == 0:
-                continue
-            await edit_loc.click()
-            await page.wait_for_load_state("domcontentloaded")
-
-            status_sel = page.locator('select[name="status"]').first
-            await status_sel.wait_for(state="attached", timeout=5000)
-            await page.evaluate(
-                """() => {
-                    const s = document.querySelector('select[name="status"]');
-                    if (s) {
-                        s.value = '0';
-                        s.dispatchEvent(new Event('change', { bubbles: true }));
-                    }
-                }"""
-            )
-            save_btn = page.locator('form[name="formsoc"] input[name="save"], input.button-save[name="save"], input[name="save"]').first
-            await save_btn.click()
-            await page.wait_for_load_state("domcontentloaded")
-            parsed_after = await parse_dolibarr_card_from_page(page, expected_key=idempotency_key)
-            if parsed_after["status"] == "VOIDED":
-                affected += 1
-
-    return {
-        "status": "VOIDED",
-        "mode": "ui_playwright",
-        "base_url": base_url,
-        "idempotency_key": idempotency_key,
-        "affected": affected,
-        "reason": reason,
-    }
+        response = await page.goto(url, wait_until="load")
+        if not response or not response.ok or page.url != url:
+            return result
+        if observe(await parse_dolibarr_card_from_page(page)) != "POSTED":
+            return result
+        edit = page.locator('a.butAction[href*="&action=edit"], a.butAction[href*="?action=edit"]')
+        if await edit.count() != 1:
+            return result
+        await edit.click()
+        await page.wait_for_load_state("domcontentloaded")
+        edit_url = page.url
+        if edit_url not in (f"{url}&action=edit", f"{origin}/societe/card.php?action=edit&socid={rowid}"):
+            return result
+        binding = dict(edit=edit_url, card=url, id=str(rowid), vendor=expected["vendor"],
+                       key=idempotency_key, tax=expected["tax_id"], minor=amount_minor(expected["amount"]))
+        try:
+            if check_write:
+                check_write()
+            if await page.evaluate(_VOID_FORM, dict(binding, save=False)) is not True:
+                return result
+            if check_write:
+                check_write()
+            page.on("request", on_request)
+            try:
+                if await page.evaluate(_VOID_FORM, dict(binding, save=True)) is not True:
+                    return result
+                await page.wait_for_url(url, wait_until="load", timeout=5000)
+            finally:
+                page.remove_listener("request", on_request)
+            if (page.url == url and observe(await parse_dolibarr_card_from_page(page)) == "VOIDED"
+                    and result["action_sent"]):
+                result["status"] = "VOIDED"
+        except PlaywrightError:
+            return result
+    return result
 
 
 def _connect_mariadb(db_name: str) -> pymysql.connections.Connection:
@@ -395,13 +592,13 @@ def query_dolibarr_records(
                     "rowid": int(rowid),
                     "idempotency_key": str(name_alias or ""),
                     "vendor": str(nom or ""),
-                    "amount": float(capital or 0.0),
+                    "amount": parse_amount_text(str(capital)),
                     "tax_id": str(siren or ""),
-                    "status": "POSTED" if int(status or 0) == 1 else "VOIDED",
+                    "status": {1: "POSTED", 0: "VOIDED"}.get(status, "UNKNOWN"),
                     "source": "db_oracle",
                 }
             )
-        return out
+        return EvidenceRows(out, complete=idempotency_key is not None or not limit or limit < 0)
     finally:
         conn.close()
 
@@ -446,28 +643,36 @@ def count_dolibarr_records(db_name: str = ERP_DB_NAME) -> int:
         conn.close()
 
 
+@guarded_adapter
 def void_dolibarr_record(
     db_name: str = ERP_DB_NAME,
     idempotency_key: str = "",
     reason: str = "",
+    *,
+    rowid: str = "",
+    expected: dict | None = None,
+    check_write=None,
 ) -> Dict[str, Any]:
-    """[GROUND-TRUTH ORACLE / DB_ORACLE_MODE ONLY] 直接在 MariaDB llx_societe 将对应单据置为 status=0。"""
+    """Compare the original record atomically with the update. Never update by alias alone."""
+    result = {
+        "mode": "db_oracle", "db": db_name, "idempotency_key": idempotency_key,
+        "rowid": str(rowid), "affected": 0, "reason": reason, "status": "UNVERIFIED",
+    }
+    if not _valid_object(idempotency_key, rowid, expected):
+        return result
     conn = _connect_mariadb(db_name)
     try:
         with conn.cursor() as cur:
+            if check_write:
+                check_write()
             cur.execute(
-                "UPDATE llx_societe SET status = 0 WHERE name_alias = %s",
-                (idempotency_key,),
+                "UPDATE llx_societe SET status = 0 WHERE rowid = %s AND status = 1 "
+                "AND BINARY name_alias = %s AND BINARY nom = %s AND BINARY siren = %s AND capital = %s",
+                (rowid, idempotency_key, expected["vendor"], expected["tax_id"], expected["amount"]),
             )
             affected = int(cur.rowcount or 0)
-        return {
-            "status": "VOIDED",
-            "mode": "db_oracle",
-            "db": db_name,
-            "idempotency_key": idempotency_key,
-            "affected": affected,
-            "reason": reason,
-        }
+        result.update(affected=affected, status="VOIDED" if affected == 1 else "UNVERIFIED")
+        return result
     finally:
         conn.close()
 

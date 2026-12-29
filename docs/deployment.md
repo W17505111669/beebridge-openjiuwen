@@ -1,6 +1,6 @@
-# 蜂桥 BeeBridge 4.0 部署与复现指南（`docs/deployment.md`）
+# 蜂桥 BeeBridge v4.1 部署与复现指南（`docs/deployment.md`）
 
-> **合规声明**：BeeBridge 4.0 源码按 **Apache-2.0** 开源；Dolibarr 24.0.3（**GPL-3.0**）仅以独立 Docker 官方镜像容器方式拉起并对外提供 Web 页面访问，本仓库不包含任何 GPL 代码。所有预置账户、税号、供应商名称均系合成测试夹具（Synthetic Fixtures）。
+> **合规声明**：BeeBridge v4.1 源码按 **Apache-2.0** 开源；Dolibarr 24.0.3（**GPL-3.0**）仅以独立 Docker 官方镜像容器方式拉起并对外提供 Web 页面访问，本仓库不包含任何 GPL 代码。所有预置账户、税号、供应商名称均系合成测试夹具（Synthetic Fixtures）。
 
 ---
 
@@ -8,7 +8,7 @@
 
 - **操作系统**：Linux / macOS / Windows 10/11（Windows 支持原生 Docker Desktop，未安装时可选通过 `WSL_DISTRO` 环境变量调度 WSL2 内 Docker Engine）
 - **容器运行时**：Docker + Docker Compose v2
-- **Python 环境**：Python 3.11+（`pyproject.toml` 已配置 `[tool.pytest.ini_options] pythonpath = ["."]`）
+- **Python 环境**：Python 3.11、3.12 或 3.13（`pyproject.toml` 已配置 `[tool.pytest.ini_options] pythonpath = ["."]`）
 - **多模态与文本模型 Key（仅异常诊断与自愈阶段触发）**：在 `.env` 配置 `LLM_API_KEY`（DOM/A11y 规划）与 `VLM_API_KEY`（Canvas/SoM 视觉定位，兼容阿里云百炼 DashScope 等任意 OpenAI-Compatible 端点），`Tier-1` 常态热路径无需 Key 即可 0-Token 跑通
 
 ---
@@ -38,7 +38,21 @@ playwright install chromium
 uvicorn apps.ops_console.backend.api:app --host 127.0.0.1 --port 8100 --env-file .env
 ```
 
-打开浏览器访问 `http://127.0.0.1:8100`，在右上角或鉴权弹窗输入 `.env` 中的 `OPS_CONSOLE_API_KEY` 即可解锁 `BeeBridge Studio 4.0`。
+打开浏览器访问 `http://127.0.0.1:8100`，在右上角或鉴权弹窗输入 `.env` 中的 `OPS_CONSOLE_API_KEY` 即可解锁 `BeeBridge Studio v4.1`。
+
+### 可选的网页工具网关
+
+先启动控制台，在接入向导保存自定义网页表单，确认金额字段或选择无金额。旧配置未确认时只有接口定义。让 MCP 客户端从项目根目录启动以下子进程，本机端口以控制台实际地址为准。
+
+```bash
+python -m packages.openjiuwen_legacy_mcp.mcp_server --transport stdio --console-url http://127.0.0.1:8100
+```
+
+省略 `--console-url` 时仅有 8 个固定工具。该参数仅接受本机 HTTP 地址，`8120` 是网关自身使用 HTTP 传输时的默认端口。命令行不传递密钥。启用鉴权的环境应在应用内通过 `create_official_mcp_server(client_factory=...)` 注入每次返回已授权 `httpx.AsyncClient` 的工厂，并设置控制台的 `base_url`。授权失败或控制台不可达时会报错。
+
+用 `list_tools` 获取最新字段。调用 `<应用ID>.submit_entry` 时把 ID 中的连字符换成下划线，提供非空 `idempotency_key` 和所需业务字段。网关会再次查询目录，已删除的工具不能提交。收到 `PENDING_APPROVAL` 时回控制台审批，收到 `UNVERIFIED` 或请求超时时先核对目标记录，避免重投。
+
+仅在隔离的本地模拟站验证。添加 `qa-accept` 表单，设 `product` 为必填，选择无金额、文本回执和选择器 `#ok`。运行 `python tests/manual/check_profile_stdio.py --console-url http://127.0.0.1:8100 --key STDIO-QA-1`，脚本会自动启动网关并同号调用两次。检查模拟站仅保存一条记录。
 
 ---
 
@@ -70,6 +84,7 @@ MAX_CONCURRENT_BROWSERS=2
 | **静态质量门禁** | `ruff check .` & `mypy` | 0 Lint 错误、0 反向导入、0 静默 `except: pass` |
 | **Profile 自动生成** | `beebridge profile-init --url "http://127.0.0.1:8104/expense/submit.html" --login-url "http://127.0.0.1:8104/login"` | Playwright 自动提取 DOM 多信号并输出合法 `TargetSystemProfile` JSON |
 | **Prometheus 观测指标** | `curl -s http://127.0.0.1:8100/metrics` | 返回 200 及 `beebridge_requests_total`、`beebridge_request_duration_seconds`、`beebridge_browser_pool_active`、`beebridge_self_heal_total`、`beebridge_hitl_approvals_total` |
+| **Windows 桌面 / 零配置自发现** | `python scripts/demo_desktop_bridge.py` & `python scripts/demo_systemview_e2e.py` | 验证 Win32 `LegacySim 2004` GDI 漂移 3/3 自愈（`08_desktop_sim_drift_som.png`）与本机 `SystemView 5.0` 6 阶段调参/HITL/仿真对比（`09_systemview_live_e2e.png`）；零配置全自动执行可调 `beebridge desktop-auto` 或 `POST /api/desktop/auto-run` |
 | **生态资产测试** | `pytest ecosystem_assets/ -q` | 4 个独立开源资产全部 100% 通过且 0 Dolibarr 耦合 |
 | **长稳并发压测** | `python scripts/soak_test_30min.py --duration-minutes 30 --concurrency 2` | `1,082` 请求 `0` 错误、`0` 残余 Chromium、MariaDB 全表对称 |
 

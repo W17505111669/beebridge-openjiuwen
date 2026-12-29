@@ -294,8 +294,20 @@ def create_expense_portal_app() -> FastAPI:
             conn.commit()
             row_id = cur.lastrowid
         except sqlite3.IntegrityError:
-            row = conn.execute("SELECT id FROM expense_tickets WHERE ticket_no = ?", (ticket_no.strip(),)).fetchone()
-            row_id = int(row["id"]) if row else 1
+            row = conn.execute(
+                "SELECT id,vendor_name,expense_amount,cost_center,status FROM expense_tickets WHERE ticket_no = ?",
+                (clean_ticket,),
+            ).fetchone()
+            if row is None:
+                raise
+            if (row["vendor_name"].strip(), row["expense_amount"], row["cost_center"].strip(), row["status"]) != (
+                clean_vendor, amt, clean_cc, "POSTED"
+            ):
+                return HTMLResponse(
+                    _render_layout("报销单冲突", '<div class="alert-error">报销单号与已有记录冲突，请核对原单。</div>'),
+                    status_code=409,
+                )
+            row_id = int(row["id"])
         finally:
             conn.close()
         return RedirectResponse(f"/expense/detail.html?id={row_id}", status_code=303)

@@ -266,6 +266,8 @@ def build_official_tree(
 
     optional_docs = [
         source_root / "docs" / "agentichub_publish_guide.md",
+        source_root / "docs" / "flash18.md",
+        source_root / "docs" / "screenshots" / "flash18-mapping.png",
     ]
     for opt_src in optional_docs:
         if opt_src.exists():

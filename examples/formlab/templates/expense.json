@@ -1,0 +1,94 @@
+{
+  "id": "expense",
+  "name": "差旅分摊",
+  "version": "2.0",
+  "key": "number",
+  "button": "提交报销",
+  "fields": [
+    {
+      "id": "day",
+      "label": "填报日期",
+      "type": "date",
+      "required": true
+    },
+    {
+      "id": "number",
+      "label": "报销单号",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "name",
+      "label": "申请人",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "cost",
+      "label": "成本中心",
+      "type": "select",
+      "required": true,
+      "options": [
+        "研发",
+        "采购",
+        "售后"
+      ]
+    }
+  ],
+  "columns": [
+    {
+      "id": "kind",
+      "label": "项目",
+      "type": "select",
+      "required": true,
+      "options": [
+        "交通",
+        "住宿",
+        "餐费",
+        "耗材"
+      ]
+    },
+    {
+      "id": "amount",
+      "label": "金额",
+      "type": "money",
+      "required": true,
+      "min": "0",
+      "max": "9999999.99"
+    },
+    {
+      "id": "date",
+      "label": "发生日期",
+      "type": "date",
+      "required": true
+    },
+    {
+      "id": "note",
+      "label": "用途",
+      "type": "text",
+      "required": true
+    }
+  ],
+  "rows": [
+    {
+      "id": "E3",
+      "values": {}
+    },
+    {
+      "id": "E2",
+      "values": {}
+    },
+    {
+      "id": "E5",
+      "values": {}
+    },
+    {
+      "id": "E1",
+      "values": {}
+    }
+  ],
+  "lockedValues": {
+    "day": "2027-01-06",
+    "name": "秦敏"
+  }
+}

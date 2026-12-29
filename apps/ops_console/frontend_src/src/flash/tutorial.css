@@ -1,0 +1,247 @@
+/* Scoped to the native tutorial dialog. The application keeps its own typography. */
+@import url("./tutorial-font.css");
+.bb-guide {
+  --ink:#142942;
+  --text:#3e526b;
+  --soft:#5b6e85;
+  --line:#dce4ee;
+  --accent:#185aca;
+  --pale:#e8f1ff;
+  --green:#13745a;
+  --pad:clamp(22px,3vw,42px);
+  --surface:#f6f8fc;
+  width:min(1100px,96vw);
+  height:min(820px,93dvh);
+  max-width:100%;
+  max-height:100dvh;
+  border:1px solid #d6dfeb;
+  color:var(--ink);
+  background:white;
+  border-radius:16px;
+  padding:0;
+  margin:auto;
+  box-shadow:0 24px 80px #101f3c3d;
+  font:15px/1.65 Figtree,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  overflow:hidden;
+  overflow-wrap:anywhere;
+  text-align:left;
+}
+.bb-guide::backdrop {background:rgb(17 34 59 / 43%);backdrop-filter:blur(2.5px)}
+.bb-guide :where(p,h2,h3,h4,dl,dd,dt,ol,fieldset) {margin:0;padding:0}
+.bb-guide :where(h2,h3,h4,b,th) {font-weight:650}
+.bb-guide :where(svg) {flex:none}
+.bb-guide :where(button,select) {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px; cursor:pointer;
+  font:inherit; font-weight:550; line-height:1.45; color:inherit; min-width:0; border:0; background:none;
+  padding:0; border-radius:7px; transition:background-color .14s,color .14s,border-color .14s;
+}
+.bb-guide button:disabled {opacity:.45;cursor:default}
+.bb-guide :focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+.bb-guide .tg-layout {
+  display:grid;height:100%;grid-template:auto minmax(0,1fr) auto / 252px minmax(0,1fr);
+  grid-template-areas:"header header" "nav reader" "nav footer";
+}
+.bb-guide .tg-header,.bb-guide .tg-brand,.bb-guide .tg-track,.bb-guide .tg-footer,
+.bb-guide .tg-search,.bb-guide .tg-note,.bb-guide .tg-path,.bb-guide .tg-data>div,.bb-guide .tg-simbar,
+.bb-guide .tg-feedback,.bb-guide .tg-correction {display:flex;align-items:center}
+.bb-guide .tg-header {grid-area:header;border-bottom:1px solid var(--line);padding:0 20px 0 24px;gap:24px;min-height:64px}
+.bb-guide .tg-brand {gap:10px;white-space:nowrap;color:var(--accent)}
+.bb-guide .tg-brand h2 {font-size:18px;color:var(--ink)}
+.bb-guide .tg-brand span {font-size:13px;color:var(--soft);margin-top:3px}
+.bb-guide .tg-track {gap:12px;margin-left:auto;font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums}
+.bb-guide progress {height:5px;width:102px;border:none;appearance:none;background:#e8edf4;border-radius:4px;overflow:hidden}
+.bb-guide progress::-webkit-progress-bar {background:#e8edf4}
+.bb-guide progress::-webkit-progress-value {background:var(--accent);border-radius:4px}
+.bb-guide .tg-close {color:var(--soft);height:36px;padding:0 6px}
+.bb-guide kbd {font:500 12px/1.4 Figtree,"Segoe UI",sans-serif;min-width:21px;padding:1px 5px;border:1px solid var(--line);border-radius:5px;text-align:center}
+.bb-guide .tg-menu {display:none}
+.bb-guide .tg-close:hover,.bb-guide .tg-nav-item:hover,.bb-guide .tg-mark:hover {background:#eaf0f8;color:var(--ink)}
+.bb-guide .tg-nav {grid-area:nav;display:flex;flex-direction:column;min-height:0;background:var(--surface);border-right:1px solid var(--line)}
+.bb-guide .tg-search {margin:18px 16px 8px;gap:8px;background:white;border:1px solid #d4deea;border-radius:8px;padding:0 10px;min-height:39px;color:var(--soft)}
+.bb-guide .tg-search input {min-width:0;flex:1;font-size:14px;outline:none;border:0;padding:0;background:none;color:var(--ink)}
+.bb-guide .tg-search input::placeholder {color:var(--soft);opacity:1}
+.bb-guide .tg-search:focus-within {outline:2px solid var(--accent);outline-offset:1px}
+.bb-guide .tg-list,.bb-guide .tg-reader {overflow:auto;min-height:0;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#cbd6e3 transparent}
+.bb-guide .tg-list {flex:1;padding:0 10px 16px;scroll-padding:12px}
+.bb-guide .tg-list h3,.bb-guide .tg-list>p {font-size:12.5px;color:var(--soft);font-weight:600;padding:16px 13px 6px}
+.bb-guide .tg-nav-item {width:100%;margin:1px 0;padding:9px 12px;gap:11px;justify-content:start;text-align:left;font-size:14px;font-weight:500;color:var(--text)}
+.bb-guide .tg-nav-item svg {color:var(--soft)}
+.bb-guide .tg-nav-item[aria-current] {background:#e1ecff;color:#144fae;font-weight:650}
+.bb-guide .tg-nav-item[aria-current]>svg {color:var(--accent)}
+.bb-guide .tg-done {margin-left:auto}
+.bb-guide .tg-done svg {color:var(--green)}
+.bb-guide .tg-empty {display:grid;justify-items:start;gap:10px;color:var(--soft);padding:12px;font-size:14px}
+.bb-guide .tg-tools {padding:11px 10px;border-top:1px solid var(--line)}
+.bb-guide .tg-reader {grid-area:reader;outline:none;scrollbar-gutter:stable}
+.bb-guide .tg-content {max-width:850px;margin:0 auto;padding:clamp(20px,3.5vh,32px) calc(var(--pad) - 6px) 32px var(--pad)}
+.bb-guide .tg-path {gap:6px;color:var(--soft);font-size:13px;font-weight:500}
+.bb-guide #bb-help-topic {font-size:clamp(24px,2.2vw,29px);line-height:1.35;letter-spacing:normal;margin:8px 0}
+.bb-guide .tg-intro {font-size:15px;color:var(--text);line-height:1.72}
+.bb-guide .tg-exercise {margin-top:24px;border:1px solid #cfdeef;border-radius:13px;overflow:hidden}
+.bb-guide .tg-stages {display:flex;padding:16px 7%;gap:14px;background:#f8fbff;border-bottom:1px solid #d9e5f3}
+.bb-guide .tg-stages>div {display:flex;align-items:center;gap:9px;white-space:nowrap;font-size:14px;color:var(--soft);font-weight:550}
+.bb-guide .tg-stages>div:not(:last-child) {flex:1}
+.bb-guide .tg-stages>div:not(:last-child)::after {content:"";height:1px;background:#cfddec;flex:1;margin-left:5px}
+.bb-guide .tg-stages span {display:grid;place-items:center;width:24px;height:24px;font-size:13px;border:1px solid #c5d1df;border-radius:50%;background:white}
+.bb-guide .tg-stages>[data-state=current] {color:var(--accent);font-weight:650}
+.bb-guide [data-state=current] span {background:var(--accent);color:white;border-color:var(--accent)}
+.bb-guide .tg-stages>[data-state=done] {color:var(--green)}
+.bb-guide [data-state=done] span {background:#dff5ed;border-color:#b8e9da}
+.bb-guide .tg-board {
+  display:grid;place-items:center;min-height:264px;padding:32px 5%;
+  background-color:#ebf3ff;background-image:radial-gradient(#c2d6f2 .85px,transparent .95px);background-size:16px 16px;
+}
+.bb-guide .tg-simulator {width:min(100%,556px);background:white;border:1px solid #bfd1e9;border-radius:11px;box-shadow:0 9px 26px #1b478818,0 2px 5px #2b4d7e0c;outline:none}
+.bb-guide .tg-simbar {height:38px;gap:7px;padding:0 17px;border-bottom:1px solid #e1e8f0;color:#30517c;font-size:13px;font-weight:650}
+.bb-guide .tg-simbar span {font-size:12px;color:var(--soft);font-weight:500}
+.bb-guide .tg-simbar button {margin-left:auto;font-size:13px;color:var(--accent)}
+.bb-guide .tg-task {padding:20px 22px 24px;animation:tg-appear .18s ease-out}
+@keyframes tg-appear {from{opacity:.45;transform:translateY(3px)}to{opacity:1;transform:none}}
+.bb-guide .tg-task h4 {display:flex;align-items:center;gap:7px;font-size:17px;line-height:1.5;margin:0 0 16px}
+.bb-guide .tg-task h4 svg {color:var(--green)}
+.bb-guide .tg-pair,.bb-guide .tg-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.bb-guide .tg-fields {grid-template-columns:repeat(3,minmax(0,1fr))}
+.bb-guide .tg-choice {border:1px solid #c9d7ea;box-shadow:0 1px 3px #17345909;min-height:66px;padding:13px 12px;gap:10px;text-align:left;font-size:14px;color:var(--ink);border-radius:9px}
+.bb-guide .tg-choice>svg {color:var(--soft)}
+.bb-guide .tg-choice:hover,.bb-guide .tg-choice:focus-visible {background:#f3f8ff;border-color:#4380df;color:var(--accent)}
+.bb-guide .tg-choice:hover svg {color:var(--accent)}
+.bb-guide .tg-monitor {display:grid;place-items:center;border-radius:8px;background:#eaf2ff;color:var(--accent);width:37px;height:37px;flex:none}
+.bb-guide .tg-monitor+span {flex:1}
+.bb-guide .tg-choice small {display:block;margin-top:3px;font-size:12px;color:var(--soft)}
+.bb-guide .tg-fields button {flex-direction:column;gap:3px}
+.bb-guide .tg-fields button span {color:var(--soft);font-size:13px}
+.bb-guide .tg-feedback,.bb-guide .tg-correction {gap:6px;font-size:13px;color:#97500b;margin-top:14px;align-items:baseline}
+.bb-guide .tg-feedback svg {align-self:start;margin-top:3px}
+.bb-guide .tg-correction {color:var(--green);align-items:center;flex-wrap:wrap;margin:0 0 10px}
+.bb-guide .tg-correction del {color:var(--soft)}
+.bb-guide .tg-success {font-size:14px;color:var(--text)}
+.bb-guide .tg-success button,.bb-guide .tg-empty button {margin-top:8px;color:var(--accent)}
+.bb-guide .tg-note {gap:8px;color:#45607c;font-size:13px;min-height:43px;padding:9px 17px;background:#f8fbff;border-top:1px solid #d9e5f3}
+.bb-guide .tg-note svg {color:var(--accent)}
+.bb-guide .tg-related {margin-top:24px}
+.bb-guide .tg-related h4 {font-size:15px;margin-bottom:10px}
+.bb-guide .tg-related>div {display:flex;flex-wrap:wrap;gap:8px 12px}
+.bb-guide .tg-related button {padding:8px 12px;border:1px solid var(--line);font-size:14px;color:var(--text)}
+.bb-guide .tg-related button>svg:first-child {color:var(--accent)}
+.bb-guide .tg-related button>svg:last-child {color:#647891;margin-left:4px}
+.bb-guide .tg-related button:hover,.bb-guide .tg-back:enabled:hover,.bb-guide .tg-copy:hover {border-color:#98bae8;background:#f1f6ff;color:var(--accent)}
+.bb-guide .tg-command {margin-top:18px;border-radius:8px;background:var(--surface);border:1px solid var(--line);font-size:14px;color:var(--text)}
+.bb-guide .tg-command summary {list-style:none;display:flex;gap:8px;align-items:center;padding:11px 15px;cursor:pointer;font-weight:600;color:var(--accent)}
+.bb-guide .tg-command summary svg:last-child {margin-left:auto}
+.bb-guide .tg-command[open] summary svg:last-child {transform:rotate(180deg)}
+.bb-guide .tg-command p {margin:0 14px 8px}
+.bb-guide .tg-command>div {display:flex;align-items:center;gap:8px;padding:10px 14px;background:#edf2f9;border-radius:0 0 8px 8px}
+.bb-guide code {font:13px/1.65 Consolas,monospace;flex:1;user-select:all}
+.bb-guide .tg-copy {font-size:13px;background:white;border:1px solid var(--line);padding:5px 10px;color:var(--accent);flex:none}
+.bb-guide .tg-instructions {counter-reset:step;list-style:none;margin:24px 0}
+.bb-guide .tg-instructions li {counter-increment:step;position:relative;padding-left:38px;margin:19px 0}
+.bb-guide .tg-instructions li::before {
+  content:counter(step);display:grid;place-items:center;position:absolute;left:0;top:1px;
+  width:25px;height:25px;font-weight:650;font-size:14px;border-radius:50%;color:#1658bf;background:var(--pale)
+}
+.bb-guide .tg-instructions h4 {font-size:16px;margin-bottom:4px}
+.bb-guide .tg-instructions strong {font-weight:600;color:#143e75;margin-inline:2px;display:inline-block;max-width:100%}
+.bb-guide .tg-data pre {margin:0;padding:12px 16px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+.bb-guide .tg-instructions p,.bb-guide .tg-tip p,.bb-guide .bb-help-tools p {color:var(--text);line-height:1.8}
+.bb-guide .tg-data {border:1px solid var(--line);border-radius:9px;overflow:hidden;margin-bottom:22px}
+.bb-guide .tg-data>div {background:var(--surface);padding:8px 15px;gap:8px;font-size:14px}
+.bb-guide .tg-data button {margin-left:auto}
+.bb-guide .tg-data dl>div {display:grid;grid-template-columns:30% 1fr;padding:8px 16px;border-top:1px solid var(--line);font-size:14px}
+.bb-guide .tg-data dt {color:var(--soft)}
+.bb-guide .tg-data dd,.bb-guide .tg-data td {user-select:all;font-variant-numeric:tabular-nums}
+.bb-guide .tg-data table {border-collapse:collapse;width:100%;font-size:14px;text-align:left}
+.bb-guide .tg-data th,.bb-guide .tg-data td {padding:8px 12px;border-top:1px solid var(--line)}
+.bb-guide .tg-tips {padding:18px 0 0;border-top:1px solid var(--line);display:grid;gap:15px}
+.bb-guide .tg-tip {display:flex;align-items:start;gap:9px;font-size:14px}
+.bb-guide .tg-tip svg {margin-top:3px}
+.bb-guide .tg-tip:first-child {color:var(--green)}
+.bb-guide .tg-tip:last-child {color:#99500a}
+.bb-guide .tg-tip h4 {font-size:15px;margin-bottom:2px}
+.bb-guide .tg-footer {grid-area:footer;min-height:65px;justify-content:space-between;gap:8px;padding:10px var(--pad);border-top:1px solid var(--line)}
+.bb-guide .tg-footer button,.bb-guide .bb-help-tools :is(button,select) {min-height:37px;font-size:14px;padding:7px 14px;border:1px solid var(--line)}
+.bb-guide .tg-footer .tg-mark {border-color:transparent;color:var(--soft)}
+.bb-guide .tg-mark[aria-pressed=true] {color:var(--green)}
+.bb-guide .tg-footer .tg-next {background:var(--accent);color:white;border-color:var(--accent)}
+.bb-guide .tg-next:hover {background:#104cae}
+.bb-guide .bb-help-tools {font-size:14px}
+.bb-guide .bb-help-tools :is(button,select):enabled:hover {background:var(--surface)}
+.bb-guide .bb-help-tools select {max-width:100%}
+.bb-guide .bb-help-tools input {flex:none}
+.bb-guide .bb-help-notice {z-index:1;border-radius:6px;box-shadow:0 0 0 3px white}
+@media(max-height:840px) {
+  .bb-guide .tg-header,.bb-guide .tg-footer {min-height:55px}
+  .bb-guide .tg-content {padding-block:18px}
+  .bb-guide .tg-board {min-height:0;padding-block:22px}
+  .bb-guide .tg-exercise,.bb-guide .tg-related {margin-top:16px}
+  .bb-guide .tg-stages {padding-block:12px}
+  .bb-guide .tg-nav-item {padding-block:7px}
+}
+@media(max-width:1000px) {
+  .bb-guide .tg-layout {grid-template-columns:222px minmax(0,1fr)}
+  .bb-guide {--pad:22px}
+  .bb-guide .tg-board {padding-inline:16px}
+  .bb-guide .tg-task {padding:18px 14px}
+  .bb-guide .tg-choice {padding-inline:9px;gap:7px}
+  .bb-guide .tg-stages {padding-inline:5%}
+  .bb-guide .tg-related>div {gap:8px}
+}
+@media(max-width:810px) {
+  .bb-guide {width:100vw;height:100dvh;border:0;border-radius:0;--pad:18px}
+  .bb-guide .tg-layout {grid-template-areas:"header" "reader" "footer";grid-template-columns:minmax(0,1fr)}
+  .bb-guide .tg-layout[data-menu=true] {grid-template-areas:"header" "nav" "nav"}
+  .bb-guide [data-menu=false] .tg-nav,.bb-guide [data-menu=true] :is(.tg-reader,.tg-footer) {display:none}
+  .bb-guide .tg-header {min-height:56px;padding:0 12px;gap:12px}
+  .bb-guide .tg-menu {display:inline-flex;color:var(--accent);font-size:14px;min-height:40px}
+  .bb-guide .tg-brand span,.bb-guide .tg-close kbd {display:none}
+  .bb-guide .tg-brand {gap:6px}
+  .bb-guide .tg-brand h2 {font-size:16px}
+  .bb-guide .tg-close {padding:0;min-width:30px}
+  .bb-guide .tg-nav-item {padding:11px 12px;font-size:15px}
+  .bb-guide .tg-list,.bb-guide .tg-tools {padding-inline:14px}
+  .bb-guide .tg-track progress {display:none}
+  .bb-guide .tg-reader {scrollbar-gutter:auto}
+  .bb-guide .tg-content {padding:18px var(--pad) 26px}
+  .bb-guide .tg-footer {min-height:60px;padding:8px 12px;gap:4px}
+  .bb-guide .tg-footer button {padding:8px 10px;gap:4px}
+}
+@media(max-width:585px) {
+  .bb-guide .tg-brand svg {display:none}
+  .bb-guide .tg-track {font-size:12px}
+  .bb-guide .tg-exercise,.bb-guide .tg-related {margin-top:16px}
+  .bb-guide .tg-stages {padding:12px;gap:6px}
+  .bb-guide .tg-stages>div {font-size:12px;gap:5px}
+  .bb-guide .tg-stages span {width:20px;height:20px;font-size:12px}
+  .bb-guide .tg-board {padding:16px 10px}
+  .bb-guide .tg-pair,.bb-guide .tg-fields {grid-template-columns:1fr;gap:8px}
+  .bb-guide .tg-simbar {padding:0 12px}
+  .bb-guide .tg-task {padding:14px 12px}
+  .bb-guide .tg-task h4 {font-size:16px;margin-bottom:12px}
+  .bb-guide .tg-choice {min-height:50px;padding:9px 12px;gap:12px}
+  .bb-guide .tg-fields button {flex-direction:row;gap:12px;justify-content:space-between}
+  .bb-guide .tg-note {align-items:flex-start;font-size:12px;padding:10px 12px}
+  .bb-guide .tg-note svg {margin-top:2px}
+  .bb-guide .tg-related>div {display:grid}
+  .bb-guide .tg-related button {justify-content:flex-start;min-height:42px}
+  .bb-guide .tg-related button>svg:last-child {margin-left:auto}
+  .bb-guide .tg-instructions li {padding-left:32px}
+  .bb-guide .tg-data :is(td,th) {padding:7px 5px;font-size:13px}
+  .bb-guide .tg-command>div,.bb-guide .bb-help-tools label {flex-wrap:wrap}
+}
+@media(max-width:370px) {
+  .bb-guide {--pad:12px}
+  .bb-guide .tg-footer button {font-size:13px;padding-inline:6px}
+  .bb-guide .tg-header {gap:8px}
+  .bb-guide .tg-stages {padding:10px 7px}
+  .bb-guide .tg-stages>div {gap:3px}
+  .bb-guide .tg-close {margin-left:auto}
+  .bb-guide .tg-track {display:none}
+}
+@media(max-height:450px) {
+  .bb-guide {height:100dvh}
+  .bb-guide .tg-header,.bb-guide .tg-footer {min-height:44px;padding-block:4px}
+  .bb-guide .tg-search {margin-top:8px}
+  .bb-guide .tg-tools {padding-block:3px}
+}
+@media(prefers-reduced-motion:reduce) {
+  .bb-guide * {animation:none!important;transition:none!important}
+}

@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Dict, Iterable, List, Optional
 from urllib.parse import parse_qsl, urlsplit
 
-from playwright.async_api import BrowserContext, Page, async_playwright
+from playwright.async_api import BrowserContext, Page, ViewportSize, async_playwright
 from pydantic import BaseModel, Field
 
 from packages.openjiuwen_legacy_mcp.credential_vault import CredentialVault
@@ -426,7 +426,11 @@ async def _isolated_shadow_context(
         browser = await pw.chromium.launch(headless=True)
         record_browser_enter("twin")
         counted = True
-        context = await browser.new_context(viewport=snapshot.viewport)
+        eff_viewport: ViewportSize = {
+            "width": int(snapshot.viewport.get("width", 1280)),
+            "height": int(snapshot.viewport.get("height", 800)),
+        }
+        context = await browser.new_context(viewport=eff_viewport)
         await context.add_init_script(
             _build_twin_hydrator_js(snapshot.canvas_bitmaps, eff_profile, hide_post_dialogs=hide_post_dialogs)
         )

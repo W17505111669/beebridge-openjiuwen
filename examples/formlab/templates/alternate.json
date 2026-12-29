@@ -1,0 +1,46 @@
+{
+  "id": "alternate",
+  "name": "运费结算",
+  "version": "2.0",
+  "key": "number",
+  "button": "保存单据",
+  "fields": [
+    {
+      "id": "site",
+      "label": "站点",
+      "type": "select",
+      "required": true,
+      "options": [
+        "华东",
+        "华中",
+        "华南"
+      ]
+    },
+    {
+      "id": "number",
+      "label": "结算单号",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "due",
+      "label": "本次付款",
+      "type": "money",
+      "required": true,
+      "min": "0",
+      "max": "9999999.99"
+    },
+    {
+      "id": "contact",
+      "label": "承运商",
+      "type": "text",
+      "required": true
+    }
+  ],
+  "columns": [],
+  "rows": [],
+  "lockedValues": {
+    "site": "华中",
+    "due": "456.70"
+  }
+}

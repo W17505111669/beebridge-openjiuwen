@@ -1,0 +1,61 @@
+{
+  "id": "budget",
+  "name": "费用拆分",
+  "version": "2.0",
+  "key": "number",
+  "button": "保存单据",
+  "fields": [
+    {
+      "id": "number",
+      "label": "报销单号",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "project",
+      "label": "项目名称",
+      "type": "text",
+      "required": true
+    }
+  ],
+  "columns": [
+    {
+      "id": "amount",
+      "label": "服务金额",
+      "type": "money",
+      "required": true,
+      "min": "0",
+      "max": "9999999.99"
+    },
+    {
+      "id": "fee",
+      "label": "运输金额",
+      "type": "money",
+      "required": true,
+      "min": "0",
+      "max": "9999999.99"
+    },
+    {
+      "id": "receiver",
+      "label": "收款方",
+      "type": "text",
+      "required": true
+    }
+  ],
+  "rows": [
+    {
+      "id": "X1",
+      "values": {}
+    },
+    {
+      "id": "X2",
+      "values": {}
+    }
+  ],
+  "lockedValues": {
+    "project": "现场交付",
+    "X1.amount": "1230.00",
+    "X2.amount": "874.50",
+    "amount": "1230.00"
+  }
+}

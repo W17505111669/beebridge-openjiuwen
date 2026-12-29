@@ -1,0 +1,16 @@
+{
+  "number": "PACK-005",
+  "owner": "吴默",
+  "A.sku": "0900",
+  "A.flag": "true",
+  "A.count": "1",
+  "A.pack": "木箱",
+  "C.sku": "0008",
+  "C.flag": "false",
+  "C.count": "4",
+  "C.pack": "周转箱",
+  "B.sku": "9906",
+  "B.flag": "true",
+  "B.count": "2",
+  "B.pack": "纸箱"
+}

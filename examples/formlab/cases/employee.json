@@ -1,0 +1,13 @@
+{
+  "dept": "质检部",
+  "name": "郝一鸣",
+  "mode": "混合",
+  "number": "0000801",
+  "device": "true",
+  "onboard": "2027-02-01",
+  "asset": "LT-008",
+  "pass": "true",
+  "zone": "研发区",
+  "note": "两地轮岗，设备随人调拨",
+  "source": "调配中心"
+}

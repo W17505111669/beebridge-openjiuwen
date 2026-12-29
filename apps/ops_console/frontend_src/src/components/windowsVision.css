@@ -1,0 +1,41 @@
+.wv-review {
+  --wv-line: var(--ws-line, var(--line, #d2dbe6));
+  margin-block: 16px; overflow-wrap: anywhere; line-height: 1.55;
+}
+.wv-review > button:first-child { color: var(--ws-blue, var(--accent, #19529c)); }
+.wv-review > div {
+  margin-top: 8px; padding: clamp(12px,2vw,20px);
+  border: 1px solid var(--wv-line); background: #f6f9fd; border-radius: 6px;
+}
+.wv-review .wv-body { display: grid; grid-template-columns: minmax(0,1fr); justify-items: start; gap: 12px; }
+.wv-review .wv-row { width: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; }
+.wv-review .wv-body p { margin: 0; max-width: 86ch; }
+.wv-review .wv-body small { display: block; color: #4b617c; font-size: .82rem; }
+.wv-review :is(select,input[type=password]) {
+  display: block; max-width: 100%; min-height: 36px; margin: 6px 0 10px; padding: 5px 8px;
+  border: 1px solid #bfcbd9; background: white; border-radius: 5px;
+}
+.wv-review input[type=password] { width: min(360px,100%); }
+.wv-review .wv-body > label { max-width: min(78ch,100%); margin: 0; }
+.wv-review .wv-body label.wv-check { display: flex; align-items: start; gap: 9px; cursor: pointer; }
+.wv-review .wv-check input { flex-shrink: 0; width: 17px; height: 17px; margin-top: 3px; }
+.wv-review .wv-body .wv-alert { padding: 9px 12px; background: #fff4e2; color: #794000; border-left: 3px solid #d17e1e; }
+.wv-review .wv-image { width: 100%; max-height: 50dvh; overflow: auto; background: white; border: 1px solid var(--wv-line); }
+.wv-review .wv-image img { display: block; max-width: 100%; height: auto; }
+.wv-review figure { margin: 10px 0; }
+.wv-review .wv-canvas { position: relative; width: fit-content; max-width: 100%; }
+.wv-review .wv-canvas span {
+  position: absolute; pointer-events: none; outline: 3px solid #a13d00;
+  box-shadow: inset 0 0 0 2px white; background: #ffbf3444;
+}
+.wv-review .wv-fields button[aria-pressed=true] { border-color: #185abd; color: #17458e; background: #e9f2ff; }
+.wv-review .wv-fields { padding: 0; margin-block: 10px; list-style: none; }
+.wv-review .wv-fields li {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px;
+  padding: 9px 0; border-bottom: 1px solid var(--wv-line);
+}
+.wv-fields li > div { flex: 1 1 10em; }
+.wv-fields strong { color: #854909; font-size: .88rem; }
+.wv-fields [data-state=bound] strong { color: #146548; }
+.wv-fields [data-state=blocked] strong { color: #972f1a; }
+.wv-review :focus-visible { outline: 2px solid #185abd; outline-offset: 3px; }
