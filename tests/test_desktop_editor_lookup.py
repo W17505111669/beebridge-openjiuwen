@@ -18,12 +18,12 @@ AUTO=NS(PatternId=NS(ValuePattern=1,TextPattern=2))
 
 
 def element(kind,rect,rid,**changes):
-    l,t,w,h=rect
+    left_px,t,w,h=rect
     fields=dict(ControlTypeName=kind,ProcessId=22,NativeWindowHandle=11,
                 IsEnabled=True,IsOffscreen=False,IsPassword=False,IsKeyboardFocusable=True,
                 AutomationId="item",Name="Note",GetRuntimeId=lambda:[rid],
                 GetPattern=lambda _:NS(IsReadOnly=False),
-                BoundingRectangle=NS(left=l,top=t,right=l+w,bottom=t+h))
+                BoundingRectangle=NS(left=left_px,top=t,right=left_px+w,bottom=t+h))
     return NS(**(fields|changes))
 
 

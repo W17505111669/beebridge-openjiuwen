@@ -2,7 +2,7 @@
 from dataclasses import replace
 from types import SimpleNamespace
 import pytest
-from test_desktop_hold import agent
+from test_desktop_hold import agent as agent
 
 from packages.openjiuwen_legacy_mcp import desktop_adapter as desktop, desktop_target
 from packages.openjiuwen_legacy_mcp.desktop_adapter import DesktopControlNode as Node
@@ -66,7 +66,8 @@ async def test_partial_readback_never_claims_consistency(agent):
 async def test_embedded_null_stops_before_any_native_effect(agent,key):
     goal="Save\x00x" if key=="goal" else ""
     params={"Vendor":"BB-Test"}
-    if key!="goal":params[key]="prefix\x00suffix"
+    if key!="goal":
+        params[key]="prefix\x00suffix"
     result=await agent.auto_run(profile_id="demo",title_regex="Demo",params=params,goal=goal)
     assert not agent.backend.saved and agent.backend.vendor=="old"
     assert result.status=="INPUT_UNVERIFIED" and not result.fields_updated
@@ -82,13 +83,20 @@ def hourglass():
 def test_reviewed_uia_id_is_a_field_reference_not_an_accessible_name(change):
     from packages.openjiuwen_legacy_mcp import legacy_observation as legacy
     edits=hourglass()
-    if change=="extra":edits.append(ctrl("PasswordTextBox","UIA:Edit"))
-    if change=="repeated":edits.append(replace(edits[0]))
-    if change=="pid":edits[1].parent_id="999"
-    if change=="type":edits[1].class_name="UIA:Document"
-    if change=="name":edits[1].text="Amount"
-    if change=="disabled":edits[1].enabled=False
-    if change=="readonly":edits[1].read_only=True
+    if change=="extra":
+        edits.append(ctrl("PasswordTextBox","UIA:Edit"))
+    if change=="repeated":
+        edits.append(replace(edits[0]))
+    if change=="pid":
+        edits[1].parent_id="999"
+    if change=="type":
+        edits[1].class_name="UIA:Document"
+    if change=="name":
+        edits[1].text="Amount"
+    if change=="disabled":
+        edits[1].enabled=False
+    if change=="readonly":
+        edits[1].read_only=True
     legacy.annotate(edits,71,"Other" if change=="title" else "Hourglass",
                     "other" if change=="build" else legacy.HOURGLASS)
     label=desktop._pair_neighbor_label(edits[0],edits)
@@ -125,12 +133,20 @@ def test_only_reviewed_enablement_after_one_query_is_expected(mutation):
     form=SimpleNamespace(shape=state,attempted={"1000"},approved={"1000":"QA"},original={"1000":""},
                          expected={"1000":"QA","1029":"false","1050":"false"},labels={"1000":"Search for"})
     values=dict(form.expected)
-    if mutation=="wrong_version":after["1000"]["evidence_role"]=""
-    if mutation=="checkbox":values["1029"]="true"
-    if mutation=="missing":after.pop("1050")
-    if mutation=="other_input":after["999"]=asdict(ctrl(999,"Edit"))
-    if mutation=="handle":after["1049"]["control_id"]="6192"
-    if mutation=="label":after["1021"]["text"]="Payment"
-    if mutation=="not_issued":form.attempted.clear()
-    if mutation=="wrong_style":after["1049"]["win_style"]^=1
+    if mutation=="wrong_version":
+        after["1000"]["evidence_role"]=""
+    if mutation=="checkbox":
+        values["1029"]="true"
+    if mutation=="missing":
+        after.pop("1050")
+    if mutation=="other_input":
+        after["999"]=asdict(ctrl(999,"Edit"))
+    if mutation=="handle":
+        after["1049"]["control_id"]="6192"
+    if mutation=="label":
+        after["1021"]["text"]="Payment"
+    if mutation=="not_issued":
+        form.attempted.clear()
+    if mutation=="wrong_style":
+        after["1049"]["win_style"]^=1
     assert legacy.query_transition(form,(after,values,form.labels)) is (mutation=="none")

@@ -34,8 +34,10 @@ def test_child_destroyed_during_read_requires_original_parent_and_both_events(mo
             fg=30 if fault=="foreign" else 10
             windows=[root] if fault!="same_child" else [root,dock]
             obj._pending.append((native._VALUE,1))
-            if fault!="missing_event":obj._pending.append((native._VALUE,2))
-            if fault=="unknown_event":obj._pending.append((native._INVOKED,99))
+            if fault!="missing_event":
+                obj._pending.append((native._VALUE,2))
+            if fault=="unknown_event":
+                obj._pending.append((native._INVOKED,99))
             raise native.DemoError("unsafe" if fault=="unsafe" else "target")
         return returned()
     monkeypatch.setattr(native.desktop_transition,"observe",observe)
@@ -74,9 +76,12 @@ def test_child_created_during_scan_needs_unique_owner_and_events(monkeypatch,fau
         if kind=="open":
             fg=30 if fault=="other" else 20
             windows=[root,dock]
-            if fault!="no_event":obj._pending.append((native._SHOW,20))
-            if fault=="foreground":obj._pending.append((native._FOREGROUND,999))
-            if fault=="duplicate":obj._pending.extend([(native._INVOKED,22)]*2)
+            if fault!="no_event":
+                obj._pending.append((native._SHOW,20))
+            if fault=="foreground":
+                obj._pending.append((native._FOREGROUND,999))
+            if fault=="duplicate":
+                obj._pending.extend([(native._INVOKED,22)]*2)
             return blank()
         return child()
     monkeypatch.setattr(native.desktop_transition,"observe",observe)

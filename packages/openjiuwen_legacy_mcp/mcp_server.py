@@ -23,8 +23,8 @@ from mcp.server.fastmcp import FastMCP
 from packages.openjiuwen_legacy_mcp.audit_ledger import AuditLedger
 from packages.openjiuwen_legacy_mcp import intent, operation_store
 from packages.openjiuwen_legacy_mcp.desktop_adapter import (
-    DesktopTaskRunner,
-    Win32DesktopBackend,
+    DesktopTaskRunner as DesktopTaskRunner,
+    Win32DesktopBackend as Win32DesktopBackend,
     available_desktop_profiles,
 )
 from packages.openjiuwen_legacy_mcp.fault_catalog import FaultId

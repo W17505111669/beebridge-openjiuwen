@@ -113,7 +113,7 @@ def test_choice_progress_rebinds_live_identity_and_preserves_default():
     nodes=[DesktopControlNode(str(i),kind,v,(0.1,0.1*i,0.4,0.1)) for i,(kind,v) in
            enumerate([("ComboBox","A"),("ComboBox","B"),("Edit","")],1)]
     params={"一":"A","二":"B","三":"hidden"}
-    agent=SimpleNamespace(_collect_input_candidates=lambda ns:[(n,label,True) for n,label in zip(ns,params)])
+    agent=SimpleNamespace(_collect_input_candidates=lambda ns:[(n,label,True) for n,label in zip(ns,params, strict=False)])
     draft=ChoiceDraft(agent,lambda:nodes,params)
     draft.bindings,_=resolve(agent,nodes,params)
     draft.journal.append(("一","","C"))

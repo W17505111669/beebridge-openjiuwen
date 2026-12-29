@@ -1,6 +1,5 @@
 from types import SimpleNamespace as NS
 
-import pytest
 
 from packages.openjiuwen_legacy_mcp import desktop_fields as fields
 from packages.openjiuwen_legacy_mcp.desktop_adapter import DesktopControlNode as Node

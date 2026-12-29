@@ -16,7 +16,7 @@ from packages.swarm_agents.plan_library import Library, PlanError
 from packages.swarm_agents.plan_rules import Flow
 from packages.openjiuwen_legacy_mcp.order_target import preflight
 from packages.openjiuwen_legacy_mcp.order_evidence import EvidenceRows
-from test_order_batch import pilot, MAPPING, decide
+from test_order_batch import pilot as pilot, MAPPING, decide
 
 BASE = "/api/plans"
 

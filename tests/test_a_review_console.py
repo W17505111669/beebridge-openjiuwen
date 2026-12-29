@@ -7,10 +7,10 @@ from apps.ops_console.backend import api, execution_service as service
 from packages.openjiuwen_legacy_mcp import desktop_fields
 from packages.openjiuwen_legacy_mcp.desktop_choices import ChoiceDraft
 from test_audit_facts import _pending_item
-from test_compensation_proof import ERP, ORDER, books, swarm, wf, workflow
-from test_desktop_grid import CELLS, inventory
-from test_desktop_hold import DesktopControlNode, agent, desktop
-from test_web_transactions import site
+from test_compensation_proof import ERP, ORDER, books as books, swarm, wf, workflow
+from test_desktop_grid import CELLS, inventory as inventory
+from test_desktop_hold import DesktopControlNode, agent as agent, desktop
+from test_web_transactions import site as site
 
 
 @pytest.mark.parametrize("change", ["all", "idempotency_key", "vendor", "amount", "tax_id", "spaces"])

@@ -7,8 +7,8 @@ import pytest
 
 from packages.openjiuwen_legacy_mcp import intent, operation_store as store
 from erp_form_fixture import routed_page
-from test_compensation_proof import CHECK, ENTRIES, ERP, FIN, ORDER, Permit, books, gateway, proof, row, wf, workflow
-from test_web_transactions import api, site, svc
+from test_compensation_proof import CHECK, ENTRIES, ERP, FIN, ORDER, Permit, books as books, gateway, proof, row, wf, workflow
+from test_web_transactions import api, site as site, svc
 
 
 execute_compiled = wf.Tier1CompiledExecutor.execute

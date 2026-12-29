@@ -372,7 +372,7 @@ def resolve(db,ledger,action,decision,token,observe,*,automatic=False):
     terminal="SAVED" if decision=="saved" else "NOT_SAVED"
     link=""
     if live.id_header and terminal=="SAVED":
-        link,=[v for v,r in zip(_row_links(live),live.rows) if intent.digest(r)==plan["expected"]]
+        link,=[v for v,r in zip(_row_links(live),live.rows, strict=False) if intent.digest(r)==plan["expected"]]
     audit_id="review_"+action
     references=dict(original=action,source=row["evidence_ref"],business_id=result["business_id"],
                     observed=stamp,unread=plan["unread"],rows=response["rows"],decision=terminal)

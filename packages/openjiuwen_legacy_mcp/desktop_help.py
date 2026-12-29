@@ -1,7 +1,6 @@
 """Read-only desktop conversation with scoped diagnostics and specialist advice."""
 from __future__ import annotations
 
-import json
 import re
 
 import httpx

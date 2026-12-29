@@ -45,8 +45,8 @@ def _target(lease,item,diagnostic=None):
     native=control_kind(hit[2])=="edit" and hit[0]!=lease.hwnd
     port="Win32" if native else "UIA"
     x,y,w,h=item["box"]
-    l,t,width,height=rect
-    box=(l+round(width*x),t+round(height*y),round(width*w),round(height*h))
+    left_px,t,width,height=rect
+    box=(left_px+round(width*x),t+round(height*y),round(width*w),round(height*h))
     if native:
         box=lease.backend._window_rect(hit[0])
         context.check(probe._contains(box,point))

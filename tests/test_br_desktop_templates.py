@@ -6,7 +6,7 @@ import pytest
 
 from test_desktop_adapter import (_MockDesktopBackend, DesktopTaskRunner, load_desktop_profile,
                                   Tier2MultimodalHealer)
-from test_desktop_hold import agent, desktop
+from test_desktop_hold import agent as agent, desktop
 
 
 @pytest.mark.parametrize("drift", [True, False])

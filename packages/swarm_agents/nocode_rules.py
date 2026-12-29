@@ -169,8 +169,10 @@ def validate(steps, sample, limit, tool):
             # lower the amount attributed to an original control.
             if "identifier_column" not in s or monetary or count:
                 amount+=number
-            if monetary:prices.append(number)
-            if count:quantities.append(number)
+            if monetary:
+                prices.append(number)
+            if count:
+                quantities.append(number)
     if prices and quantities:
         amount=max(amount,sum(prices)*sum(quantities))
     need(not desktop_money.risk_reason(sample,limit),"POLICY")
@@ -197,7 +199,8 @@ def shape(screen):
         if c["kind"]!="button" and c["value"] and risk(c["label"]):
             raise ValueError("POLICY")
         identity=[c["id"],c["label"],c["kind"],c["enabled"],c["options"]]
-        if "cell" in c:identity.append(c["cell"])
+        if "cell" in c:
+            identity.append(c["cell"])
         controls.append(identity)
     return intent.digest([screen["title"],controls])
 

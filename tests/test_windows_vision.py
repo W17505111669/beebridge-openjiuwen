@@ -3,7 +3,7 @@ import json
 import pytest
 
 from tests.test_nocode import control
-from tests.test_nocode_vision import example
+from tests.test_nocode_vision import example as example
 from packages.swarm_agents import nocode_vision as v
 
 
@@ -21,10 +21,14 @@ def test_bounded_local_inference_contract(monkeypatch,bad):
     for i,c in enumerate(controls):
         c["box"]=[.2,.1+.5*i,.2,.12]
     response=[dict(index=0,role="field"),dict(index=1,role="save")]
-    if bad=="extra":response[0]["command"]="go"
-    if bad=="save-first":response.reverse()
-    if bad=="repeat":response.append(response[1])
-    if bad=="foreign":response[0]["index"]=5
+    if bad=="extra":
+        response[0]["command"]="go"
+    if bad=="save-first":
+        response.reverse()
+    if bad=="repeat":
+        response.append(response[1])
+    if bad=="foreign":
+        response[0]["index"]=5
     class Reply:
         def __enter__(self):return self
         def __exit__(self,*args):return False
@@ -46,7 +50,8 @@ def test_bounded_local_inference_contract(monkeypatch,bad):
     if bad=="valid":
         assert [s["id"] for s in call()]==["t","s"]
     else:
-        with pytest.raises(ValueError):call()
+        with pytest.raises(ValueError):
+            call()
 
 
 def test_model_call_metadata_has_no_user_values(monkeypatch,example):

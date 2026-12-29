@@ -1,8 +1,7 @@
 """Functional desktop policy checks. No external windows, network or user data."""
 import pytest
-from packages.openjiuwen_legacy_mcp import desktop_auto_agent as desktop
 from packages.openjiuwen_legacy_mcp.desktop_adapter import DesktopControlNode as Node
-from test_desktop_hold import agent
+from test_desktop_hold import agent as agent
 
 
 @pytest.mark.parametrize("values", [

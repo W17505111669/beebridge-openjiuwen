@@ -1,4 +1,3 @@
-from types import SimpleNamespace as NS
 import pytest
 from packages.openjiuwen_legacy_mcp import nocode_native as n,desktop_candidates as dc
 from packages.swarm_agents import nocode_rules as rules, nocode_adapter as adapters
@@ -9,9 +8,11 @@ def test_aligned_tabbed_register_requires_two_independent_readings():
     raw="Name\tArea\t\tRef\r\nA\tSouth\t7\r\nB\tEast\t\t8\r\n"
     assert n._tabular_text(raw,raw,raw,4)==(["Name","Area","Ref"],[["A","South","7"],["B","East","8"]])
     for changed in ("Name\tID\nA\n","Name\tName\n","Name\tPassword\n","Name\tID\nA\t1\n\nB\t2\n","Name\tID\nA\t1\t2\n","Text"):
-        with pytest.raises(ValueError):n._tabular_text(changed,changed,changed,changed.count("\n")+1)
+        with pytest.raises(ValueError):
+            n._tabular_text(changed,changed,changed,changed.count("\n")+1)
     for args in [(raw,"",raw,4),(raw,raw,"",4),(raw,raw,raw,5)]:
-        with pytest.raises(ValueError):n._tabular_text(*args)
+        with pytest.raises(ValueError):
+            n._tabular_text(*args)
 
 
 def test_contact_email_is_only_a_literal_field_and_never_an_action():
@@ -20,7 +21,8 @@ def test_contact_email_is_only_a_literal_field_and_never_an_action():
     assert not rules.button("Email","save")
     assert rules.identify(control("a","Email"),"field","Email","a@example.invalid")
     for val in ("someone@outside.test","example","@example.invalid"):
-        with pytest.raises(ValueError):rules.identify(control("a","Email"),"field","Email",val)
+        with pytest.raises(ValueError):
+            rules.identify(control("a","Email"),"field","Email",val)
 
 
 def test_safe_register_language_and_reference_selection():

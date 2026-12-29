@@ -34,14 +34,19 @@ class Surface:
             row=list(self.form.values())
             if self.fail!="banner":
                 self.rows.append(row)
-            if self.fail=="two":self.rows.append(row)
-            if self.fail=="changed":self.rows[-1][-1]="X"
-            if self.fail=="other":self.rows[0][-1]="X"
-            if self.fail=="lost":raise TimeoutError
+            if self.fail=="two":
+                self.rows.append(row)
+            if self.fail=="changed":
+                self.rows[-1][-1]="X"
+            if self.fail=="other":
+                self.rows[0][-1]="X"
+            if self.fail=="lost":
+                raise TimeoutError
             self.form=None
         else:
             self.form[id]=value
-            if self.fail=="early":self.rows.append(list(self.form.values()))
+            if self.fail=="early":
+                self.rows.append(list(self.form.values()))
 
     def restart(self):
         self.form=None
@@ -70,7 +75,8 @@ class Case:
         return self.cmd("open",app="f"*64,confirmed=True)
 
     def cmd(self,action,**kw):
-        if action!="open":kw.setdefault("rev",self.s.status()["state"]["rev"])
+        if action!="open":
+            kw.setdefault("rev",self.s.status()["state"]["rev"])
         return self.s.command(dict(action=action,**kw))
 
     def teach(self):
@@ -139,7 +145,8 @@ def test_uncertain_result_freezes_all_later_attempts(tmp_path,fault):
     writes=list(c.target.events)
     c.s.close()
     assert c.reopen()["state"]["stage"]=="blocked"
-    with pytest.raises(ValueError):c.preview(B)
+    with pytest.raises(ValueError):
+        c.preview(B)
     assert c.target.events==writes
 
 
@@ -148,12 +155,18 @@ def test_restricted_input_never_writes(tmp_path,bad):
     c=Case(tmp_path)
     c.ready()
     values=[A]
-    if bad=="approval":c.limit=0
-    if bad=="extra":values=[dict(A,unknown="X")]
-    if bad=="empty":values=[dict(A,Code=" ")]
-    if bad=="secret":values=[dict(A,City="approve payment")]
-    if bad=="conflict":values=[A,dict(A,City="Other")]
-    if bad=="incomplete":c.target.fail="partial"
+    if bad=="approval":
+        c.limit=0
+    if bad=="extra":
+        values=[dict(A,unknown="X")]
+    if bad=="empty":
+        values=[dict(A,Code=" ")]
+    if bad=="secret":
+        values=[dict(A,City="approve payment")]
+    if bad=="conflict":
+        values=[A,dict(A,City="Other")]
+    if bad=="incomplete":
+        c.target.fail="partial"
     try:
         assert not c.preview(*values)["token"]
     except ValueError:
@@ -166,14 +179,22 @@ def test_strict_snapshot_and_payload(tmp_path,change):
     c=Case(tmp_path)
     c.ready()
     req=dict(token=c.preview(A)["token"],confirmed=True)
-    if change=="stale":c.preview(B)
-    if change=="table":c.target.rows.append(list(B.values()))
-    if change=="threshold":c.limit=10
-    if change=="title":c.target.title="Other"
-    if change=="confirm":req["confirmed"]=1
-    if change=="rev":req["rev"]="stale"
-    if change=="command":req["script"]="noop"
-    with pytest.raises(ValueError):c.cmd("execute",**req)
+    if change=="stale":
+        c.preview(B)
+    if change=="table":
+        c.target.rows.append(list(B.values()))
+    if change=="threshold":
+        c.limit=10
+    if change=="title":
+        c.target.title="Other"
+    if change=="confirm":
+        req["confirmed"]=1
+    if change=="rev":
+        req["rev"]="stale"
+    if change=="command":
+        req["script"]="noop"
+    with pytest.raises(ValueError):
+        c.cmd("execute",**req)
     assert not c.target.events
 
 
@@ -191,7 +212,8 @@ def test_missing_tail_must_block(tmp_path):
 def test_wrong_mapping_and_hidden_danger(tmp_path):
     c=Case(tmp_path)
     c.teach()
-    with pytest.raises(ValueError):c.cmd("publish",reference=0,table="t",columns=[1,0],confirmed=True)
+    with pytest.raises(ValueError):
+        c.cmd("publish",reference=0,table="t",columns=[1,0],confirmed=True)
     assert c.cmd("reset",confirmed=True)["state"]["stage"]=="teach"
     with pytest.raises(ValueError):
         c.cmd("record",id="new",name="",value="",role="save",confirmed=True)

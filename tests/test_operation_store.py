@@ -9,9 +9,9 @@ import time
 import pytest
 
 from apps.ops_console.backend import write_registry
-from test_compensation_proof import ERP, ORDER, books, swarm
-from test_desktop_hold import agent
-from test_web_transactions import site
+from test_compensation_proof import ERP, ORDER, books as books, swarm
+from test_desktop_hold import agent as agent
+from test_web_transactions import site as site
 
 
 def test_restart_never_frees_reservation(tmp_path):

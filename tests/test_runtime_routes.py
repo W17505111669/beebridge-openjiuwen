@@ -5,10 +5,10 @@ import pytest
 
 from apps.ops_console.backend import api
 from packages.openjiuwen_legacy_mcp import intent, operation_store as store
-from test_compensation_proof import ERP, FIN, ORDER, ENTRIES, books, gateway, row, swarm, wf, workflow
-from test_desktop_hold import agent, desktop
-from test_audit_facts import cli_desktop
-from test_web_transactions import site
+from test_compensation_proof import ERP, FIN, ORDER, ENTRIES, books as books, gateway, row, swarm, wf, workflow
+from test_desktop_hold import agent as agent, desktop
+from test_audit_facts import cli_desktop as cli_desktop
+from test_web_transactions import site as site
 
 
 def test_recovery_uses_only_readback():
@@ -85,7 +85,7 @@ async def test_swarm_concurrency_and_zero_budget_reconciliation(books, monkeypat
     out = await asyncio.gather(*(app.execute_order(dict(ORDER, idempotency_key=k), sync_treasury=False)
                                  for k in ("SIM-A", "SIM-B")))
     assert [r["status"] for r in out] == ["POSTED", "POSTED"]
-    for item, other in zip(out, reversed(out)):
+    for item, other in zip(out, reversed(out), strict=False):
         assert other["idempotency_key"] not in item["run_tree"]
         assert item["budget_spent"] == item["budget_remaining"] == 0
         assert item["audit_sha256"] != other["audit_sha256"]

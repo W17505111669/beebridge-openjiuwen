@@ -781,7 +781,7 @@ class Win32DesktopBackend:
         if not wanted:
             mode, wanted, previous, expected, *owner = self.window_binding.split(".")
         identities = [self._identity(h, t) for h, t, _ in rows]
-        selected = [item for item, (_, pin) in zip(rows, identities) if pin and pin == wanted]
+        selected = [item for item, (_, pin) in zip(rows, identities, strict=False) if pin and pin == wanted]
         if (not selected and mode == "single" and len(rows) == 1 and identities[0][0]
                 and identities[0][0] != previous and owner and self._original_exited(int(owner[0]),previous)):
             selected = rows
@@ -2276,7 +2276,7 @@ def capture_desktop_window_preview(
     if png_bytes:
         try:
             ocr_words = extract_ocr_words_from_png(png_bytes)
-        except Exception as exc:
+        except Exception:
             logger.debug("Preview OCR unavailable")
     hints = _build_ocr_label_nodes(ocr_words)
     twin = DesktopSnapshotTwin()
@@ -2313,7 +2313,7 @@ def capture_desktop_window_preview(
                 logger.warning("Native source overlay unavailable")
     filtered_controls = [
         (c, row)
-        for c, row in zip(controls, describe_controls(controls))
+        for c, row in zip(controls, describe_controls(controls), strict=False)
         if c.visible and c.enabled
         and c.class_name.lower() not in _NON_INTERACTIVE_DESKTOP_CLASSES
         and not (c.class_name.lower() == "button" and (c.win_style & 0x0F) == 0x07)

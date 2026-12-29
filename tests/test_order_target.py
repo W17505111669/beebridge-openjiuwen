@@ -295,7 +295,7 @@ def test_preview_and_batch_isolated_sales_orders(client, tmp_path, monkeypatch, 
         assert run_batch(client, body)["batch_id"] == report["batch_id"]
         saved = [r for r in report["rows"] if r["disposition"] == "CREATED"]
         assert len(saved) == len(site.requests()) == (1 if size == 1 else 7)
-        for item, request in zip(saved, site.requests()):
+        for item, request in zip(saved, site.requests(), strict=False):
             assert item["erp_id"] == item["received_ref"] == item["receipt_ref"]
             assert item["action_id"] == request["action_id"]
             assert item["submitted_at_ns"] <= request["at_ns"]

@@ -44,7 +44,7 @@ def exercise_router(api, owner, pilot):
     async def call(fn,*args):
         try:
             return await asyncio.shield(asyncio.get_running_loop().run_in_executor(owner,fn,*args))
-        except Exception as exc:
+        except Exception:
             raise HTTPException(409,detail=dict(error_code="REVIEW_REQUIRED",
                 message="范围已变化或记录无法确认。请检查原单，勿再次提交。",
                 en="Scope changed or record uncertain. Check the original and do not resend.")) from None

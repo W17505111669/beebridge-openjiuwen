@@ -9,7 +9,7 @@ from packages.openjiuwen_legacy_mcp import desktop_adapter as adapter, desktop_f
 from packages.openjiuwen_legacy_mcp import legacy_observation as legacy
 from packages.openjiuwen_legacy_mcp.desktop_adapter import DesktopControlNode as Node
 from packages.openjiuwen_legacy_mcp.desktop_target import WindowRefused
-from test_desktop_hold import agent
+from test_desktop_hold import agent as agent
 
 
 @pytest.fixture
@@ -203,7 +203,7 @@ async def test_business_dropdown_rejects_non_list_value_before_edit_or_menu(agen
     dialog.nodes[3].text = "Location:"
     dialog.nodes[4].native_id = "252"
     send = agent.backend._send_message
-    agent.backend._send_message = lambda h, m, w, l: 3 if m == 0x146 else send(h, m, w, l)
+    agent.backend._send_message = lambda h, m, w, message_lparam: 3 if m == 0x146 else send(h, m, w, message_lparam)
     result = await agent.auto_run(profile_id="demo", title_regex="Demo", goal=goal,
                                   params={"Department": "Outside the list"})
     assert result.status == "INPUT_UNVERIFIED" and not dialog.writes and not agent.backend.saved

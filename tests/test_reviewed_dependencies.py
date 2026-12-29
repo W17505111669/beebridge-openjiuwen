@@ -7,7 +7,7 @@ from packages.openjiuwen_legacy_mcp import desktop_dependencies as deps
 from packages.openjiuwen_legacy_mcp import desktop_fields, desktop_outcome
 from packages.openjiuwen_legacy_mcp.desktop_adapter import DesktopControlNode as Node
 from packages.openjiuwen_legacy_mcp.desktop_target import WindowRefused
-from test_desktop_hold import agent
+from test_desktop_hold import agent as agent
 from packages.openjiuwen_legacy_mcp.desktop_dependencies import Field
 
 
@@ -138,14 +138,14 @@ class Channel:
             self.form["附加费"] = "8"
         return True
 
-    def send(self, handle, message, w, l):
+    def send(self, handle, message, w, message_lparam):
         if message == 0x146:
             return len(self.options)
         if message == 0x147:
             return self.options.index(self.form["支付渠道"])
         if message == 0x000c:
             key = list(self.form)[int(self.controls[handle.value].native_id)-1000]
-            self.form[key]=ctypes.wstring_at(l)
+            self.form[key]=ctypes.wstring_at(message_lparam)
             self.writes.append(key)
             if self.fault=="changed_option":
                 self.options[1]="新渠道"
@@ -185,7 +185,14 @@ async def test_whole_document_is_rechecked_before_each_effect(agent,monkeypatch,
     if fault=="ok":
         assert ui.form==params and len(window.saved)==1 and ui.writes.count("选择")==1
         assert all(result.readback_verified.values()) and result.status=="UNVERIFIED"
-    elif fault in {"dry","high","missing","unknown","unreviewed","bad_channel"}:
+    elif fault in {"missing","unknown"}:
+        # The branch is dynamic: only selecting the channel reveals the final
+        # inputs. Never write a business value or save a mismatched form.
+        assert ui.writes == ["选择"] and not window.saved
+        assert result.status == ("FAILED" if fault == "missing" else "INPUT_UNVERIFIED")
+        assert ("银行流水" if fault == "missing" else "其他字段") in result.message
+        assert not result.save_attempted
+    elif fault in {"dry","high","unreviewed","bad_channel"}:
         assert not ui.writes and not window.saved
         if fault=="high":
             assert result.status=="PENDING_APPROVAL"
@@ -199,8 +206,17 @@ async def test_whole_document_is_rechecked_before_each_effect(agent,monkeypatch,
     again=await submit()
     assert before==ui.writes and len(window.saved)==int(fault=="ok")
     if fault=="ok":
-        assert again.idempotent_replay and again.action_id == result.action_id
-        assert again.status == "UNVERIFIED"
+        # This is a different visible form and the first save has no receipt.
+        # It must go to review without replaying a write or claiming success.
+        assert again.status == "REVIEW_REQUIRED" and not again.idempotent_replay
+        # On the original shape the same request must return the existing
+        # unresolved action rather than dispatching another save.
+        ui.generation = 0
+        ui.form = Channel("ok").form
+        same = await submit()
+        assert same.idempotent_replay and same.action_id == result.action_id
+        assert same.status == "UNVERIFIED"
+        assert ui.writes == before and len(window.saved) == 1
         params["金额"] = "99.16"
         conflict=await submit()
         assert conflict.status=="REVIEW_REQUIRED" and not conflict.idempotent_replay

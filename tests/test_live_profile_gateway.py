@@ -1,4 +1,6 @@
-import json, httpx, pytest
+import json
+import httpx
+import pytest
 from packages.openjiuwen_legacy_mcp.profile_tools import ProfileFastMCP
 
 @pytest.mark.asyncio

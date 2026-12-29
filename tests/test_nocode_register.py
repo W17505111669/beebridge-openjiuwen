@@ -4,7 +4,7 @@ from contextlib import closing
 import pytest
 
 from packages.swarm_agents.nocode_rules import button
-from tests.test_nocode_web import chromium, driver, page
+from tests.test_nocode_web import chromium as chromium, driver, page
 
 
 @pytest.mark.parametrize("label",[

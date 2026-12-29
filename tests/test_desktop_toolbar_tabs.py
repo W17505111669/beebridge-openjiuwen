@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from packages.openjiuwen_legacy_mcp import desktop_adapter as adapter, desktop_tabs as tabs, desktop_uia as uia
-from test_desktop_hold import DesktopControlNode as Node, agent
+from test_desktop_hold import DesktopControlNode as Node, agent as agent
 
 
 @pytest.fixture

@@ -26,7 +26,7 @@ from packages.openjiuwen_legacy_mcp.errors import (
     LocatorNotFoundError,
     ModelOutputInvalidError,
 )
-from packages.openjiuwen_legacy_mcp.jit_compiler import JITSkillCompiler, WorkSwarmSkillEvolver
+from packages.openjiuwen_legacy_mcp.jit_compiler import JITSkillCompiler, WorkSwarmSkillEvolver as WorkSwarmSkillEvolver
 from packages.openjiuwen_legacy_mcp.order_evidence import EvidenceRows, amount_minor, parse_amount_text, unique_rows
 from packages.openjiuwen_legacy_mcp.web_readback import custom_columns, receipt_reference, web_readback
 from packages.openjiuwen_legacy_mcp.submission import action_tab, classify, visible_text

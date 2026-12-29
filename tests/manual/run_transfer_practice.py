@@ -3,14 +3,14 @@ import argparse
 from pathlib import Path
 import socket
 import sys
-import shutil
 import subprocess
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from order_isolation import OFFLINE
+from run_studio_practice import restrict
 
 ROOT=Path(__file__).resolve().parents[2]
 MANUAL=Path(__file__).resolve().parent
-sys.path.insert(0,str(MANUAL))
-from order_isolation import OFFLINE
-from run_studio_practice import restrict
 
 
 def stage(check):

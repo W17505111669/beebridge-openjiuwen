@@ -85,7 +85,8 @@ def test_fill_only_scope_cannot_be_used_by_generic_runner(tmp_path):
 
 
 def test_fill_only_renamed_image_cannot_be_run_generically(tmp_path):
-    import hashlib, json
+    import hashlib
+    import json
     from packages.openjiuwen_legacy_mcp import desktop_session
     from packages.openjiuwen_legacy_mcp.desktop_target import WindowRefused
     program=tmp_path/"renamed.exe"

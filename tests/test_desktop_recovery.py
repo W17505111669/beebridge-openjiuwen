@@ -2,8 +2,8 @@
 from dataclasses import replace
 from types import SimpleNamespace as NS
 import pytest
-from test_desktop_fill_review import snap, begin, BLANK, FIRST, SECOND, OLD, K, TARGET, trial
-from test_desktop_hold import agent, desktop
+from test_desktop_fill_review import snap, begin, BLANK, FIRST, SECOND, OLD, K, TARGET, trial as trial
+from test_desktop_hold import agent as agent, desktop
 from packages.openjiuwen_legacy_mcp import desktop_register as reg, desktop_review as review, desktop_session
 from packages.openjiuwen_legacy_mcp.audit_ledger import AuditLedger
 from packages.openjiuwen_legacy_mcp.desktop_target import WindowRefused
@@ -34,14 +34,22 @@ def test_reopen_requires_independent_complete_ledger_and_stable_application(bad,
     ledger=AuditLedger(tmp_path/"audit_ledger.json")
     action=begin(db,ledger,stable())
     live=stable((OLD,FIRST),FIRST,False,stamp="new",layout="new-hwnd")
-    if bad=="source":live=replace(live,source="another-version")
-    if bad=="schema":live=replace(live,schema="other-register")
-    if bad=="editor_keys":live=replace(live,editor_keys=("sku","other","location"))
-    if bad=="columns":live=replace(live,headers=("A","B","C"))
-    if bad=="extra":live=replace(live,rows=(OLD,FIRST,SECOND))
-    if bad=="duplicate":live=replace(live,rows=(OLD,FIRST,FIRST))
-    if bad=="lost":live=replace(live,rows=(FIRST,))
-    if bad=="active":live=replace(live,editable=True)
+    if bad=="source":
+        live=replace(live,source="another-version")
+    if bad=="schema":
+        live=replace(live,schema="other-register")
+    if bad=="editor_keys":
+        live=replace(live,editor_keys=("sku","other","location"))
+    if bad=="columns":
+        live=replace(live,headers=("A","B","C"))
+    if bad=="extra":
+        live=replace(live,rows=(OLD,FIRST,SECOND))
+    if bad=="duplicate":
+        live=replace(live,rows=(OLD,FIRST,FIRST))
+    if bad=="lost":
+        live=replace(live,rows=(FIRST,))
+    if bad=="active":
+        live=replace(live,editable=True)
     def check(d="check",t=None):
         return review.resolve(db,ledger,action,d,t,lambda *_:live)
     before=check()
@@ -50,7 +58,8 @@ def test_reopen_requires_independent_complete_ledger_and_stable_application(bad,
     else:
         assert before["status"]=="MATCH"
         live=replace(live,stamp="yet another PID")
-        with pytest.raises(review.Refused):check("saved",before["token"])
+        with pytest.raises(review.Refused):
+            check("saved",before["token"])
         assert check("saved",check()["token"])["status"]=="SAVED"
 
 
@@ -62,7 +71,8 @@ def test_new_blank_form_after_restart_does_not_hold_unrelated_record(tmp_path):
     candidate=review.prepare(after,SECOND,[301,302,303])
     desktop_session.bind(db,(*K[:3],"after"),TARGET,"new",candidate=candidate)
     for bad in (dict(candidate,source="other"),dict(candidate,schema="other"),dict(candidate,prior=[])):
-        with pytest.raises(WindowRefused):desktop_session.bind(db,(*K[:3],"after"),TARGET,"new",candidate=bad)
+        with pytest.raises(WindowRefused):
+            desktop_session.bind(db,(*K[:3],"after"),TARGET,"new",candidate=bad)
 
 
 def test_legacy_requires_positive_same_ledger_and_explicit_rebind(trial):
@@ -161,7 +171,7 @@ async def test_blank_reference_reused_by_precheck_and_execution(agent,monkeypatc
     monkeypatch.setattr(desktop.desktop_outcome,"context_business_id",lambda *_:"")
     agent.standalone_steps=True
     agent.backend.vendor=""
-    plan=review.prepare(snap(),FIRST,[1,2,3])
+    review.prepare(snap(),FIRST,[1,2,3])
     monkeypatch.setattr(reg,"candidate",lambda *a:None)
     async def call(value,dry=True,**extra):
         return await agent.auto_run(profile_id="demo",title_regex="Demo",goal="",

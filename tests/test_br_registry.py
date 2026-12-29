@@ -8,7 +8,7 @@ import pytest
 
 from apps.ops_console.backend import api
 from packages.openjiuwen_legacy_mcp import operation_store as store
-from test_web_transactions import site
+from test_web_transactions import site as site
 
 
 @pytest.mark.parametrize("damage", ["old_snapshot", "missing_operations", "missing_events", "lost_decision"])

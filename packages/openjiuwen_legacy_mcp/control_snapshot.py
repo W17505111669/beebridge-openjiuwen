@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 from collections import Counter
-import ctypes
-from ctypes import wintypes
 
 from .desktop_adapter import (
     DesktopControlNode, _DESKTOP_BUTTON_CLASSES, _DESKTOP_INPUT_CLASSES,

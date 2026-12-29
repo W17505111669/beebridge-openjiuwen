@@ -23,7 +23,8 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(batch["state"],"PREVIEW")
         self.assertEqual(self.new()["rows"][0]["state"],"READY")
         self.q.control(batch["id"],1,"start")
-        with self.assertRaises(Conflict):self.q.control(batch["id"],1,"start")
+        with self.assertRaises(Conflict):
+            self.q.control(batch["id"],1,"start")
         row=self.q.take(batch["id"])
         self.assertEqual(row["ref"],"001")
         self.q.complete(batch["id"],2,"RECEIPT","test",run="receipt-1")
@@ -39,7 +40,8 @@ class QueueTest(unittest.TestCase):
         self.q.control(b["id"],1,"start")
         self.assertIsNone(self.q.take(b["id"]))
         self.assertEqual(self.q.get(b["id"])["rows"][0]["state"],"HELD")
-        with self.assertRaises(Conflict):self.q.control(a["id"],self.q.get(a["id"])["revision"],"resume")
+        with self.assertRaises(Conflict):
+            self.q.control(a["id"],self.q.get(a["id"])["revision"],"resume")
 
     def test_pause_and_cancel_preserve_history(self):
         batch=self.new()

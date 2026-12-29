@@ -18,7 +18,7 @@ from . import desktop_cua_tools as tools
 from .audit_facts import evidence, projection
 from .cua_desktop import CuaRefused, observe_bound_window
 from .desktop_cua_targets import Halt, require
-from .desktop_cua_protocol import instruction, public_receipts
+from .desktop_cua_protocol import instruction as instruction, public_receipts
 from .desktop_recovery import Observation
 from .schemas import AuditBundle
 
@@ -389,12 +389,12 @@ async def inspect_only(session,result):
     requested=set(re.findall(r"(?i)(?<![a-z0-9])[WUV]\d{2,4}(?![a-z0-9])",session.agent.cua_request.upper()))
     choices=[r for r in rows if not requested or r["id"] in requested][:80]
     require(choices and requested.issubset({r["id"] for r in choices}),"指定区域不在本次扫描中。")
-    instruction=session.agent.cua_request
+    prompt_instruction=session.agent.cua_request
     for v in session.values.values():
         if isinstance(v,str) and v:
-            instruction=instruction.replace(v,"[本机资料]")
-    instruction=_safe_text(instruction,main[2])
-    state=dict(request=instruction,regions=[dict(id=r["id"],kind=r["kind"],
+            prompt_instruction=prompt_instruction.replace(v,"[本机资料]")
+    prompt_instruction=_safe_text(prompt_instruction,main[2])
+    state=dict(request=prompt_instruction,regions=[dict(id=r["id"],kind=r["kind"],
                bounds=[round(v*1000) for v in r["box"]]) for r in choices])
     left,top,w,h=session.rect
     await observe_bound_window(session.lease.pid,session.lease.hwnd,(left,top,left+w,top+h))

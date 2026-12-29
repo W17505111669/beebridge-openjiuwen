@@ -126,7 +126,7 @@ class SagaCompensator:
         observed = self.observe(rows)
         if observed is None:
             return None
-        for c, (_, _, status) in zip(reversed(self.plan.created), reversed(observed)):
+        for c, (_, _, status) in zip(reversed(self.plan.created), reversed(observed), strict=False):
             if status == "POSTED":
                 return None if c in self._attempted else c
         return None

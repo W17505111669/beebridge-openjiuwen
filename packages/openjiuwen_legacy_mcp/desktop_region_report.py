@@ -46,15 +46,15 @@ def overlay(png,items):
         th=22*scale
         choices=[(x,y-th),(x,y),(x+w-tw,y-th),(x+w-tw,y+h-th),(x,y+h),(x+w,y)]
         choices.extend((x+i*tw,y) for i in range(1,6))
-        for l,t in choices:
-            l=max(0,min(l,width-tw))
+        for left_px,t in choices:
+            left_px=max(0,min(left_px,width-tw))
             t=max(0,min(t,height-th))
-            if not any(l<r and l+tw>a and t<b and t+th>c for a,c,r,b,_,_ in badges):
+            if not any(left_px<r and left_px+tw>a and t<b and t+th>c for a,c,r,b,_,_ in badges):
                 break
-        badges.append((l,t,l+tw,t+th,color,label))
-    for l,t,r,b,color,label in badges:
-        draw.rounded_rectangle((l,t,r,b),radius=3*scale,fill=color)
-        draw.text((l+4*scale,t+2*scale),label,fill="white",font=font)
+        badges.append((left_px,t,left_px+tw,t+th,color,label))
+    for left_px,t,r,b,color,label in badges:
+        draw.rounded_rectangle((left_px,t,r,b),radius=3*scale,fill=color)
+        draw.text((left_px+4*scale,t+2*scale),label,fill="white",font=font)
     return png_data(image)
 
 

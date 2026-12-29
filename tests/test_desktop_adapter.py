@@ -217,7 +217,7 @@ async def test_desktop_live_native_win32_e2e(tmp_path: Path) -> None:
             app.profiles_dir.mkdir(exist_ok=True)
             (app.profiles_dir / "legacy_desktop_engineering.json").write_text(
                 registered.model_dump_json(), encoding="utf8")
-        params = dict(zip(labels, (ref, module, frequency, snr)))
+        params = dict(zip(labels, (ref, module, frequency, snr), strict=False))
         request = dict(title_regex=profile.window_title_regex, profile_id=profile.profile_id, goal=goal,
                        params={**params, "business_ref": ref})
         result = await app.auto_run(**request)

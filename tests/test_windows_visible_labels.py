@@ -11,11 +11,11 @@ def f(handle, label, parent=1):
 def test_captions_follow_physical_rows_not_tab_order(rtl):
     fields=[f(2,"Other"),f(3,"Room"),f(4,"x")]
     rects={2:(130,90,350,115),3:(130,120,350,145),4:(130,150,350,235)}
-    l,r=(365,420) if rtl else (20,120)
-    labels=[(1,(l,92,r,110),"Room:"),(1,(l,122,r,141),"Floor"),(1,(l,152,r,175),"Notes")]
+    left_px,r=(365,420) if rtl else (20,120)
+    labels=[(1,(left_px,92,r,110),"Room:"),(1,(left_px,122,r,141),"Floor"),(1,(left_px,152,r,175),"Notes")]
     new=native._associate(fields,rects,labels)
     assert [item.label for item in new]==["Room","Floor","Notes"]
-    assert all(old.id!=observed.id for old,observed in zip(fields,new))
+    assert all(old.id!=observed.id for old,observed in zip(fields,new, strict=False))
     assert [x.hwnd for x in new]==[2,3,4]
     assert new==native._associate(fields,rects,list(reversed(labels)))
 

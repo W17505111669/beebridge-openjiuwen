@@ -1,8 +1,7 @@
 """Bind conditional native inputs by observed labels and an explicit operator request."""
 from __future__ import annotations
 
-from ctypes import wintypes
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 
 from . import desktop_fields as fields, intent
 from .desktop_adapter import _pair_neighbor_label

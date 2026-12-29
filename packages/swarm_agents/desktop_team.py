@@ -384,7 +384,7 @@ class DesktopTeam:
                     self.tools.reset_evidence()
                     old=tuple(inspect.params)
                     repaired=await inspect("rebind")
-                    self.alias_plan={k:v for k,v in zip(old,inspect.params) if k!=v}
+                    self.alias_plan={k:v for k,v in zip(old,inspect.params, strict=False) if k!=v}
                     self.rebound=bool(repaired.get("repaired"))
                     if repaired.get("repaired"):
                         await self.note("weaver","rebind",f"采用织网蜂的重绑方案，已复核 {repaired['repaired']} 个字段。")

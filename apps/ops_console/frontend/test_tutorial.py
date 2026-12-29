@@ -10,9 +10,10 @@ import urllib.request
 from contextlib import contextmanager
 from playwright.sync_api import sync_playwright, expect
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "tests/manual"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests/manual"))
 from order_isolation import stage_product, product_hashes, environment
+
+ROOT = Path(__file__).resolve().parents[3]
 
 @contextmanager
 def console(*, flash=False):
@@ -148,11 +149,14 @@ def run(browser, url):
             assert items.count() == 24
             items.first.click()
             for i in range(items.count()):
-                if i: dialog.locator(".tg-next").click()
+                if i:
+                    dialog.locator(".tg-next").click()
                 expect(title).to_have_text(items.nth(i).locator("span").first.inner_text())
                 check_layout()
-                if width==1280 and i==14: snap("tutorial-desktop-excel-"+lang)
-                if width==1280 and i==15: snap("tutorial-orders-"+lang)
+                if width==1280 and i==14:
+                    snap("tutorial-desktop-excel-"+lang)
+                if width==1280 and i==15:
+                    snap("tutorial-orders-"+lang)
                 if width==1280 and i==0:
                     snap("tutorial-first-"+lang)
                     assert reader.evaluate("e=>e.scrollHeight <= e.clientHeight + 1")
@@ -164,7 +168,8 @@ def run(browser, url):
                     assert steps[1]["params"]["运单号"] == "0000428901"
             dialog.locator(".tg-next").click()
             open_help.click()
-            if width <= 810: dialog.locator(".tg-menu").click()
+            if width <= 810:
+                dialog.locator(".tg-menu").click()
             dialog.locator(".tg-tools button").click()
             check_layout()
             dialog.locator(".tg-back").click()

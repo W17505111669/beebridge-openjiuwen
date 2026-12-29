@@ -12,8 +12,8 @@ import unicodedata
 from .desktop_adapter import DesktopControlNode, _pair_neighbor_label, control_kind
 from . import desktop_target
 
-from .desktop_money import amount, risk_reason, row_key
-from .desktop_identity import Document, Option, changed_duplicates
+from .desktop_money import amount as amount, risk_reason as risk_reason, row_key as row_key
+from .desktop_identity import Document, Option, changed_duplicates as changed_duplicates
 
 _ROW = re.compile(r"(?:第)?(\d+)行|row(\d+)", re.I)
 _ID = re.compile(r"单号|单据号|订单号|业务编号|申请编号|员工编号|单据编号|^(?:code|orderid|number|documentid|invoiceid|employeeno)$", re.I)
@@ -93,13 +93,13 @@ def resolve(agent, controls, params):
         if not name or name in blocked or ordinal < 1 or (suffix and len(tail)>=6):
             unresolved.append(key)
             continue
-        matches = [(n,l,k) for n,l,k in candidates if normalized(l)==name]
-        if matches and all(k=="radio" for n,l,k in matches):
-            matches = [(n,l,k) for n,l,k in matches if n.text.strip()==str(value).strip()]
+        matches = [(n,label_text,k) for n,label_text,k in candidates if normalized(label_text)==name]
+        if matches and all(k=="radio" for n,label_text,k in matches):
+            matches = [(n,label_text,k) for n,label_text,k in matches if n.text.strip()==str(value).strip()]
         if not matches and not suffix and not any(ch.isdigit() for ch in name) and not re.search(r"[\u3400-\u9fff]", name):
             # Preserve the original English engineering aliases, never guess a row or ordinal.
-            hits = [(n,l,k) for n,l,k in candidates if not k and not _ROW.search(normalized(l))
-                    and agent._input_score(key,l) >= 0.35]
+            hits = [(n,label_text,k) for n,label_text,k in candidates if not k and not _ROW.search(normalized(label_text))
+                    and agent._input_score(key,label_text) >= 0.35]
             if len(hits)==1:
                 matches=hits
         if len(matches)<ordinal or (len(matches)>1 and not suffix and key+"#2" not in params):

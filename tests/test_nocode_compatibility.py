@@ -1,7 +1,7 @@
 """Generic grid and grammar edge cases. Uses synthetic UI only."""
 from contextlib import closing
 import pytest
-from tests.test_nocode_web import chromium, page, driver
+from tests.test_nocode_web import chromium as chromium, page, driver
 from tests.test_nocode import control
 from packages.swarm_agents import nocode_rules as rules
 
@@ -45,7 +45,8 @@ def test_structurally_empty_header_and_actions_do_not_authorize_actions(tmp_path
 
 
 def test_clear_empty_state_prose_and_counterexamples(tmp_path,chromium):
-    cell=lambda s:"<table><tr><th>Key</th><th>Value</th></tr><tr><td colspan='2'>"+s+"</td></tr></table>"
+    def cell(s):
+        return "<table><tr><th>Key</th><th>Value</th></tr><tr><td colspan='2'>"+s+"</td></tr></table>"
     f=page(tmp_path,"".join(map(cell,[
         "There are no records. Add an item to begin.", "No entries yet. Create your first item!",
         "No records found for ID 13", "No entries match filter", "Rows: 25", "No entries. <button>Add</button>"

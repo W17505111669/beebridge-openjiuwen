@@ -22,7 +22,8 @@ def window():
             return data.pid,data.hwnd,(0,0,640,360)
         def capture_blank(self, *, empty_history=False):
             data.events.append("capture")
-            if getattr(data,"drift",False): data.identity="replaced"
+            if getattr(data,"drift",False):
+                data.identity="replaced"
             return blank()
     @contextmanager
     def acquire(sheet,pattern):

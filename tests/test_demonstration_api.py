@@ -2,8 +2,8 @@
 from types import SimpleNamespace
 import pytest
 from filelock import FileLock, Timeout
-from test_order_batch import pilot
-from test_plans_api import office
+from test_order_batch import pilot as pilot
+from test_plans_api import office as office
 from test_plan_desktop import register
 from apps.ops_console.backend import api
 from packages.swarm_agents import plan_rules
@@ -113,7 +113,8 @@ def test_private_session_explicit_review_and_no_execution(practice):
     token=start(c)
     assert c.post(BASE+"/start",json=dict(mode="step",consent=True)).status_code==409 and len(made)==1
     with pytest.raises(Timeout):
-        with FileLock(str(api.RUNTIME_DIR/"desktop-interaction.lock"),timeout=0): pass
+        with FileLock(str(api.RUNTIME_DIR/"desktop-interaction.lock"),timeout=0):
+            pass
     assert c.post(BASE+"/status",json={"token":"e"*64}).status_code==409
     assert c.post(BASE+"/command",json=dict(token=token,revision=2,op="save")).status_code==422
     assert c.post(BASE+"/command",json=dict(token=token,revision=1,op="pause")).status_code==409
@@ -128,7 +129,8 @@ def test_private_session_explicit_review_and_no_execution(practice):
     assert [i["code"] for i in result.json()["issues"]]==["target_required"]
     assert c.get("/api/plans").json()=={"items":[]}
     assert c.post(BASE+"/draft",json=review).status_code==409
-    with FileLock(str(api.RUNTIME_DIR/"desktop-interaction.lock"),timeout=0): pass
+    with FileLock(str(api.RUNTIME_DIR/"desktop-interaction.lock"),timeout=0):
+        pass
 
 
 def test_public_mode_cannot_borrow_the_practice_grant(practice,monkeypatch):
@@ -175,8 +177,11 @@ def test_abandoned_or_uncertain_session_discards_observations(practice,monkeypat
         assert c.post(BASE+"/command",json=dict(token=token,op="discard")).status_code==200
     if loss=="expired":
         monkeypatch.setattr(d,"_now",lambda:10**15)
-    if loss=="error":made[0].fail=True
-    if loss=="registration":monkeypatch.setattr(d,"_binding",lambda p:"changed")
+    if loss=="error":
+        made[0].fail=True
+    if loss=="registration":
+        monkeypatch.setattr(d,"_binding",lambda p:"changed")
     response=c.post(BASE+"/status",json=dict(token=token))
     assert response.status_code==409 and made[0].closed and "customer-private" not in response.text
-    with FileLock(str(api.RUNTIME_DIR/"desktop-interaction.lock"),timeout=0): pass
+    with FileLock(str(api.RUNTIME_DIR/"desktop-interaction.lock"),timeout=0):
+        pass

@@ -10,7 +10,7 @@ from packages.openjiuwen_legacy_mcp.tier2_multimodal import PlanPatch
 from packages.twin_sandbox.twin_runner import VerificationReport
 from erp_form_fixture import routed_page
 from test_compensation_proof import (
-    ERP, FIN, ORDER, ENTRIES, Permit, books, proof, row, swarm, wf, workflow,
+    ERP, FIN, ORDER, ENTRIES, Permit, proof, row, swarm, wf, workflow,
 )
 
 execute_compiled = wf.Tier1CompiledExecutor.execute

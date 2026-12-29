@@ -1,5 +1,4 @@
 import pytest
-from types import SimpleNamespace as Node
 from packages.openjiuwen_legacy_mcp.desktop_auto_agent import DesktopAutoAgent
 from packages.openjiuwen_legacy_mcp.desktop_target import WindowLease, WindowRefused
 
@@ -22,9 +21,11 @@ class Desktop:
 
 def test_ambiguous_and_disabled_do_not_bind():
     desk=Desktop()
-    with pytest.raises(WindowRefused,match="多个"):WindowLease.capture(desk,"订单")
+    with pytest.raises(WindowRefused,match="多个"):
+        WindowLease.capture(desk,"订单")
     desk.disabled.add(10)
-    with pytest.raises(WindowRefused,match="禁用"):WindowLease.capture(desk,"订单 A")
+    with pytest.raises(WindowRefused,match="禁用"):
+        WindowLease.capture(desk,"订单 A")
     assert WindowLease.capture(desk,"订单 B").hwnd==20
 
 
@@ -33,10 +34,12 @@ def test_lease_rechecks_process_page_and_modal_before_actions():
     lease=WindowLease.capture(desk,"订单 A")
     lease.check()
     desk.disabled.add(10)
-    with pytest.raises(WindowRefused):lease.check()
+    with pytest.raises(WindowRefused):
+        lease.check()
     desk.disabled.clear()
     desk.window_process_id=lambda hwnd:198
-    with pytest.raises(WindowRefused):lease.check()
+    with pytest.raises(WindowRefused):
+        lease.check()
 
 
 @pytest.mark.asyncio

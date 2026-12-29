@@ -145,9 +145,9 @@ class _BoundedBackend(Win32DesktopBackend):
         send.restype = ctypes.c_ssize_t
         self.timeout = False
 
-        def bounded(hwnd, msg, w, l):
+        def bounded(hwnd, msg, w, lparam):
             result = ctypes.c_size_t()
-            if self.timeout or not send(hwnd,msg,w,l,0x23,1500,ctypes.byref(result)):
+            if self.timeout or not send(hwnd,msg,w,lparam,0x23,1500,ctypes.byref(result)):
                 # EnumWindows callbacks cannot propagate Python exceptions.
                 self.timeout = True
                 return 0

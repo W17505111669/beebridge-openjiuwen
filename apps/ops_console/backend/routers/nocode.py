@@ -133,9 +133,11 @@ def create_router(api,owner=None):
             raise HTTPException(415)
         try:
             raw=await request.body()
-            if len(raw)>512*1024:raise HTTPException(413)
+            if len(raw)>512*1024:
+                raise HTTPException(413)
             data=json.loads(raw,object_pairs_hook=unique)
-            if type(data) is not dict:raise ValueError("Object required")
+            if type(data) is not dict:
+                raise ValueError("Object required")
         except (ValueError,TypeError,RecursionError):
             raise HTTPException(422,"Invalid command") from None
         if data.get("action")=="stop":
@@ -158,7 +160,8 @@ def create_router(api,owner=None):
             rev=form["rev"]
         def read():
             studio=owner.studio
-            if studio.stage!="ready" or studio.rev!=rev:raise ValueError("STALE")
+            if studio.stage!="ready" or studio.rev!=rev:
+                raise ValueError("STALE")
             rows=sheet(content)
             reply=studio.command(dict(action="scan",rev=rev))
             return dict(reply,sheet=rows)

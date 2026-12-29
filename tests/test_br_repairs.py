@@ -7,7 +7,7 @@ import httpx
 
 from packages.openjiuwen_legacy_mcp.tier2_multimodal import Tier2MultimodalHealer
 from packages.twin_sandbox.twin_runner import VerificationReport
-from test_compensation_proof import books, ENTRIES, ORDER, swarm, wf, workflow
+from test_compensation_proof import books as books, ENTRIES, ORDER, swarm, wf, workflow
 from test_skill_stage import seed, simulate
 
 

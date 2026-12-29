@@ -9,7 +9,6 @@ from packages.openjiuwen_legacy_mcp.schemas import DesktopAppProfile
 
 def fake_backend(monkeypatch):
     import ctypes
-    from ctypes import wintypes
     monkeypatch.setattr(ctypes,"WINFUNCTYPE",lambda *a:lambda f:f,raising=False)
     sizes={31:(1,1),32:(800,600)}
     be=object.__new__(Win32DesktopBackend)
@@ -31,7 +30,8 @@ def test_helper_not_matched_and_multiple_real_windows_require_selection(monkeypa
     chosen,=be.list_visible_windows()
     assert chosen["hwnd"]==32 and chosen["pid"]==110
     sizes[33]=(820,600)
-    with pytest.raises(target.WindowRefused,match="多个"):be.find_window("Example")
+    with pytest.raises(target.WindowRefused,match="多个"):
+        be.find_window("Example")
     be.window_pin=chosen["window_pin"]
     assert be.find_window(chosen["suggested_regex"])[0]==32
     binding=be.binding_for(32)
@@ -40,8 +40,10 @@ def test_helper_not_matched_and_multiple_real_windows_require_selection(monkeypa
     lease=target.WindowLease.capture(be,"Example")
     lease.check()
     sizes[32]=(1,1)
-    with pytest.raises(target.WindowRefused):lease.check()
-    with pytest.raises(target.WindowRefused):be.find_window("Example")
+    with pytest.raises(target.WindowRefused):
+        lease.check()
+    with pytest.raises(target.WindowRefused):
+        be.find_window("Example")
 
 
 def test_same_handle_recycled_or_wrong_title_never_falls_back(monkeypatch):
@@ -49,10 +51,12 @@ def test_same_handle_recycled_or_wrong_title_never_falls_back(monkeypatch):
     record,=be.list_visible_windows()
     be.window_pin=record["window_pin"]
     be._process_birth=lambda p:999.
-    with pytest.raises(target.WindowRefused):be.find_window("Example")
+    with pytest.raises(target.WindowRefused):
+        be.find_window("Example")
     be._process_birth=lambda p:137.
     be._get_text=lambda h:"Example - different window"
-    with pytest.raises(target.WindowRefused):be.find_window("Example")
+    with pytest.raises(target.WindowRefused):
+        be.find_window("Example")
 
 
 def test_saved_unique_profile_allows_unique_reopened_image_only(monkeypatch):
@@ -65,13 +69,15 @@ def test_saved_unique_profile_allows_unique_reopened_image_only(monkeypatch):
     be._process_birth=lambda p:999.
     assert be.find_window("Example")[0]==36
     be._get_process_path=lambda pid:target.__file__
-    with pytest.raises(target.WindowRefused):be.find_window("Example")
+    with pytest.raises(target.WindowRefused):
+        be.find_window("Example")
 
 
 def test_claimed_binding_does_not_expand_a_manual_title_filter(monkeypatch):
     be,_=fake_backend(monkeypatch)
     be.window_pin=be.list_visible_windows()[0]["window_pin"]
-    with pytest.raises((target.WindowRefused,LookupError)):be.find_window("^Other$")
+    with pytest.raises((target.WindowRefused,LookupError)):
+        be.find_window("^Other$")
     assert "window_binding" not in DesktopAppProfile(profile_id="x",display_name="x",window_title_regex="x").model_dump()
 
 
@@ -81,7 +87,8 @@ def test_hidden_original_does_not_allow_unrelated_process_takeover(monkeypatch):
     sizes[32]=(1,1)
     sizes[36]=(800,600)
     be.window_process_id=lambda h:220 if h==36 else 110
-    with pytest.raises(target.WindowRefused):be.find_window("Example")
+    with pytest.raises(target.WindowRefused):
+        be.find_window("Example")
 
 
 def test_rediscover_keeps_user_policy(monkeypatch,tmp_path):

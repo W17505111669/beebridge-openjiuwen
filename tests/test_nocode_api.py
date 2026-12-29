@@ -14,7 +14,8 @@ def site(tmp_path):
     c.ready()
 
     def auth(x_api_key: str=Header("")):
-        if x_api_key!="guest":raise HTTPException(403)
+        if x_api_key!="guest":
+            raise HTTPException(403)
     api=SimpleNamespace(require_console_auth=auth,_is_public_demo_mode=lambda:False,_is_local_desktop_mode=lambda:False)
     with Owner(lambda:c.s) as owner:
         a=FastAPI()

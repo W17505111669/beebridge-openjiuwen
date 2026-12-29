@@ -7,7 +7,7 @@ import pytest
 
 from apps.ops_console.backend import write_registry
 from packages.openjiuwen_legacy_mcp import operation_store as store
-from test_web_transactions import site
+from test_web_transactions import site as site
 
 
 def worker(db, phase, ready, release):

@@ -19,9 +19,9 @@ from apps.ops_console.backend import api, execution_service as svc
 from packages.openjiuwen_legacy_mcp import operation_store as store, ui_profile_adapter as ui
 from packages.openjiuwen_legacy_mcp.errors import LocatorNotFoundError
 from packages.openjiuwen_legacy_mcp.tier2_multimodal import PlanPatch
-from test_br_web import ORIGIN, portal
+from test_br_web import ORIGIN, portal as portal
 from test_skill_stage import check_renewal, seed, snapshot
-from test_web_transactions import site
+from test_web_transactions import site as site
 from web_permits import permit
 from apps.legacy_expense_portal.server import create_expense_portal_app, query_expense_records
 from packages.openjiuwen_legacy_mcp.credential_vault import CredentialVault

@@ -8,7 +8,7 @@ import pytest
 from packages.openjiuwen_legacy_mcp import desktop_actions, desktop_fields, desktop_review
 from packages.openjiuwen_legacy_mcp.desktop_adapter import DesktopControlNode as Node
 from packages.openjiuwen_legacy_mcp.desktop_target import WindowLease, WindowRefused
-from test_desktop_hold import agent, desktop
+from test_desktop_hold import agent as agent, desktop
 
 
 @pytest.fixture
@@ -98,19 +98,26 @@ def test_header_only_auth_and_no_connection_secrets_in_description(service,monke
 @pytest.mark.parametrize("defect",["auth","bad_account","origin","image","redirect","duplicate","local","malformed"])
 def test_refuse_missing_authority_without_silent_fallback(service,defect,monkeypatch):
     s=service
-    if defect=="auth":s.status=403
-    if defect=="bad_account":s.catalog["account"]="elsewhere"
-    if defect=="origin":s.settings["records"]="http://127.0.0.1:8202/records"
-    if defect=="image":s.settings["image_key"]="b"*64
-    if defect=="redirect":s.status=302
-    if defect=="duplicate":s.catalog["fields"]["vendor"]=["X","X"]
+    if defect=="auth":
+        s.status=403
+    if defect=="bad_account":
+        s.catalog["account"]="elsewhere"
+    if defect=="origin":
+        s.settings["records"]="http://127.0.0.1:8202/records"
+    if defect=="image":
+        s.settings["image_key"]="b"*64
+    if defect=="redirect":
+        s.status=302
+    if defect=="duplicate":
+        s.catalog["fields"]["vendor"]=["X","X"]
     if defect=="local":
         monkeypatch.setenv("BEEBRIDGE_LOCAL_ONLY","true")
         s.settings.update(catalog="https://example.invalid/catalog",records="https://example.invalid/list")
     s.entry.write_text("not-json" if defect=="malformed" else json.dumps(s.settings))
     with pytest.raises(WindowRefused):
         s.api.connect(s.root,"demo",s.lease)
-    if defect in {"local","origin","image","malformed"}: assert not s.log
+    if defect in {"local","origin","image","malformed"}:
+        assert not s.log
     assert all(r.method=="GET" for r in s.log)
 
 

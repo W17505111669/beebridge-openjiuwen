@@ -51,11 +51,11 @@ def public_regions(items):
                 or not all(type(n) is int and 0<=n<=1000 for n in box)):
             continue
         row={"id":key,"bounds":box}
-        for field,allowed in (("kind",_KINDS),("role",KIND),("state",STATE),("probe",PROBE),
+        for label_key,allowed in (("kind",_KINDS),("role",KIND),("state",STATE),("probe",PROBE),
                               ("method",METHOD),("refined",_KINDS),("origin",("model","local"))):
-            value=item.get(field)
+            value=item.get(label_key)
             if isinstance(value,str) and value in allowed:
-                row[field]=value
+                row[label_key]=value
         if isinstance(item.get("target"),str) and re.fullmatch(r"[WU][0-9]{2,4}",item["target"]):
             row["target"]=item["target"]
         clean.append(row)
@@ -273,7 +273,7 @@ class SparseScan:
             identity=(node.control_id,node.class_name,node.rel_bbox)
             lookup[identity]=f"F{i}" if identity not in lookup else None
         pairs=[]
-        for pair,identity in zip(data["matches"],self.links):
+        for pair,identity in zip(data["matches"],self.links, strict=False):
             ref=lookup.get(identity)
             pairs.append(dict(pair,ref=ref) if ref else dict(pair))
         data["matches"]=pairs

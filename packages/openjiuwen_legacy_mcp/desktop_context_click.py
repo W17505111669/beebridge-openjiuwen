@@ -148,7 +148,7 @@ def _sample(image,box):
 
 
 def same_area(a,b):
-    for first,second in zip(a,b):
+    for first,second in zip(a,b, strict=False):
         histogram=ImageChops.difference(first,second).convert("L").histogram()
         if sum(histogram[18:])>first.width*first.height*.055:
             return False
@@ -233,8 +233,8 @@ def locate(lease,point):
         check(tid and pid==lease.pid and gui.IsWindowVisible(current) and gui.IsWindowEnabled(current),
               "目标区域被禁用或不属于已选程序。")
         x,y=gui.ScreenToClient(current,point)
-        l,t,r,b=gui.GetClientRect(current)
-        check(l<=x<r and t<=y<b and 0<=x<32768 and 0<=y<32768,
+        left_px,t,r,b=gui.GetClientRect(current)
+        check(left_px<=x<r and t<=y<b and 0<=x<32768 and 0<=y<32768,
               "目标位于标题栏、窗口边框或客户区外，未点击。")
         child=gui.ChildWindowFromPointEx(current,(x,y),1)
         if child in (None,0,current):
@@ -254,8 +254,8 @@ def check_editor_point(profile,box):
     for c in profile.controls:
         if not c.rel_bbox:
             continue
-        l,t,cw,ch=c.rel_bbox
-        inside=l<=cx<l+cw and t<=cy<t+ch
+        left_px,t,cw,ch=c.rel_bbox
+        inside=left_px<=cx<left_px+cw and t<=cy<t+ch
         if inside or _bbox_iou(c.rel_bbox,box)>.35:
             check(not c.high_risk,"该区域与受保护控件重叠，未派发左键。")
         if inside:

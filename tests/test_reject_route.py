@@ -1,4 +1,4 @@
-from apps.ops_console.backend import api as console_api  # Initialize the router registry first.
+from apps.ops_console.backend import api as console_api  # Initialize the router registry first.  # noqa: F401
 from apps.ops_console.backend.routers.approvals import reject_state
 
 def test_reject_never_assumes_rollback():

@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import legacy_observation
+from .schemas import public_options
 from .desktop_adapter import DesktopControlNode, _pair_neighbor_label, control_kind
 
 
@@ -34,16 +35,6 @@ class NativeComboEdit(DesktopControlNode):
 class SelectionCombo(DesktopControlNode):
     # The parent owns the selection. Preserve child identity and geometry in the form digest.
     embedded: DesktopControlNode
-
-
-def public_options(options):
-    """Keep customer names, account identifiers and arbitrary list data out of profiles."""
-    choices = {s.casefold() for s in options}
-    categories = {"yes", "no", "true", "false", "是", "否", "male", "female", "other", "m", "f",
-                  "男", "女", "其他", "none", "unknown", "n/a", "unspecified", "select", "请选择", ""}
-    if 2 <= len(options) <= 12 and len(choices) == len(options) and choices <= categories:
-        return [s for s in options if s]
-    return []
 
 
 def selection_options(backend, root, node):

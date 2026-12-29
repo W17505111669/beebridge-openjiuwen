@@ -22,7 +22,10 @@ ROOT=Path(__file__).resolve().parents[3]
 
 
 def prepare():
-    import win32api, win32con, win32process, win32service, win32event
+    import win32con
+    import win32process
+    import win32service
+    import win32event
     import win32gui
     out=ROOT.parent/"D1-CUA-Checks"
     out.mkdir(exist_ok=True)
@@ -58,7 +61,8 @@ def prepare():
 
 
 def check(mode, folder, exe):
-    import win32gui, win32process
+    import win32gui
+    import win32process
     from packages.openjiuwen_legacy_mcp.binding_window import BindingWindow
     from packages.openjiuwen_legacy_mcp.fill_handoff import FillService
     from packages.openjiuwen_legacy_mcp import operation_store
@@ -153,7 +157,9 @@ def check(mode, folder, exe):
 
 def worker(name):
     import ctypes
-    import win32api,win32service,win32con
+    import win32api
+    import win32service
+    import win32con
     desk=win32service.GetThreadDesktop(win32api.GetCurrentThreadId())
     base=Path.cwd().resolve()
     if (base.parent!=ROOT.parent/"D1-CUA-Checks" or not base.name.startswith("attached-")

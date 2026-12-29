@@ -1,12 +1,10 @@
 """Reading a combo is independent of the sample that will later be entered."""
-from dataclasses import replace
 from types import SimpleNamespace as NS
 
 import pytest
 
 from packages.openjiuwen_legacy_mcp import desktop_combo as combo
 from packages.openjiuwen_legacy_mcp.desktop_adapter import DesktopControlNode as Node
-from packages.openjiuwen_legacy_mcp.desktop_target import WindowRefused
 
 
 @pytest.fixture
@@ -43,14 +41,22 @@ def test_declared_choices_take_priority(picker,monkeypatch):
 def test_no_silent_truncation_or_stale_or_private_values(picker,monkeypatch,fault):
     p=picker
     replies=[("Green",("Blue","Green"))]*2
-    if fault=="duplicate":replies=[("Green",("Green","green"))]*2
-    if fault=="drift":replies[1]=("Green",("Z","Green"))
-    if fault=="different":replies=[("Blue",("Blue","Green"))]*2
-    if fault=="half":replies=[("Green",("Blue",))]*2
-    if fault=="label":p.label.text="Account"
-    if fault=="risk":p.spec.high_risk=True
-    if fault=="protected":p.node.read_only=True
-    if fault=="identity":p.spec.automation_id="8"
+    if fault=="duplicate":
+        replies=[("Green",("Green","green"))]*2
+    if fault=="drift":
+        replies[1]=("Green",("Z","Green"))
+    if fault=="different":
+        replies=[("Blue",("Blue","Green"))]*2
+    if fault=="half":
+        replies=[("Green",("Blue",))]*2
+    if fault=="label":
+        p.label.text="Account"
+    if fault=="risk":
+        p.spec.high_risk=True
+    if fault=="protected":
+        p.node.read_only=True
+    if fault=="identity":
+        p.spec.automation_id="8"
     monkeypatch.setattr(combo,"native_options",lambda *_:replies.pop(0))
     result=combo.read_choices(p.lease,p.profile,None)
     assert not any(row["complete"] or row["options"] or row.get("current") for row in result)

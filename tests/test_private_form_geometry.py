@@ -3,7 +3,7 @@ from types import SimpleNamespace as NS
 import os
 import pytest
 from packages.openjiuwen_legacy_mcp import nocode_native as n, desktop_candidates as dc, desktop_diagnostics as diag
-from tests.test_nocode_native import subject
+from tests.test_nocode_native import subject as subject
 
 
 def inspect(marker="*",edge=0,meta=""):
@@ -14,10 +14,10 @@ def inspect(marker="*",edge=0,meta=""):
     rect={1:(0,0,400,300),2:(30,30,100+edge,54),3:(100,30,280,54),4:(12,32,38,55)}
     titles={2:"Town",4:marker}
     def node(h):
-        l,t,r,b=rect[h]
+        left_px,t,r,b=rect[h]
         return NS(NativeWindowHandle=h,ProcessId=3,AutomationId=meta if h==4 else "",
                   Name=titles.get(h,""),HelpText="",ControlTypeName="TextControl",
-                  IsOffscreen=False,IsPassword=False,BoundingRectangle=NS(left=l,top=t,right=r,bottom=b))
+                  IsOffscreen=False,IsPassword=False,BoundingRectangle=NS(left=left_px,top=t,right=r,bottom=b))
     ui.gui=NS(GetWindowRect=rect.get,EnumChildWindows=lambda h,cb,arg:[cb(i,arg) for i in (2,3,4)],
               IsWindowVisible=lambda h:True,GetParent=lambda _:1,GetClassName=lambda h:"Edit" if h==3 else "Static")
     ui.auto=NS(ControlFromHandle=node)

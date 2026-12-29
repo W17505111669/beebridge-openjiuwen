@@ -2,7 +2,7 @@
 from dataclasses import replace
 from types import SimpleNamespace as NS
 import pytest
-from test_desktop_hold import agent,desktop
+from test_desktop_hold import agent as agent,desktop
 from test_desktop_fill_review import snap,FIRST,SECOND,OLD,BLANK
 from packages.openjiuwen_legacy_mcp import desktop_review as review,desktop_register as reg
 from packages.openjiuwen_legacy_mcp.desktop_adapter import DesktopControlNode as Node
@@ -20,7 +20,8 @@ def test_button_must_be_unambiguous_and_non_destructive():
     assert actions.unique([button(win_style=11)],"save").control_id=="4"
     for items in ([button(),button("5","保存")],[button(label="Save and send")],[button(label="Delete")],
                   [button(enabled=False)],[button(visible=False)],[button(win_style=3)],[button(),button("5","Submit")]):
-        with pytest.raises(WindowRefused):actions.unique(items,"save")
+        with pytest.raises(WindowRefused):
+            actions.unique(items,"save")
 
 
 @pytest.mark.parametrize("defect",["","earlier","draft","partial","duplicate","changed","removed","different","old","inactive"])
@@ -28,15 +29,24 @@ def test_only_a_bound_editor_or_a_proven_blank_draft_can_precede_save(defect):
     from packages.openjiuwen_legacy_mcp import desktop_actions as actions
     plan=review.prepare(snap((OLD,BLANK)),FIRST,[1,2,3])
     live=snap((OLD,FIRST),FIRST)
-    if defect=="earlier":plan=review.prepare(snap((OLD,)),FIRST,[1,2,3])
-    if defect=="draft":live=snap((OLD,BLANK),FIRST)
-    if defect=="partial":live=snap((OLD,(FIRST[0],"","")),FIRST)
-    if defect=="duplicate":live=snap((OLD,FIRST,FIRST),FIRST)
-    if defect=="changed":live=replace(live,values=SECOND)
-    if defect=="removed":live=snap((FIRST,),FIRST)
-    if defect=="different":live=replace(live,stamp="new window")
-    if defect=="old":live=snap((SECOND,FIRST),FIRST)
-    if defect=="inactive":live=replace(live,editable=False)
+    if defect=="earlier":
+        plan=review.prepare(snap((OLD,)),FIRST,[1,2,3])
+    if defect=="draft":
+        live=snap((OLD,BLANK),FIRST)
+    if defect=="partial":
+        live=snap((OLD,(FIRST[0],"","")),FIRST)
+    if defect=="duplicate":
+        live=snap((OLD,FIRST,FIRST),FIRST)
+    if defect=="changed":
+        live=replace(live,values=SECOND)
+    if defect=="removed":
+        live=snap((FIRST,),FIRST)
+    if defect=="different":
+        live=replace(live,stamp="new window")
+    if defect=="old":
+        live=snap((SECOND,FIRST),FIRST)
+    if defect=="inactive":
+        live=replace(live,editable=False)
     assert actions.ready(plan,live)==(not defect)
     assert actions.ready(review.prepare(snap((OLD,)),FIRST,[1,2,3]),snap((OLD,),FIRST))
 
@@ -52,7 +62,8 @@ async def test_auto_save_uses_normal_permit_and_a_second_ledger_read(agent,monke
     plan=review.prepare(review.Snapshot("same","grid",("Vendor",),(),("",),True),["new"],[2])
     monkeypatch.setattr(reg,"candidate",lambda *a:None if kind=="incomplete" else plan)
     def observe(*args):
-        if kind=="stale":return None
+        if kind=="stale":
+            return None
         rows=(("new",),) if agent.backend.saved and kind!="timeout" else ()
         return review.Snapshot("same","grid",("Vendor",),rows,("new",),not agent.backend.saved)
     monkeypatch.setattr(reg,"observe",observe)
@@ -64,8 +75,10 @@ async def test_auto_save_uses_normal_permit_and_a_second_ledger_read(agent,monke
             return all_nodes
         monkeypatch.setattr(agent.backend,"inspect_controls",disabled)
     def send(backend,hwnd,node,boundary=None):
-        if kind=="pre_send_failure":raise WindowRefused("WINDOW_CHANGED","repainted")
-        if boundary:boundary()
+        if kind=="pre_send_failure":
+            raise WindowRefused("WINDOW_CHANGED","repainted")
+        if boundary:
+            boundary()
         backend.saved.append(node.text)
     monkeypatch.setattr(actions,"post",send)
     if kind=="lost_receipt":
@@ -100,13 +113,16 @@ def test_new_never_targets_an_open_edit_or_unknown_data():
     node=Node("2","Edit","old",(.1,.2,.5,.1))
     be=NS(writable_child=lambda *a:True)
     controls=[node,button(label="New")]
-    with pytest.raises(WindowRefused):actions.new_target(be,1,controls)
+    with pytest.raises(WindowRefused):
+        actions.new_target(be,1,controls)
     be.writable_child=lambda _,h:h==4
     assert actions.new_target(be,1,controls).control_id=="4"
     rich=Node("6","RichEdit50W","draft",(.1,.3,.5,.2))
     be.writable_child=lambda _,h:h in {4,6}
-    with pytest.raises(WindowRefused):actions.new_target(be,1,[*controls,rich])
-    with pytest.raises(WindowRefused):actions.new_target(be,1,[button(label="New")])
+    with pytest.raises(WindowRefused):
+        actions.new_target(be,1,[*controls,rich])
+    with pytest.raises(WindowRefused):
+        actions.new_target(be,1,[button(label="New")])
 
 
 def test_missing_unmapped_fields_or_active_filter_block_auto_save():

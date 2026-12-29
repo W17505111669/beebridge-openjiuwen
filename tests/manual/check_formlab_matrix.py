@@ -71,9 +71,9 @@ def check(plan, observed, ledgers):
         errors.append("request count, identity or order differs from plan")
     by_key = {_key(row): row for row in requests}
     passed, runs, last = {}, set(), {}
-    for expected, key in zip(plan, keys):
+    for expected, key in zip(plan, keys, strict=False):
         step_errors = []
-        result = {**dict(zip(IDENTITY, key)), "errors": step_errors}
+        result = {**dict(zip(IDENTITY, key, strict=False)), "errors": step_errors}
         rows.append(result)
         row = by_key.get(key)
         previous = expected.get("previous")

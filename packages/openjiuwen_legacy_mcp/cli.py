@@ -16,7 +16,7 @@ from packages.openjiuwen_legacy_mcp.profile_generator import generate_profile_fr
 from packages.openjiuwen_legacy_mcp.systemview_controller import (
     DEFAULT_SYSTEMVIEW_EXE,
     DEFAULT_SYSTEMVIEW_SAMPLE_SVU,
-    SystemViewController,
+    SystemViewController as SystemViewController,
 )
 
 

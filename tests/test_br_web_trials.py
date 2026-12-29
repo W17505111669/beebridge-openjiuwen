@@ -8,7 +8,7 @@ import pytest
 from apps.ops_console.backend import api, execution_service as svc
 from packages.openjiuwen_legacy_mcp import operation_store as store, ui_profile_adapter as ui
 from packages.openjiuwen_legacy_mcp.order_evidence import EvidenceRows
-from test_web_transactions import site
+from test_web_transactions import site as site
 
 
 @pytest.mark.parametrize("passes,changed", [(2, False), (3, False), (3, True)])

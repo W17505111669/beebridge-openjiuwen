@@ -11,8 +11,8 @@ from packages.openjiuwen_legacy_mcp.desktop_adapter import DesktopTaskRunner
 from packages.openjiuwen_legacy_mcp.schemas import AuditBundle, DesktopAppProfile
 from packages.swarm_agents import swarmflow_entry as swarm
 from test_desktop_hold import Window
-from test_order_evidence import ERP, ORDER, ROW, Read, books
-from test_web_transactions import site
+from test_order_evidence import ERP, ORDER, ROW, Read, books as books
+from test_web_transactions import site as site
 
 GOOD = dict(status="VERIFIED_READY_FOR_APPROVAL", passed_count=3, total_count=3, outbound_prod_calls=0)
 

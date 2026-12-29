@@ -669,6 +669,7 @@ def _grid_rows(control, pid, bounds, columns, headers, positions, h, editable, *
                      and (not heading or abs(right - _rect(heading[0])[2]) <= 1))
             view.layout.append((line.ControlTypeName, line.Name, left, y, right, end))
         row, titles, providers = [], [], []
+        first_cell_bounds = None
         for cell in _children(line, pid, _MAX_COLS + 1):
             title = cell.ControlTypeName in ("HeaderControl", "HeaderItemControl")
             column = len(titles) - 1 if title else len(row)
@@ -695,10 +696,10 @@ def _grid_rows(control, pid, bounds, columns, headers, positions, h, editable, *
             _require(abs(rect[0] - col[0]) <= 1 and abs(rect[2] - col[2]) <= 1 and rect[1] >= last - 1
                      and left - 1 <= rect[0] and (rect[2] <= right + 1 or (view and col[2] > edge[2]))
                      and abs(y - rect[1]) <= 1 and abs(end - rect[3]) <= 1)
-            if row:
-                _require(abs(top - rect[1]) <= 1 and abs(bottom - rect[3]) <= 1)
+            if first_cell_bounds is None:
+                first_cell_bounds = rect
             else:
-                top, bottom = rect[1], rect[3]
+                _require(abs(first_cell_bounds[1] - rect[1]) <= 1 and abs(first_cell_bounds[3] - rect[3]) <= 1)
             legacy = cell.GetPattern(_LEGACY)
             pattern = cell.GetPattern(_VALUE)
             value = pattern or legacy
@@ -733,7 +734,8 @@ def _grid_rows(control, pid, bounds, columns, headers, positions, h, editable, *
                     writable = False
             records.append((line, titles, providers))
             rows.append(row)
-            last = bottom
+            _require(first_cell_bounds is not None)
+            last = first_cell_bounds[3]
         else:
             _require(not rows and not heading and len(titles) in (w, w + 1))
             heading = line, titles
@@ -1572,7 +1574,7 @@ class _Windows:
                     or node.ProcessId!=self.pid or node.IsOffscreen or node.IsPassword
                     or _input_risk(node.AutomationId)
                     or _sensitive(getattr(node,"HelpText","")) or _dangerous(getattr(node,"HelpText",""))
-                    or any(abs(a-b)>1 for a,b in zip(_rect(node),rect))):
+                    or any(abs(a-b)>1 for a,b in zip(_rect(node),rect, strict=False))):
                 continue
             raw=self._read(hwnd)
             _require(g.GetParent(hwnd)==parent and g.GetWindowRect(hwnd)==rect and self._owned(hwnd),

@@ -126,7 +126,8 @@ class Studio:
         if self.app["kind"]=="desktop":
             if self.stage=="map" and not self.note:
                 proposal=adapters.propose(self.origin,screen,self.steps,self.sample,self.app)
-                if proposal:extra["proposal"]=proposal
+                if proposal:
+                    extra["proposal"]=proposal
             if plan:
                 good=self.stage=="ready" and all(h["verified"] for h in self.history)
                 extra["adapter"]=dict(verified=good and bool(self.history),mode=plan.get("mode","record"),
@@ -166,7 +167,8 @@ class Studio:
                 try:
                     self._source()
                 except Exception as exc:
-                    if self.plan:self._degrade()
+                    if self.plan:
+                        self._degrade()
                     raise ValueError("TARGET_CHANGED") from exc
                 if action=="vision_frame":
                     from packages.openjiuwen_legacy_mcp.desktop_candidates import snapshot
@@ -407,7 +409,8 @@ class Studio:
                     run=pending["run_id"] if path==self.marker else path.stem
                     original=next((json.loads(r["k"])[3] for r in self.journal.rows()
                                    if r["root_run_id"]==run and json.loads(r["k"])[2]=="EXECUTE"),None)
-                    if original!=norm(reference):reference=original or ""
+                    if original!=norm(reference):
+                        reference=original or ""
                     self.history.append(result("UNVERIFIED",reference,{},run_id=run))
 
     def _lookup(self,screen):
@@ -546,7 +549,8 @@ class Studio:
         step["shape"]=rules.shape(self.screen)
         steps=self.steps+[step]
         sample=dict(self.sample)
-        if role=="field":sample[name]=value
+        if role=="field":
+            sample[name]=value
         rules.validate(steps,sample,self.threshold(),self.journal.tool)
         if role=="save":
             if self._private_input():
@@ -592,9 +596,12 @@ class Studio:
                  and 0<=item["index"]<len(self.steps))
             step=self.steps[item["index"]]
             new.append(dict(step,name=item["name"]))
-            if step["role"]=="field":sample[item["name"]]=self.sample[step["name"]]
-            else:need(not sample or re.search(r"row|line|明细|加行|下一步|next",norm(step["label"])),"POLICY")
-        if new:rules.validate(new,sample,self.threshold(),self.journal.tool)
+            if step["role"]=="field":
+                sample[item["name"]]=self.sample[step["name"]]
+            else:
+                need(not sample or re.search(r"row|line|明细|加行|下一步|next",norm(step["label"])),"POLICY")
+        if new:
+            rules.validate(new,sample,self.threshold(),self.journal.tool)
         self._teach()
         if route:
             self._enroll(route["id"],follow=route.get("follow",False))

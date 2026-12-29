@@ -4,7 +4,7 @@ import json
 
 import pytest
 from openpyxl import load_workbook
-from test_check_order_batch import evidence
+from test_check_order_batch import evidence as evidence
 from check_order_batch import examine
 
 

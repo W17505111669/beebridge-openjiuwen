@@ -71,13 +71,20 @@ def test_partial_edit_crash_blocks_repeat(tmp_path, ready):
 @pytest.mark.parametrize("alter", ["target","before","values","token","policy","version","ledger"])
 def test_stale_preview_never_touches_target(ready, alter):
     w, service, request = ready
-    if alter == "target": w.sheet.instance = "two"
-    if alter == "before": w.sheet.values["B"] = "someone"
-    if alter == "values": request["values"]["A"] = "00043"
-    if alter == "token": request["token"] = "bogus"
-    if alter == "version": request["version"] = "old"
-    if alter == "ledger": w.sheet.evidence = [("SAVED", dict(request["values"]))]
-    if alter == "policy": w.sheet.reasons.append("POLICY")
+    if alter == "target":
+        w.sheet.instance = "two"
+    if alter == "before":
+        w.sheet.values["B"] = "someone"
+    if alter == "values":
+        request["values"]["A"] = "00043"
+    if alter == "token":
+        request["token"] = "bogus"
+    if alter == "version":
+        request["version"] = "old"
+    if alter == "ledger":
+        w.sheet.evidence = [("SAVED", dict(request["values"]))]
+    if alter == "policy":
+        w.sheet.reasons.append("POLICY")
     with pytest.raises(Refused):
         service.fill(**request)
     assert not w.writes

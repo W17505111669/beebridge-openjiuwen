@@ -9,9 +9,9 @@ from apps.ops_console.backend.routers import desktop as desktop_router
 from packages.openjiuwen_legacy_mcp.rail import BeeBridgeLegacyMCPRail
 from packages.openjiuwen_legacy_mcp.saga_checkpointer import PolicyEngine
 from erp_form_fixture import routed_page
-from test_compensation_proof import ENTRIES, ERP, FIN, ORDER, books, workflow, wf, swarm, row
-from test_desktop_hold import agent, desktop
-from test_web_transactions import site
+from test_compensation_proof import ENTRIES, ERP, FIN, ORDER, books as books, workflow, wf, swarm, row
+from test_desktop_hold import agent as agent, desktop
+from test_web_transactions import site as site
 
 execute_compiled = wf.Tier1CompiledExecutor.execute
 

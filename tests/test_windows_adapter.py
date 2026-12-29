@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from tests.test_nocode import Case, control, A, B
+from tests.test_nocode import Case, control, A, B as B
 from packages.swarm_agents import nocode_adapter as adapter
 
 
@@ -17,7 +17,8 @@ def test_single_auto_proposal_is_not_a_capability(tmp_path):
     assert not c.s.plan and c.s.stage=="map" and len(p["proof"])==64
     for mutation in [dict(proposal="0"*64),dict(reference=1),dict(columns=[1,0]),dict(confirmed=False)]:
         req=dict(proposal=p["proof"],columns=p["columns"],table=p["table"],reference=0,confirmed=True)
-        with pytest.raises(ValueError): c.cmd("publish",**(req|mutation))
+        with pytest.raises(ValueError):
+            c.cmd("publish",**(req|mutation))
     state=c.cmd("publish",proposal=p["proof"],table="t",reference=0,columns=[0,1],confirmed=True)["state"]
     assert not state["adapter"]["verified"] and state["adapter"]["checks"]==0
     assert c.post(A)[0]["verified"] is True
@@ -55,7 +56,8 @@ def test_no_demo_commit_if_original_scope_incomplete(tmp_path):
     c.s.origin["tables"][0]["complete"]=False
     c.s.driver.fail="partial"
     c.cmd("scan")
-    with pytest.raises(ValueError):c.teach()
+    with pytest.raises(ValueError):
+        c.teach()
     assert "s" not in [k for k,v in c.s.driver.events]
 
 
@@ -65,7 +67,8 @@ def test_failed_recheck_never_replays_cached_verified_results(tmp_path):
     assert c.post(A)[0]["verified"]
     def unavailable():raise RuntimeError("offline")
     c.s.driver.restart=unavailable
-    with pytest.raises(ValueError):c.cmd("recheck")
+    with pytest.raises(ValueError):
+        c.cmd("recheck")
     state=c.s.status()["state"]
     assert state["stage"]=="blocked" and not state["adapter"]["verified"]
     assert all(not r["verified"] for r in state["history"])
@@ -85,7 +88,8 @@ class LineWindow:
         self.starts+=1
         self.data=[""]*5
         if self.bad=="late" and self.saved:
-            if hasattr(self,"read_once"):self.rows.pop()
+            if hasattr(self,"read_once"):
+                self.rows.pop()
             self.read_once=True
 
     def close(self):self.data=[]
@@ -96,7 +100,8 @@ class LineWindow:
             row=(i+1)//2
             label="Reference" if not i else "Item" if i%2 else "Quantity"
             field=control(str(i),label if not i else f"Grid [{row}] {label}",value=v)
-            if i:field["cell"]=dict(row=row,column=1 if i%2 else 2,header=label)
+            if i:
+                field["cell"]=dict(row=row,column=1 if i%2 else 2,header=label)
             controls.append(field)
         controls.append(control("commit","Save","button"))
         return dict(title="Form",controls=controls,tables=[dict(id="grid",label="History",complete=True,
@@ -109,13 +114,20 @@ class LineWindow:
         self.saved+=1
         ref,a,b,c,d=self.data
         more=[[ref,a,b,"original"],[ref,c,d,"original"]]
-        if self.bad=="wrong":more[1][1]="Other"
-        if self.bad=="lost":more.pop()
-        if self.bad=="repeat":more[1]=more[0].copy()
-        if self.bad=="order":more.reverse()
-        if self.bad=="another":more[1][0]="OTHER"
-        if self.bad=="extra":more.append(more[0])
-        if self.bad=="changed":self.rows[0][-1]="changed"
+        if self.bad=="wrong":
+            more[1][1]="Other"
+        if self.bad=="lost":
+            more.pop()
+        if self.bad=="repeat":
+            more[1]=more[0].copy()
+        if self.bad=="order":
+            more.reverse()
+        if self.bad=="another":
+            more[1][0]="OTHER"
+        if self.bad=="extra":
+            more.append(more[0])
+        if self.bad=="changed":
+            self.rows[0][-1]="changed"
         self.rows.extend(more)
 
 
@@ -131,7 +143,7 @@ def lines(tmp_path):
     with pytest.raises(ValueError):
         c.cmd("record",id="1",name="First",value="Orange",role="field",confirmed=True)
     assert not c.s.driver.saved and c.s.driver.data==[""]*5
-    for i,(name,value) in enumerate(zip(LineWindow.fields,LineWindow.demo)):
+    for i,(name,value) in enumerate(zip(LineWindow.fields,LineWindow.demo, strict=False)):
         c.cmd("record",id=str(i),name=name,value=value,role="field",confirmed=True,**({"blank":True} if i else {}))
     state=c.cmd("record",id="commit",name="",value="",role="save",confirmed=True)["state"]
     p=state["proposal"]
@@ -142,8 +154,8 @@ def lines(tmp_path):
     return c
 
 
-one=dict(zip(LineWindow.fields,["A-1","Screw","3","Board","5"]))
-two=dict(zip(LineWindow.fields,["B-1","Paint","1","Lamp","3"]))
+one=dict(zip(LineWindow.fields,["A-1","Screw","3","Board","5"], strict=False))
+two=dict(zip(LineWindow.fields,["B-1","Paint","1","Lamp","3"], strict=False))
 
 
 def test_multiple_rows_are_one_document(tmp_path):
@@ -171,5 +183,6 @@ def test_multi_line_failures_freeze_without_retry(tmp_path,bad):
     assert not r["verified"] and r["status"]=="UNVERIFIED"
     assert c.target.saved==2
     assert c.cmd("recheck")["state"]["stage"]=="blocked"
-    with pytest.raises(ValueError):c.preview(two)
+    with pytest.raises(ValueError):
+        c.preview(two)
     assert c.target.saved==2

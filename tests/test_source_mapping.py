@@ -3,8 +3,8 @@ from copy import deepcopy
 from io import BytesIO
 import pytest
 from openpyxl import Workbook,load_workbook
-from test_order_batch import pilot
-from test_plans_api import office,save,publish
+from test_order_batch import pilot as pilot
+from test_plans_api import office as office,save,publish
 from apps.ops_console.backend import api
 from packages.openjiuwen_legacy_mcp.transfer_lab import KEYS
 from packages.swarm_agents import plan_rules
@@ -13,7 +13,7 @@ BASE="/api/transfers"
 
 
 def shipment(i=1):
-    return dict(zip(KEYS,[f"DO-{i:04d}","星洲实验室","苏州","东海物流",f"{i:010d}"]))
+    return dict(zip(KEYS,[f"DO-{i:04d}","星洲实验室","苏州","东海物流",f"{i:010d}"], strict=False))
 
 
 class Desk:
@@ -34,7 +34,8 @@ class Desk:
         return deepcopy(self.data)
 
     def observe(self):
-        if self.unreadable:raise ValueError
+        if self.unreadable:
+            raise ValueError
         return deepcopy(self.view)
 
     def edit(self,key,value,expected):
@@ -100,8 +101,10 @@ def excel(desk,rows,hidden=False,include=False,extra=False):
     sheet.title="发运"
     labels=plan_rules._template("shipping").input_mapping
     sheet.append([labels[k] for k in reversed(KEYS)])
-    for values in rows:sheet.append([values[k] for k in reversed(KEYS)])
-    if hidden:sheet.row_dimensions[2].hidden=True
+    for values in rows:
+        sheet.append([values[k] for k in reversed(KEYS)])
+    if hidden:
+        sheet.row_dimensions[2].hidden=True
     if extra:
         sheet["F1"]="金额"
         sheet["F2"]="=40000+20000"
@@ -173,12 +176,18 @@ def test_ten_rows_each_authorized_read_back_once(lab,source):
 @pytest.mark.parametrize("change",["source","instance","version","ticket","profile","policy","plan"])
 def test_preview_drift_refused_before_first_input(lab,change,monkeypatch):
     p=preview(lab)
-    if change=="source":lab.data["rows"][0]["city"]="宁波"
-    if change=="instance":lab.data["instance"]="new"
-    if change=="version":lab.data["revision"]="2"
-    if change=="ticket":lab.view["ticket"]="7"*32
-    if change=="profile":lab.version="new"
-    if change=="policy":monkeypatch.setenv("HIGH_AMOUNT_THRESHOLD","98765")
+    if change=="source":
+        lab.data["rows"][0]["city"]="宁波"
+    if change=="instance":
+        lab.data["instance"]="new"
+    if change=="version":
+        lab.data["revision"]="2"
+    if change=="ticket":
+        lab.view["ticket"]="7"*32
+    if change=="profile":
+        lab.version="new"
+    if change=="policy":
+        monkeypatch.setenv("HIGH_AMOUNT_THRESHOLD","98765")
     if change=="plan":
         record=lab.client.get("/api/plans").json()["items"][0]
         flow=record["versions"][0]["flow"]
@@ -190,7 +199,8 @@ def test_preview_drift_refused_before_first_input(lab,change,monkeypatch):
 @pytest.mark.parametrize("event",["shipment_no","ship_open","carrier","ship_apply","ship_save"])
 def test_source_switch_during_each_boundary_never_resends(lab,event):
     def change(op):
-        if op==event:lab.data["revision"]="2"
+        if op==event:
+            lab.data["revision"]="2"
     lab.hook=change
     b=finish(lab,preview(lab,all_rows=True))
     assert b["state"]=="FROZEN"
@@ -204,12 +214,18 @@ def test_source_switch_during_each_boundary_never_resends(lab,event):
 @pytest.mark.parametrize("fault",["lost","wrong","partial","duplicate","missing","ticket"])
 def test_receipt_insufficient_only_independent_exact_readback_can_resolve(lab,fault):
     def interrupt(op):
-        if op!="ship_save":return
-        if fault=="wrong":lab.view["history"][0]["values"]["recipient"]="其他客户"
-        if fault=="partial":lab.view["history"][0]["values"].pop("carrier")
-        if fault=="duplicate":lab.view["history"]*=2
-        if fault=="missing":lab.view["history"].clear()
-        if fault=="ticket":lab.view["history"][0]["ticket"]="e"*32
+        if op!="ship_save":
+            return
+        if fault=="wrong":
+            lab.view["history"][0]["values"]["recipient"]="其他客户"
+        if fault=="partial":
+            lab.view["history"][0]["values"].pop("carrier")
+        if fault=="duplicate":
+            lab.view["history"]*=2
+        if fault=="missing":
+            lab.view["history"].clear()
+        if fault=="ticket":
+            lab.view["history"][0]["ticket"]="e"*32
         lab.unreadable=True
         raise TimeoutError
     lab.hook=interrupt
@@ -322,13 +338,17 @@ def test_saving_checkpoint_does_not_establish_dispatch(lab,monkeypatch,fault):
         save(service,b)
         if not fired and b["rows"][0].get("save_attempted"):
             fired.append(True)
-            if fault=="switch":lab.data["revision"]="new"
-            if fault=="fail":raise OSError
-            if fault=="manual":lab.click("ship_save",lab.observe())
+            if fault=="switch":
+                lab.data["revision"]="new"
+            if fault=="fail":
+                raise OSError
+            if fault=="manual":
+                lab.click("ship_save",lab.observe())
     monkeypatch.setattr(Transfer,"save",hook)
     b=finish(lab,preview(lab))
     assert fired and b["state"]=="FROZEN" and lab.clicks.count("ship_save")==int(fault=="manual")
-    if fault!="manual":lab.click("ship_save",lab.observe())
+    if fault!="manual":
+        lab.click("ship_save",lab.observe())
     reply=lab.client.post(BASE+"/"+b["batch_id"]+"/reconcile",json={})
     assert reply.json()["state"]=="FROZEN" and reply.json()["rows"][0]["status"]!="VERIFIED"
     assert lab.clicks.count("ship_save")==1
@@ -347,7 +367,8 @@ def test_recovery_after_seal_and_before_batch_replacement_is_read_only(lab,monke
     monkeypatch.setattr(Transfer,"save",fail_once)
     b=finish(lab,preview(lab,mode=mode))
     assert b["state"]=="FROZEN" and failed
-    if mode=="fill":lab.click("ship_save",lab.observe())
+    if mode=="fill":
+        lab.click("ship_save",lab.observe())
     done=lab.client.post(BASE+"/"+b["batch_id"]+"/reconcile",json={}).json()
     assert done["state"]=="FINISHED" and done["rows"][0]["status"]=="VERIFIED"
     assert len(lab.view["history"])==lab.clicks.count("ship_save")==1

@@ -67,7 +67,7 @@ def parent_risk_values():
         return None
     leaf = chain[-1]
     leaf.check()
-    for owner, child in zip(chain,chain[1:]):
+    for owner, child in zip(chain,chain[1:], strict=False):
         parent = desktop_outcome._window(owner.hwnd,owner.backend)
         if (not parent or parent.enabled or parent.pid!=leaf.pid or parent.title!=owner.title
                 or child.backend.owner_handle(child.hwnd)!=owner.hwnd):
@@ -99,7 +99,7 @@ def registered_root(backend, pid, title, declaration):
             or getattr(chain[0].backend, "window_binding", "") != declaration.window_binding):
         _block("无法核实子窗口对应的原应用。")
     leaf.check()
-    for owner, child in zip(chain, chain[1:]):
+    for owner, child in zip(chain, chain[1:], strict=False):
         # The registered pattern covers the whole workflow, including its child.
         # Resolve the already-bound owner by its exact title within that scope.
         matches = [item for item in owner.backend.matching_windows(owner.pattern)

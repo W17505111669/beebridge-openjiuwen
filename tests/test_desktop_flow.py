@@ -20,10 +20,12 @@ def test_route_requires_verified_transition_and_owner():
     response={"status":"WINDOW_OPENED","next_window":"订单 B"}
     child=Step(goal="填写",target="child")
     desk.owner_handle=lambda hwnd:1234
-    with pytest.raises(WindowRefused):route.advance(child,response)
+    with pytest.raises(WindowRefused):
+        route.advance(child,response)
     desk.owner_handle=lambda hwnd:10
     assert route.advance(child,response).hwnd==20
-    with pytest.raises(WindowRefused):route.advance(Step(goal="保存",target="parent"),{"status":"FAILED"})
+    with pytest.raises(WindowRefused):
+        route.advance(Step(goal="保存",target="parent"),{"status":"FAILED"})
     assert route.advance(Step(goal="保存",target="parent"),{"status":"BACKFILLED","next_window":"订单 A"}).hwnd==10
 
 

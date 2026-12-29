@@ -6,10 +6,11 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from order_isolation import environment, product_hashes, stage_product
+
 MANUAL = Path(__file__).resolve().parent
 ROOT = MANUAL.parents[1]
-sys.path.insert(0, str(MANUAL))
-from order_isolation import environment, product_hashes, stage_product
 
 EXERCISES = {
     "binding": ("Practice", ("DispatchDesk.cs",)),

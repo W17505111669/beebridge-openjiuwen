@@ -117,25 +117,37 @@ def test_legacy_register_review_checks_each_identity_and_both_values(desk,defect
     first=desk.cells[0]
     first.patterns[native._VALUE].Value=first.patterns[native._LEGACY].Value="Copper"
     desk.rows[0].patterns[native._LEGACY].Value="Copper;(null)"
-    if defect=="missing":first.next=None
-    if defect=="name":first.Name="Quantity Row 0"
-    if defect=="ambiguous":desk.headers[0].Name="Quantity"
-    if defect=="aggregate":desk.rows[0].patterns[native._LEGACY].Value="Bogus;(null)"
-    if defect=="ownership":first.ProcessId=102
-    if defect=="offscreen":first.IsOffscreen=True
-    if defect=="wrong_role":first.patterns[native._LEGACY].Role=28
-    if defect=="wrong_value":first.patterns[native._VALUE].Value="Iron"
-    if defect=="scroll":desk.rows[-1].next=Node("ScrollBarControl","",(480,130,498,240))
-    if defect=="missing_marker":desk.rows[0].next=None
+    if defect=="missing":
+        first.next=None
+    if defect=="name":
+        first.Name="Quantity Row 0"
+    if defect=="ambiguous":
+        desk.headers[0].Name="Quantity"
+    if defect=="aggregate":
+        desk.rows[0].patterns[native._LEGACY].Value="Bogus;(null)"
+    if defect=="ownership":
+        first.ProcessId=102
+    if defect=="offscreen":
+        first.IsOffscreen=True
+    if defect=="wrong_role":
+        first.patterns[native._LEGACY].Role=28
+    if defect=="wrong_value":
+        first.patterns[native._VALUE].Value="Iron"
+    if defect=="scroll":
+        desk.rows[-1].next=Node("ScrollBarControl","",(480,130,498,240))
+    if defect=="missing_marker":
+        desk.rows[0].next=None
     if defect in ("rounding","overlap"):
         for node in [desk.rows[-1],*desk.rows[-1].children]:
             node.BoundingRectangle.top-=1 if defect=="rounding" else 2
     skipped=[]
-    with pytest.raises(ValueError):native._grid(table,101,native._rect(table))
+    with pytest.raises(ValueError):
+        native._grid(table,101,native._rect(table))
     def read():
         return native._grid(table,101,native._rect(table),excluded=skipped,review_only=True)
     if defect and defect!="rounding":
-        with pytest.raises(ValueError):read()
+        with pytest.raises(ValueError):
+            read()
     else:
         assert read()==(["Item","Quantity"],[["Copper","(null)"]],True)
         assert skipped and not desk.clicks

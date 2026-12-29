@@ -45,7 +45,8 @@ def test_review_http_body_has_no_client_evidence_or_target():
     base=dict(action_id="e"*32,decision="check")
     assert DesktopReviewRequest(**base).token is None
     for change in (dict(decision="unlock"),dict(action_id="../"),dict(token="1"),dict(rows=[]),dict(pid=4)):
-        with pytest.raises(ValueError):DesktopReviewRequest(**{**base,**change})
+        with pytest.raises(ValueError):
+            DesktopReviewRequest(**{**base,**change})
 
 
 def test_bound_multiline_gets_real_edit_notification_and_normalized_crlf(monkeypatch):
@@ -85,6 +86,8 @@ def test_bound_edit_can_validate_in_an_inactive_window_without_global_input(monk
         sys.modules["win32process"].GetWindowThreadProcessId=lambda hwnd:container((11,122))
         return True
     edit.SetFocus=replaced
-    with pytest.raises(desktop.desktop_target.WindowRefused):Win32DesktopBackend.focus_editor(backend,20,32)
+    with pytest.raises(desktop.desktop_target.WindowRefused):
+        Win32DesktopBackend.focus_editor(backend,20,32)
     edit.NativeWindowHandle=244
-    with pytest.raises(desktop.desktop_target.WindowRefused):Win32DesktopBackend.focus_editor(backend,20,32)
+    with pytest.raises(desktop.desktop_target.WindowRefused):
+        Win32DesktopBackend.focus_editor(backend,20,32)

@@ -189,7 +189,7 @@ class Grid:
     def prepare(self, native, params, *, draft=False):
         self.native = native
         self.before = native.headers()
-        target = dict(zip(_HEADERS, self.before))
+        target = dict(zip(_HEADERS, self.before, strict=False))
         for key, value in params.items():
             name = normalized(key)
             cell = _CELL.fullmatch(name)
@@ -208,7 +208,7 @@ class Grid:
             return
         with _lock:
             previous = _confirmed.get(native.key)
-        changed = any(old and old != new for old, new in zip(self.before, self.target))
+        changed = any(old and old != new for old, new in zip(self.before, self.target, strict=False))
         saved = re.fullmatch(r"已保存\s*#\d+\s*[·•]\s*(.+?)\s*[·•]\s*\d+\s*行盘点明细", native.status)
         receipt_mismatch = native.status.startswith("已保存") and (
             not saved or saved[1] != self.target[0] or not all(self.before)

@@ -8,7 +8,7 @@ import pytest
 from packages.openjiuwen_legacy_mcp import desktop_adapter as adapter, desktop_form, desktop_fields
 from packages.openjiuwen_legacy_mcp.desktop_adapter import DesktopControlNode as Node
 from packages.openjiuwen_legacy_mcp.desktop_target import WindowRefused
-from test_desktop_hold import agent
+from test_desktop_hold import agent as agent
 
 
 BUILD = "efbd5889f1c39933a5031a831a353f7ba8058ec64d01aab383a14035b0af40ff"

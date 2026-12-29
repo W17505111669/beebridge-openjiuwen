@@ -137,7 +137,7 @@ def test_denied_frame_reaches_assist_without_pixels_or_new_launch(surface):
 
 @pytest.mark.asyncio
 async def test_attached_discovery_preserves_known_code_and_redacts_error(monkeypatch):
-    from apps.ops_console.backend import api  # Initialize the router registry in application order.
+    from apps.ops_console.backend import api as api  # Initialize the router registry in application order.
     from apps.ops_console.backend.routers import desktop
     calls = []
     class Bound:
@@ -160,7 +160,7 @@ async def test_attached_discovery_preserves_known_code_and_redacts_error(monkeyp
 
 @pytest.mark.asyncio
 async def test_unknown_lookup_does_not_prove_a_missing_window(monkeypatch):
-    from apps.ops_console.backend import api  # Initialize the router registry in application order.
+    from apps.ops_console.backend import api as api  # Initialize the router registry in application order.
     from apps.ops_console.backend.routers import desktop
     def failed(*args, **kwargs):
         raise KeyError(PRIVATE)
@@ -175,7 +175,7 @@ async def test_unknown_lookup_does_not_prove_a_missing_window(monkeypatch):
 @pytest.mark.parametrize("enhancement_requested", [True, False])
 @pytest.mark.parametrize("drift", [True, False])
 async def test_b_discovery_stops_before_enhancement_when_requested_frame_fails(monkeypatch, enhancement_requested, drift):
-    from apps.ops_console.backend import api
+    from apps.ops_console.backend import api as api
     from apps.ops_console.backend.routers import desktop
     calls = []
     class Bound:
@@ -359,7 +359,7 @@ def test_native_frame_refuses_same_handle_rebound_to_other_pid():
 @pytest.mark.parametrize("profile_id,derived,lab", [("invalid?name", "valid", False), ("", "bad?derived", False),
                                                     ("", "valid", True)])
 async def test_discovery_validates_names_and_lab_only_observes_structure(monkeypatch, tmp_path, profile_id, derived, lab):
-    from apps.ops_console.backend import api
+    from apps.ops_console.backend import api as api
     from apps.ops_console.backend.routers import desktop
     calls = []
     profile = SimpleNamespace(profile_id=derived, menu_commands={}, model_dump=lambda: {},
@@ -438,7 +438,7 @@ def test_child_provider_timeout_reaches_native_observer(monkeypatch, role, klass
 
 @pytest.mark.asyncio
 async def test_lab_refuses_legacy_snapshot_before_pixels(monkeypatch):
-    from apps.ops_console.backend import api
+    from apps.ops_console.backend import api as api
     from apps.ops_console.backend.routers import desktop
     monkeypatch.setenv("BEEBRIDGE_WINDOWS_VISION", "1")
     monkeypatch.setattr(desktop, "capture_desktop_window_preview", lambda *a, **kw: pytest.fail("raw preview"))

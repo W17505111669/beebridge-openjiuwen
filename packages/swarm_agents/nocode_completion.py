@@ -62,7 +62,8 @@ def inspect_form(screen,steps,values,*,origin=None):
     complete=bool(register) and all(t.get("complete") is True and t.get("headers") for t in register)
     failed=[]
     def require(condition,code):
-        if not condition:failed.append(code)
+        if not condition:
+            failed.append(code)
     require(bool(fields),"NO_INPUT")
     require(not missing and not screen.get("omitted"),"MISSING_FIELDS")
     require(not mismatches and len(mapped)==len(fields),"MISMATCH")

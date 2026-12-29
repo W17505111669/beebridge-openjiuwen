@@ -139,7 +139,7 @@ def _steps(template):
 
 
 def _edges(nodes):
-    edges = [Edge(source=a.id, dest=b.id, when="next") for a, b in zip(nodes, nodes[1:])]
+    edges = [Edge(source=a.id, dest=b.id, when="next") for a, b in zip(nodes, nodes[1:], strict=False)]
     for op, conditions in (("LOOKUP", ("exists", "conflict")), ("GATE", ("denied", "pending"))):
         for node in nodes:
             if node.op == op:
@@ -176,7 +176,7 @@ def valid_path(nodes: list[str]) -> bool:
     stages = nodes[2:-2]
     if len(stages) > 12 or stages[-1:] == ["WAIT"]:
         return False
-    if any(a == b == "WAIT" for a, b in zip(stages, stages[1:])):
+    if any(a == b == "WAIT" for a, b in zip(stages, stages[1:], strict=False)):
         return False
     actions = [op for op in stages if op != "WAIT"]
     return actions in (["SAVE"], ["OPEN", "APPLY", "SAVE"], ["NEXT", "NEXT", "SAVE"])

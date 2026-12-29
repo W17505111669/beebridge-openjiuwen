@@ -86,7 +86,8 @@ def describe(data, worksheet="", header_row=1):
         page=book[worksheet or names[0]]
         values=next(page.iter_rows(min_row=header_row,max_row=header_row,
                                   max_col=order_sheet.MAX_COLUMNS+1),())
-        labels=[]; problem=""
+        labels=[]
+        problem=""
         if len(values)>order_sheet.MAX_COLUMNS and values[-1].value is not None:
             raise SheetLimit("工作表最多 50 列。")
         try:

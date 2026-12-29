@@ -10,13 +10,14 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-os.environ["BEEBRIDGE_LOCAL_ONLY"] = "true"
-os.environ["HF_HUB_OFFLINE"] = "1"
-_test_home = tempfile.TemporaryDirectory(prefix="beebridge-checks-")
-os.environ["JIUWENSWARM_DATA_DIR"] = _test_home.name
-atexit.register(logging.shutdown)
+if __name__ == "__main__":
+    ROOT = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(ROOT))
+    os.environ["BEEBRIDGE_LOCAL_ONLY"] = "true"
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    _test_home = tempfile.TemporaryDirectory(prefix="beebridge-checks-")
+    os.environ["JIUWENSWARM_DATA_DIR"] = _test_home.name
+    atexit.register(logging.shutdown)
 
 from packages.openjiuwen_legacy_mcp import desktop_flow as flow, desktop_form, desktop_money, desktop_dependencies
 from packages.openjiuwen_legacy_mcp.desktop_adapter import DesktopControlNode as Node

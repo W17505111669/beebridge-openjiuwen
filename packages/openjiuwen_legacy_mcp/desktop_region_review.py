@@ -13,7 +13,7 @@ from time import monotonic
 import httpx
 from PIL import Image, ImageDraw, ImageFont
 
-from . import desktop_models, desktop_target
+from . import desktop_models
 from .desktop_region_map import pixels
 from .desktop_scan_archive import png_data
 
@@ -221,7 +221,7 @@ def review_regions(scan,be,hwnd,rect,png,*,allow_probe):
         scan.metadata["summary"]+=f" CUA 局部放大已核实 {len(cut)}/{len(tasks)}。"
         if len(cut)!=len(tasks):
             scan.metadata["summary"]+=" 未核实项采用本地裁图。"
-        for row,receipt in zip(tasks,receipts):
+        for row,receipt in zip(tasks,receipts, strict=False):
             row["zoom_source"]=receipt.get("source","local") if receipt["status"]=="verified" else "local"
         picture,crops=tiles(png,tasks,cut)
         scan.records["crops"]=crops

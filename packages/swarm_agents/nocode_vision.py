@@ -19,7 +19,8 @@ def local_model(name, image, controls):
     # No configurable network address, proxy inheritance, secrets or tool calls.
     spec=[]
     for i,c in enumerate(controls):
-        if not c["enabled"] or risk(c["label"]):continue
+        if not c["enabled"] or risk(c["label"]):
+            continue
         item=dict(index=i,kind=c["kind"])
         if c.get("box"):
             x,y,w,h=c["box"]
@@ -136,14 +137,19 @@ def observe(driver,screen,mode):
             suggestions=[]
             for c in controls:
                 hits=[b for b in boxes if norm(b["text"])==norm(c["label"])]
-                if len(hits)!=1 or not c["enabled"] or risk(c["label"]):continue
+                if len(hits)!=1 or not c["enabled"] or risk(c["label"]):
+                    continue
                 role="field"
                 if c["kind"]=="button":
-                    if button(c["label"],"open") and not button(c["label"],"save"):role="open"
-                    elif button(c["label"],"save") and not button(c["label"],"open"):role="save"
-                    else:continue
+                    if button(c["label"],"open") and not button(c["label"],"save"):
+                        role="open"
+                    elif button(c["label"],"save") and not button(c["label"],"open"):
+                        role="save"
+                    else:
+                        continue
                 suggestions.append(dict(id=c["id"],role=role,label=c["label"]))
-            if not boxes:return missing
+            if not boxes:
+                return missing
     except Exception as exc:
         logging.getLogger(__name__).warning("Local vision unavailable (%s)", type(exc).__name__)
         need(driver.scan()==screen,"TARGET_CHANGED")

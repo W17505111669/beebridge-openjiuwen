@@ -238,7 +238,7 @@ class VoidRecovery:
                     and refs.get("actions") == self.actions
                     and previous.get("original_run_id") == proof["original_run_id"]
                     and len(previous.get("targets", [])) == len(proof["targets"])
-                    and all(old.get(k) == current[k] for old, current in zip(previous["targets"], proof["targets"])
+                    and all(old.get(k) == current[k] for old, current in zip(previous["targets"], proof["targets"], strict=False)
                             for k in ("target", "source", "rowid", "status"))):
                 return bundle
         return None

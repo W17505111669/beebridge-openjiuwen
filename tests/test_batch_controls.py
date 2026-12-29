@@ -7,10 +7,12 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-_temp=tempfile.TemporaryDirectory(prefix='bb-queue-')
-atexit.register(logging.shutdown)
-os.environ.update(BEEBRIDGE_LOCAL_ONLY='true',HF_HUB_OFFLINE='1',JIUWENSWARM_DATA_DIR=_temp.name)
+if __name__ == "__main__":
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+    _temp=tempfile.TemporaryDirectory(prefix='bb-queue-')
+    atexit.register(logging.shutdown)
+    os.environ.update(BEEBRIDGE_LOCAL_ONLY='true',HF_HUB_OFFLINE='1',JIUWENSWARM_DATA_DIR=_temp.name)
+
 from packages.swarm_agents import order_batch as batch
 from packages.openjiuwen_legacy_mcp import operation_store as store
 

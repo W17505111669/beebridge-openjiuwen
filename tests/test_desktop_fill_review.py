@@ -1,6 +1,5 @@
 """End-to-end contracts of a generic, visible desktop fill. No live mouse input."""
 from dataclasses import replace
-import json
 import time
 from types import SimpleNamespace as NS
 
@@ -165,7 +164,8 @@ def test_no_unsafe_closure(trial,problem):
     }[problem]
     result=s.call()
     assert not result.get("token") and result["status"] in {"MISMATCH","UNAVAILABLE","DRAFT"}
-    with pytest.raises(review.Refused):s.call("saved","0"*64)
+    with pytest.raises(review.Refused):
+        s.call("saved","0"*64)
     assert ops.inspect_operation(s.db,K)["state"]=="AWAITING_SAVE"
 
 
@@ -174,9 +174,12 @@ def test_tokens_are_bound_to_one_fresh_observation(trial,monkeypatch,change):
     s=trial
     s.view.current=snap((OLD,FIRST),FIRST,False)
     check=s.call()
-    if change=="expired":monkeypatch.setattr(review.time,"monotonic",lambda:10**15)
-    if change=="stale":s.call()
-    if change=="changed-after-check":s.view.current=snap((OLD,SECOND),SECOND,False)
+    if change=="expired":
+        monkeypatch.setattr(review.time,"monotonic",lambda:10**15)
+    if change=="stale":
+        s.call()
+    if change=="changed-after-check":
+        s.view.current=snap((OLD,SECOND),SECOND,False)
     with pytest.raises(review.Refused):
         s.call("unsaved" if change=="wrong-choice" else "saved",check["token"],
                "1"*32 if change=="wrong-action" else s.action)
@@ -189,11 +192,14 @@ def test_pending_verified_fill_allows_an_unrelated_blank_form_but_not_resubmissi
     other=review.prepare(snap((OLD,BLANK)),SECOND,[101,102,103])
     desktop_session.bind(s.db,new,TARGET,"new",candidate=other)
     for changed in (dict(other,layout="elsewhere"),dict(other,ids=[11,22,33]),dict(other,prior=[])):
-        with pytest.raises(WindowRefused):desktop_session.bind(s.db,new,TARGET,"new",candidate=changed)
+        with pytest.raises(WindowRefused):
+            desktop_session.bind(s.db,new,TARGET,"new",candidate=changed)
     for candidate in (None,review.prepare(snap((OLD,BLANK)),FIRST,[101,102,103])):
-        with pytest.raises(WindowRefused):desktop_session.bind(s.db,new,TARGET,"new",candidate=candidate)
+        with pytest.raises(WindowRefused):
+            desktop_session.bind(s.db,new,TARGET,"new",candidate=candidate)
     assert ops.reserve(s.db,K,"request-digest")=="HOLD"
-    with pytest.raises(review.Refused):review.prepare(snap((OLD,FIRST,BLANK)),FIRST,[101,102,103])
+    with pytest.raises(review.Refused):
+        review.prepare(snap((OLD,FIRST,BLANK)),FIRST,[101,102,103])
 
 
 @pytest.mark.parametrize("saved",[True,False])
@@ -222,7 +228,10 @@ def test_legacy_or_uncertain_action_cannot_be_converted_by_client(tmp_path):
     run.current.authorize("unsafe",time.time()+90)
     WriteGate(run.current,lambda:None)()
     run.finish({"status":"UNVERIFIED","run_id":"legacy"})
-    with pytest.raises(review.Refused):review.register(db,ledger,run.action_id,{})
-    with pytest.raises(review.Refused):review.resolve(db,ledger,run.action_id,"check",None,lambda *_:None)
-    with pytest.raises(WindowRefused):desktop_session.bind(db,(*K[:3],"new"),TARGET,"run",
+    with pytest.raises(review.Refused):
+        review.register(db,ledger,run.action_id,{})
+    with pytest.raises(review.Refused):
+        review.resolve(db,ledger,run.action_id,"check",None,lambda *_:None)
+    with pytest.raises(WindowRefused):
+        desktop_session.bind(db,(*K[:3],"new"),TARGET,"run",
                       candidate=review.prepare(snap(),FIRST,[101,102,103]))

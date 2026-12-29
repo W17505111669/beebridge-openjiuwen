@@ -72,7 +72,7 @@ class Driver:
         elif action == "ship_apply":
             self.move(returned())
         else:
-            self.edit(dict(zip(KEYS[:3] + KEYS[4:6], FIELDS))[action])
+            self.edit(dict(zip(KEYS[:3] + KEYS[4:6], FIELDS, strict=False))[action])
 
 
 @pytest.fixture

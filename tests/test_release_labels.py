@@ -1,4 +1,5 @@
-import json, tomllib
+import json
+import tomllib
 from pathlib import Path
 from apps.ops_console.backend.api import app
 from packages.openjiuwen_legacy_mcp.version import VERSION

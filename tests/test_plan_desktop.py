@@ -6,9 +6,9 @@ from apps.ops_console.backend.routers import desktop, plan_desktop
 from packages.openjiuwen_legacy_mcp import desktop_flow, desktop_target
 from packages.openjiuwen_legacy_mcp.schemas import DesktopAppProfile, DesktopControlSpec
 from packages.twin_sandbox.profiles import register_desktop_profile
-from test_plans_api import BASE, save, publish, run, office
-from test_order_batch import pilot
-from test_desktop_hold import agent
+from test_plans_api import BASE, save, publish, run, office as office
+from test_order_batch import pilot as pilot
+from test_desktop_hold import agent as agent
 
 
 @pytest.mark.parametrize("mutation", ["ok","wrong_action","unreviewed","amount","status"])
@@ -36,8 +36,10 @@ def test_reviewed_pickup_change_bound_to_first_compiled_step(agent,mutation,monk
     doc.edit(nodes[1],"客户自提")
     nodes[1].text="客户自提"
     nodes[2].text="正在编辑，修改尚未保存"
-    if mutation=="status": nodes[2].text="已提交"
-    if mutation=="amount": nodes[6].text="90000"
+    if mutation=="status":
+        nodes[2].text="已提交"
+    if mutation=="amount":
+        nodes[6].text="90000"
     assert doc.matches(nodes) is (mutation=="ok")
 
 
@@ -117,8 +119,10 @@ def test_observe_first_then_revalidate_and_stop(office,monkeypatch,failure):
         state.child=True
         n=len(seq)
         stat=["WINDOW_OPENED","BACKFILLED","COMPLETED"][n-1]
-        if failure=="pending":stat="PENDING_APPROVAL"
-        if failure=="unverified":stat="UNVERIFIED"
+        if failure=="pending":
+            stat="PENDING_APPROVAL"
+        if failure=="unverified":
+            stat="UNVERIFIED"
         return dict(status=stat,message="observed",business_id="0001",action_id="action"+str(n),
                     audit_status="SEALED",audit_sha256="synthetic-evidence",
                     run_id="run"+str(n),root_run_id="run1",next_window="Dock" if n==1 else "Desk",
@@ -133,7 +137,8 @@ def test_observe_first_then_revalidate_and_stop(office,monkeypatch,failure):
     p=res.json()
     assert p["allowed"] and p["report"]["status"]=="DRY_RUN" and not seq
     assert p["steps"][1]["params"]["运单号"]=="000001"
-    if failure=="drift":state.stamp="replaced"
+    if failure=="drift":
+        state.stamp="replaced"
     response=run(office,record,p["token"])
     if failure=="drift":
         assert response.status_code==409 and not seq

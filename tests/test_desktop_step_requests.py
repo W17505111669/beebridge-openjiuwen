@@ -9,8 +9,8 @@ from packages.openjiuwen_legacy_mcp import desktop_auto_agent as desktop
 from packages.openjiuwen_legacy_mcp import desktop_transition as transfer
 from packages.openjiuwen_legacy_mcp.desktop_adapter import DesktopControlNode as Node
 from packages.openjiuwen_legacy_mcp.desktop_outcome import Window, Observation
-from test_desktop_hold import agent
-from test_web_transactions import site
+from test_desktop_hold import agent as agent
+from test_web_transactions import site as site
 
 
 @pytest.fixture

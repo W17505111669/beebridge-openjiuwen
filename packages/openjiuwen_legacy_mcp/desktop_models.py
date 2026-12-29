@@ -21,7 +21,8 @@ _probes = {}
 
 
 def probe_state(target, config, result=None):
-    import hashlib, time
+    import hashlib
+    import time
     if not config:
         return "unconfigured"
     url, model, key = config

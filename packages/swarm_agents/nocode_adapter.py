@@ -34,8 +34,10 @@ def _rank(field):
     key=norm(field["label"]+" "+field["name"])
     if re.search(r"\b(?:reference|key|ref|sku|code|number|identifier|isbn|id|no)\b|编号|序号|单号|编码|条码",key):
         return 3
-    if re.search(r"mail|邮箱|电话|手机号|تلفن|\b(?:phone|telephone|mobile)\b",key):return 2
-    if re.search("name|title|名称|姓名|书名",key):return 1
+    if re.search(r"mail|邮箱|电话|手机号|تلفن|\b(?:phone|telephone|mobile)\b",key):
+        return 2
+    if re.search("name|title|名称|姓名|书名",key):
+        return 1
     return 0
 
 
@@ -124,7 +126,8 @@ def propose(origin,observed,steps,sample,app):
         try:
             first=rules.get_table(origin,t["id"])
             second=rules.get_table(observed,t["id"])
-            if rules.counts(first)==rules.counts(second):continue
+            if rules.counts(first)==rules.counts(second):
+                continue
             need(side_tables(origin,t["id"])==side_tables(observed,t["id"]),"MISMATCH")
             desc=_layout(first,second,steps,sample,app)
             build(first,second,steps,sample,app,desc)

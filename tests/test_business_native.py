@@ -7,12 +7,17 @@ from tests.manual.business import native
 @pytest.mark.parametrize("mutation",["wrong-label","missing","hourly","hourly-label","initial","good"])
 def test_salary_link_proves_which_type_is_active(mutation):
     names={"Salarytextbox","SalaryLabel","SalaryRadioButton","HourlyRadioRadioButton"}
-    if mutation=="missing":names.remove("Salarytextbox")
-    if mutation=="hourly":names.add("HoursWorkedTextbox")
-    if mutation=="hourly-label":names.add("HourlyRateLabel")
-    if mutation=="initial":names.remove("SalaryLabel")
+    if mutation=="missing":
+        names.remove("Salarytextbox")
+    if mutation=="hourly":
+        names.add("HoursWorkedTextbox")
+    if mutation=="hourly-label":
+        names.add("HourlyRateLabel")
+    if mutation=="initial":
+        names.remove("SalaryLabel")
     labels={"SalaryLabel":"Salary:","SalaryRadioButton":"Salary","HourlyRadioRadioButton":"Hourly"}
-    if mutation=="wrong-label":labels["SalaryLabel"]="Other"
+    if mutation=="wrong-label":
+        labels["SalaryLabel"]="Other"
     form=SimpleNamespace(_controls={k:k for k in names},read=lambda k:labels[k])
     if mutation=="good":
         native.Staff.options_match(form,{})

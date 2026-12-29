@@ -2,7 +2,6 @@
 from copy import deepcopy
 import json
 import pytest
-from packages.openjiuwen_legacy_mcp import operation_store as store
 from packages.openjiuwen_legacy_mcp.audit_ledger import AuditLedger
 
 
@@ -24,28 +23,37 @@ class Example:
     def validate(self,v):return int(v["price"])*100
     def observe(self):return {"changed":self.changed}
     def records(self):
-        if self.bad=="unclear" and self.sent:raise ValueError
+        if self.bad=="unclear" and self.sent:
+            raise ValueError
         return deepcopy(self.rows)
     def matches(self,r,v):return r["values"]==v
     def enter(self,values,effect,ticket):
         def add():
             self.sent.append("open")
-            if self.bad=="version":self.version="2"*64
-            if self.bad=="disconnect":raise TimeoutError
+            if self.bad=="version":
+                self.version="2"*64
+            if self.bad=="disconnect":
+                raise TimeoutError
         def commit():
             self.sent.append("submit")
             if self.bad!="banner":
                 self.rows.append({"id":"A","values":dict(values)})
         effect("open",add)
         effect("record",commit,save=True)
-        if self.bad=="twice":effect("again",commit,save=True)
+        if self.bad=="twice":
+            effect("again",commit,save=True)
     def restart(self):
         self.launched+=1
-        if self.bad=="wrong":self.rows[0]["values"]["description"]="wrong"
-        if self.bad=="duplicate":self.rows*=2
-        if self.bad=="vanished":self.rows.clear()
-        if self.bad=="replaced":self.instance="other"
-        if self.bad=="missing-ticket":self.rows[0]["id"]=""
+        if self.bad=="wrong":
+            self.rows[0]["values"]["description"]="wrong"
+        if self.bad=="duplicate":
+            self.rows*=2
+        if self.bad=="vanished":
+            self.rows.clear()
+        if self.bad=="replaced":
+            self.instance="other"
+        if self.bad=="missing-ticket":
+            self.rows[0]["id"]=""
 
 
 @pytest.fixture
@@ -89,7 +97,8 @@ def test_full_trial_is_sealed_after_reopen_only(session):
     assert s.preview(t.sample)["reason"]=="DUPLICATE"
     assert s.preview(t.sample|{"description":"other"})["reason"]=="CONFLICT"
     assert s.preview(t.sample|{"reference":"102"})["allowed"] is False
-    with pytest.raises(ValueError):s.execute(t.sample,p["token"],True)
+    with pytest.raises(ValueError):
+        s.execute(t.sample,p["token"],True)
     assert t.sent==["open","submit"]
 
 
@@ -128,7 +137,8 @@ def test_unknown_or_conflicting_record_cannot_complete_or_retry(session,fault):
     r=s.execute(t.sample,token,True)
     assert not r["verified"] and r["status"]!="VERIFIED"
     assert t.sent.count("submit")<=1
-    if fault in ("disconnect","version"):assert t.sent==["open"]
+    if fault in ("disconnect","version"):
+        assert t.sent==["open"]
     t.bad=""
     assert not s.preview(t.sample)["allowed"]
     assert not s.preview(t.sample|{"reference":"102"})["allowed"]
@@ -140,13 +150,20 @@ def test_stale_or_unapproved_never_sends(session,change):
     s,t=session
     p=s.preview(t.sample)
     values=dict(t.sample)
-    if change=="target":t.instance="second-run"
-    if change=="content":values["description"]="other"
-    if change=="new":t.changed=True
-    if change=="existing":t.rows=[{"id":"Q","values":values}]
-    if change=="policy":s.threshold=lambda:0
-    if change=="preview":s.preview(t.sample)
-    if change=="corrupt":p["token"]="f"*64
+    if change=="target":
+        t.instance="second-run"
+    if change=="content":
+        values["description"]="other"
+    if change=="new":
+        t.changed=True
+    if change=="existing":
+        t.rows=[{"id":"Q","values":values}]
+    if change=="policy":
+        s.threshold=lambda:0
+    if change=="preview":
+        s.preview(t.sample)
+    if change=="corrupt":
+        p["token"]="f"*64
     with pytest.raises(ValueError):
         s.execute(values,p["token"],change!="confirm")
     assert not t.sent

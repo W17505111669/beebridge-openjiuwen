@@ -1,5 +1,5 @@
 import pytest
-from test_desktop_hold import agent, desktop
+from test_desktop_hold import agent as agent, desktop
 from packages.openjiuwen_legacy_mcp.desktop_adapter import DesktopControlNode as Node
 
 

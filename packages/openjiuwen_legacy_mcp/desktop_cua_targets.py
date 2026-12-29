@@ -6,7 +6,7 @@ from dataclasses import dataclass,field
 import re
 from time import monotonic
 
-from . import desktop_fields, desktop_region_probe, desktop_target, desktop_uia, intent
+from . import desktop_fields, desktop_region_probe, desktop_uia, intent
 from .desktop_adapter import _bbox_iou,control_kind
 from .desktop_region_map import structural
 from .field_binding import sensitive_label
@@ -48,9 +48,9 @@ class Target:
     def public(self):
         from .desktop_help import safe_field
         x,y,w,h=self.box
-        l,t,width,height=self.rect
+        left_px,t,width,height=self.rect
         return dict(field=self.source,target=self.ref,label=safe_field(self.label,1),port=self.port,
-                    bounds=[round(v*1000) for v in ((x-l)/width,(y-t)/height,w/width,h/height)])
+                    bounds=[round(v*1000) for v in ((x-left_px)/width,(y-t)/height,w/width,h/height)])
 
 
 def _native_message(child,message,wparam=0,lparam=0):
@@ -212,8 +212,8 @@ def visual_target(agent,registered,rect,key,source):
                     "视觉区域与受保护控件或其他操作重叠，未派发。")
     require(not registered.high_risk_threshold_field,"已登记风险字段的窗口请使用字段名及原审批流程。")
     x,y,w,h=region["box"]
-    l,t,width,height=rect
-    box=(l+round(width*x),t+round(height*y),round(width*w),round(height*h))
+    left_px,t,width,height=rect
+    box=(left_px+round(width*x),t+round(height*y),round(width*w),round(height*h))
     return Target(key,source,hits[0]["id"],key,tuple(rect),box,"UIA")
 
 
@@ -256,8 +256,8 @@ def locate(agent,registered,nodes,values,rect):
             target=Target(key,field,refs[id(n)],label,tuple(rect),box,"Win32" if native else "UIA",
                           int(n.control_id) if native else 0,"" if native else n.control_id[4:])
         x,y,w,h=target.box
-        l,t,width,height=rect
-        require(l<=x and t<=y and w>4 and h>4 and x+w<=l+width and y+h<=t+height,
+        left_px,t,width,height=rect
+        require(left_px<=x and t<=y and w>4 and h>4 and x+w<=left_px+width and y+h<=t+height,
                 "目标必须完整显示在绑定窗口内。")
         require(all(other.ref!=target.ref and _bbox_iou(other.box,target.box)<.45 for other in targets),
                 "多个资料项指向同一位置，未操作。")

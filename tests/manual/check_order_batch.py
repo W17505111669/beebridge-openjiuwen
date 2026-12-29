@@ -50,7 +50,7 @@ def _page(sheet, errors):
         for cell in cells:
             if cell.data_type == "f":
                 errors.append(f"{sheet.title}!{cell.coordinate}: executable formula")
-        data.append(dict(zip(columns, (cell.value for cell in cells))))
+        data.append(dict(zip(columns, (cell.value for cell in cells), strict=False)))
     return _index(data, "source_row", sheet.title, errors)
 
 

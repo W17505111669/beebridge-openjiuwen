@@ -64,11 +64,11 @@ def _candidate(item):
             and type(points) is list and len(points) == 4
             and all(type(i) is int and 0 <= i <= 1000 for i in points)):
         raise ValueError("INVALID_CANDIDATE")
-    l, t, r, b = points
-    if not (r > l and b > t):
+    left_px, t, r, b = points
+    if not (r > left_px and b > t):
         raise ValueError("INVALID_CANDIDATE")
     return dict(label=label.strip(), role=role, required=item["required"],
-                box=[l/1000, t/1000, (r-l)/1000, (b-t)/1000], state="visual", control_id=None)
+                box=[left_px/1000, t/1000, (r-left_px)/1000, (b-t)/1000], state="visual", control_id=None)
 
 
 def geometry_hints(controls, *, typed=False):

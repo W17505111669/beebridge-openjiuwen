@@ -24,16 +24,21 @@ def multi(tmp_path,monkeypatch,defect=""):
             self.page+=1
     def scan(self):
         screen=before(self)
-        if not self.viewing:return screen
+        if not self.viewing:
+            return screen
         if self.page==1:
             buttons=[control("details","View register","button")]
-            if defect=="duplicate":buttons.append(control("also","Show records","button"))
-            if defect=="dirty":buttons.append(control("f","Filter",value="old"))
-            if defect=="unsafe":buttons=[control("s","Save","button")]
+            if defect=="duplicate":
+                buttons.append(control("also","Show records","button"))
+            if defect=="dirty":
+                buttons.append(control("f","Filter",value="old"))
+            if defect=="unsafe":
+                buttons=[control("s","Save","button")]
             return dict(title="Lists",controls=buttons,tables=[])
         table=screen["tables"][0]
         table["rows"]=[["A01" if self.page==2 or defect=="repeat" else "B02","Test"]]
-        if defect=="changed" and self.page==3:table["headers"]=["Other","City"]
+        if defect=="changed" and self.page==3:
+            table["headers"]=["Other","City"]
         button=control("next","Next page","button")
         button["enabled"]=self.page==2
         return dict(screen,controls=[] if defect=="missing_stop" and self.page>2 else [button])

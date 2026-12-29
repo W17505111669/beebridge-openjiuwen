@@ -107,7 +107,7 @@ def test_no_arbitrary_branch_condition_or_effect():
 
 def reconnect(flow):
     """Regenerate the editor's fixed conditions after a structural edit."""
-    pairs = [(a.id, b.id, "next") for a, b in zip(flow.nodes, flow.nodes[1:])]
+    pairs = [(a.id, b.id, "next") for a, b in zip(flow.nodes, flow.nodes[1:], strict=False)]
     for node in flow.nodes:
         if node.op == "LOOKUP":
             pairs.extend((node.id, "output", w) for w in ("exists", "conflict"))

@@ -2,8 +2,8 @@
 import pytest
 
 from test_desktop_hold import DesktopControlNode as Node
-from test_audit_facts import cli_desktop
-from test_intent import agent, site, desktop_router, desktop, api
+from test_audit_facts import cli_desktop as cli_desktop
+from test_intent import agent as agent, site as site, desktop_router, desktop, api
 
 
 @pytest.fixture

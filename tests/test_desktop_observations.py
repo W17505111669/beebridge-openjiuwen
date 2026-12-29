@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from packages.openjiuwen_legacy_mcp import desktop_fields, desktop_grid
-from test_desktop_hold import DesktopControlNode as Node, agent, desktop
+from test_desktop_hold import DesktopControlNode as Node, agent as agent, desktop
 
 
 async def run(agent, params):

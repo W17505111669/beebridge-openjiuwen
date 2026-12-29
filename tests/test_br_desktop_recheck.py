@@ -1,7 +1,7 @@
 """Desktop re-review. Only the window is synthetic, including UIA value reads."""
 import pytest
 
-from test_br_desktop import Node, agent, desktop, document, site, submit
+from test_br_desktop import Node, agent as agent, desktop, document as document, site as site, submit
 
 
 @pytest.mark.parametrize("kind,label,value,expected", [

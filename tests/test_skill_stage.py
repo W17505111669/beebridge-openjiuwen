@@ -12,8 +12,8 @@ from packages.openjiuwen_legacy_mcp.tier2_multimodal import PlanPatch
 from packages.swarm_agents.runtime import guarded_adapter
 from packages.twin_sandbox.twin_runner import VerificationReport
 from test_audit_facts import block_ledger
-from test_compensation_proof import FIN, ERP, ORDER, ENTRIES, books, wf, swarm, workflow
-from test_web_transactions import site
+from test_compensation_proof import FIN, ERP, ORDER, ENTRIES, books as books, wf, swarm, workflow
+from test_web_transactions import site as site
 
 
 def test_candidate_must_not_replay_after_send():

@@ -10,7 +10,7 @@ from openpyxl import Workbook, load_workbook
 
 from packages.openjiuwen_legacy_mcp.order_export import export_rows
 from packages.openjiuwen_legacy_mcp import operation_store as store
-from test_order_batch import BASE, act, pilot, start  # noqa: F401
+from test_order_batch import BASE, act, pilot as pilot, start
 
 
 def test_export_keeps_input(tmp_path):

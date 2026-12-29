@@ -17,8 +17,10 @@ def example(tmp_path,monkeypatch):
 
 def test_on_demand_only(example):
     c=example
-    with pytest.raises(ValueError):c.cmd("assist",mode="ocr",confirmed=False)
-    with pytest.raises(ValueError):c.cmd("assist",mode="remote",confirmed=True)
+    with pytest.raises(ValueError):
+        c.cmd("assist",mode="ocr",confirmed=False)
+    with pytest.raises(ValueError):
+        c.cmd("assist",mode="remote",confirmed=True)
     assert c.cmd("assist",mode="model",confirmed=True)["assist"]["source"]=="unavailable"
     reply=c.cmd("assist",mode="ocr",confirmed=True)
     a=reply["assist"]
@@ -31,10 +33,14 @@ def test_model_proposals_never_execute(example,bad,monkeypatch):
     c=example
     monkeypatch.setenv("BEEBRIDGE_LOCAL_VISION_MODEL","local-model")
     item=dict(index=0,role="open",label="New entry")
-    if bad=="extra":item["script"]="click"
-    if bad=="unseen":item["index"]=4
-    if bad=="role":item["role"]="save"
-    if bad=="bad-label":item["label"]="Pay"
+    if bad=="extra":
+        item["script"]="click"
+    if bad=="unseen":
+        item["index"]=4
+    if bad=="role":
+        item["role"]="save"
+    if bad=="bad-label":
+        item["label"]="Pay"
     monkeypatch.setattr(v,"local_model",lambda *args: [item,item] if bad=="twice" else [item])
     reply=c.cmd("assist",mode="model",confirmed=True)
     assert (reply["assist"]["source"]=="model")== (bad=="valid")
@@ -47,5 +53,6 @@ def test_change_during_capture(example):
         c.s.driver.title="other"
         return b"\x89PNG\r\n\x1a\nsample"
     c.s.driver.capture=move
-    with pytest.raises(ValueError):c.cmd("assist",mode="ocr",confirmed=True)
+    with pytest.raises(ValueError):
+        c.cmd("assist",mode="ocr",confirmed=True)
     assert not c.s.driver.events

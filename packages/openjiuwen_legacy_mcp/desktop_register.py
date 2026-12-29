@@ -83,7 +83,7 @@ def baseline(lease, profile, bindings, inputs):
     values = [str(inputs[k]).replace("\r\n", "\n") for k in keys]
     if original.tabular:
         require(all(v.isprintable() and v.strip() == v for v in values))
-    positions = dict(zip(bindings,original.editor_keys)) if original.editor_keys else {}
+    positions = dict(zip(bindings,original.editor_keys, strict=False)) if original.editor_keys else {}
     ordered = replace(original, values=tuple(edits[k] for k in keys),
                       editor_keys=tuple(positions[k] for k in keys) if positions else ())
     return prepare(ordered, values, [int(bindings[k].node.control_id) for k in keys])

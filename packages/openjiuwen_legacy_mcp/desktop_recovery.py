@@ -65,7 +65,7 @@ def compare(before, after):
             metrics["value_changes"]+=1
         if any(left[k]!=right[k] for k in ("screen_bbox","rel_bbox")):
             metrics["moved"]+=1
-        if type(old[key])!=type(new[key]) or any(left[k]!=right.get(k) for k in left
+        if type(old[key]) is not type(new[key]) or any(left[k]!=right.get(k) for k in left
                                                if k not in {"screen_bbox","rel_bbox","text"}):
             metrics["changed"]+=1
     if metrics["added"] or metrics["removed"] or metrics["value_changes"] or metrics["changed"]:

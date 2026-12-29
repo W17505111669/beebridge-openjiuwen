@@ -8,7 +8,7 @@ from packages.openjiuwen_legacy_mcp import desktop_actions as actions, desktop_f
 from packages.openjiuwen_legacy_mcp import desktop_combo, desktop_form, legacy_observation
 from packages.openjiuwen_legacy_mcp.desktop_adapter import DesktopControlNode as Node
 from packages.openjiuwen_legacy_mcp.desktop_target import WindowRefused
-from test_desktop_hold import agent
+from test_desktop_hold import agent as agent
 
 
 async def test_selection_in_blank_goal_does_not_require_a_commit_button(agent, monkeypatch):

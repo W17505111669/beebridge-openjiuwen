@@ -8,7 +8,7 @@ from threading import Event
 import pytest
 
 from packages.openjiuwen_legacy_mcp import operation_store as store
-from test_desktop_hold import Window, agent, desktop
+from test_desktop_hold import Window, agent as agent, desktop
 
 
 def make_agent(window, root):

@@ -1,6 +1,7 @@
 """Step 4：蜂桥 4.0 全系统强类型 Pydantic 数据契约。"""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from enum import Enum
 import ipaddress
@@ -10,6 +11,16 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, field_validator
+
+
+def public_options(options: Sequence[str]) -> list[str]:
+    """Keep customer names, account identifiers and arbitrary list data out of profiles."""
+    choices = {s.casefold() for s in options}
+    categories = {"yes", "no", "true", "false", "是", "否", "male", "female", "other", "m", "f",
+                  "男", "女", "其他", "none", "unknown", "n/a", "unspecified", "select", "请选择", ""}
+    if 2 <= len(options) <= 12 and len(choices) == len(options) and choices <= categories:
+        return [s for s in options if s]
+    return []
 
 
 class DisambiguationDecision(str, Enum):
@@ -263,7 +274,6 @@ class DesktopControlSpec(BaseModel):
     @classmethod
     def _public_selection(cls, values: List[str]) -> List[str]:
         # Saving an edited client profile must not persist a private business list.
-        from .desktop_combo import public_options
         return public_options(values)
 
 

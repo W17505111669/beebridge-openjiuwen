@@ -391,8 +391,10 @@ def test_sdk_commit_click_restricted_and_single_use(host,role,label,allowed):
     def press():
         private_cua.press_button(host.ui,host.window,host.field,role,desktop=DESKTOP,gate=host.gate,
                                  stopped=lambda:False,trace=host.trace,recheck=lambda:True)
-    if allowed:press()
-    with pytest.raises(cua_desktop.CuaRefused):press()
+    if allowed:
+        press()
+    with pytest.raises(cua_desktop.CuaRefused):
+        press()
     assert host.effects==([(22,0xF5,0,0)] if allowed else [])
     assert host.trace==(["click"] if allowed else [])
 

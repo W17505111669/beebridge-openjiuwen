@@ -2,7 +2,7 @@
 import shutil
 
 from packages.openjiuwen_legacy_mcp import operation_store as store
-from test_br_desktop import agent, api, desktop, document, site, submit
+from test_br_desktop import agent as agent, api, desktop, document as document, site as site, submit
 
 
 def test_checkpoint_missing_its_pending_registration(site, document, monkeypatch, tmp_path):

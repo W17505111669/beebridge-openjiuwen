@@ -6,7 +6,7 @@ import pytest
 
 from packages.openjiuwen_legacy_mcp.tier1_compiled import managed_playwright_browser
 from test_br_erp import execute_compiled, operation
-from test_compensation_proof import ENTRIES, ERP, FIN, ORDER, books, row, swarm, wf, workflow
+from test_compensation_proof import ENTRIES, ERP, FIN, ORDER, books as books, row, swarm, wf, workflow
 
 
 CARD = "/societe/card.php"

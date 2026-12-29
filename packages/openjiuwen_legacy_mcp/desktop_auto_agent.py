@@ -10,8 +10,6 @@ from . import desktop_target, desktop_tabs, desktop_grid, desktop_flow, desktop_
 from .saga_checkpointer import InterruptRecord, PersistentInterruptCheckpointer, PolicyEngine
 from contextvars import ContextVar
 
-_write_gate = ContextVar("desktop_write_gate", default=None)
-_grid_plan = ContextVar("desktop_grid_plan", default=None)
 import ctypes
 import json
 import logging
@@ -50,7 +48,10 @@ from packages.openjiuwen_legacy_mcp.desktop_adapter import (
 from packages.openjiuwen_legacy_mcp.desktop_uia import uia_invoke_control, uia_set_text
 from packages.openjiuwen_legacy_mcp.sanitizer import sanitize_text
 from packages.openjiuwen_legacy_mcp.schemas import AuditBundle, DesktopAppProfile
-from packages.openjiuwen_legacy_mcp.windows_ocr import extract_ocr_words_from_png
+from packages.openjiuwen_legacy_mcp.windows_ocr import extract_ocr_words_from_png as extract_ocr_words_from_png
+
+_write_gate = ContextVar("desktop_write_gate", default=None)
+_grid_plan = ContextVar("desktop_grid_plan", default=None)
 
 logger = logging.getLogger(__name__)
 

@@ -8,7 +8,6 @@ from datetime import date
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
-import json
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -54,7 +53,8 @@ def text(h):
 
 
 def original_file(path):
-    if not path.exists():return b""
+    if not path.exists():
+        return b""
     info=path.stat()
     check(path.resolve()==path and info.st_nlink==1 and path.is_file() and info.st_size<=400000,"Unexpected data path")
     raw=path.read_bytes()
@@ -121,7 +121,8 @@ class Desktop:
                 name=gui.GetClassName(h)
                 if name in ("UAC Input Indicator","UAC_InputIndicatorOverlayWnd"):
                     check(not gui.GetWindowText(h) and gui.GetWindowLong(h,-20)&0x08000000,"Unexpected overlay")
-                else:wins.append(h)
+                else:
+                    wins.append(h)
             return True
         gui.EnumWindows(cb,0)
         return wins
@@ -140,7 +141,8 @@ class Desktop:
                     if title==self.title:
                         check(h==getattr(self,"main",h) and len(self.be.matching_windows("^"+re.escape(title)+"$"))==1,
                               "Ambiguous main window")
-                    if h!=getattr(self,"hwnd",0):self._controls={}
+                    if h!=getattr(self,"hwnd",0):
+                        self._controls={}
                     self.hwnd=h
                     self._title=gui.GetWindowText(h)
                     self._owner=parent
@@ -226,7 +228,8 @@ class Desktop:
         check("listbox" in gui.GetClassName(h).lower(),"Missing list")
         count=msg(h,0x18B)
         check(count<=1,"Unknown or multiple entries")
-        if not count:return []
+        if not count:
+            return []
         size=msg(h,0x18A)
         check(0<size<2048,"Invalid list item")
         buf=ctypes.create_unicode_buffer(size+2)
@@ -296,7 +299,8 @@ class Form(Desktop):
             self.click(*self.submit)
             self.window(self.title)
             end=time.monotonic()+5
-            while not self.saved_bytes() and time.monotonic()<end:time.sleep(.08)
+            while not self.saved_bytes() and time.monotonic()<end:
+                time.sleep(.08)
             check(self.saved_bytes(),"No confirmed file change")
             self.shot("after-save")
         effect("Save original document",commit,save=True)
@@ -333,7 +337,8 @@ class Inventory(Form):
         rows=self.saved_bytes()
         items=self._list("lstItems")
         check(len(items)==len(rows)<=1,"Inventory list differs from file")
-        if not rows:return []
+        if not rows:
+            return []
         node,=rows
         check(node.tag=="Item" and not (node.text or "").strip() and all(len(f)==0 and f.text for f in node)
               and [f.tag for f in node]==["ItemNo","Description","Price"],"Invalid item schema")
@@ -381,7 +386,8 @@ class Billing(Form):
         data=self.saved_bytes().decode("utf-8-sig").splitlines()
         items=self._list("lstboxCustomer")
         check(len(items)<=1 and len(data)==4*len(items),"Customer count differs")
-        if not items:return []
+        if not items:
+            return []
         number,name,kind,charge=data
         values=dict(reference=number,customer=name,kind={"R":"Residential","C":"Commercial","I":"Industrial"}[kind])
         self.validate(values)
@@ -402,9 +408,11 @@ class Staff(Form):
 
     def validate(self,v):
         check(v.keys()==self.sample.keys() and re.fullmatch(r"QA-STAFF-[A-Z]{1,12}",v["reference"]),"Synthetic IDs only")
-        for k in ("first","last","health"):require_text(v[k])
+        for k in ("first","last","health"):
+            require_text(v[k])
         check(date.fromisoformat(v["hire"]).isoformat()==v["hire"],"Invalid date")
-        for k in ("life","vacation"):check(re.fullmatch("[1-9][0-9]{0,3}",v[k]),"Invalid benefits")
+        for k in ("life","vacation"):
+            check(re.fullmatch("[1-9][0-9]{0,3}",v[k]),"Invalid benefits")
         return money(v["salary"])+100*int(v["life"])
 
     def saved_bytes(self):
@@ -446,7 +454,8 @@ class Staff(Form):
         items=self._list("EmployeeListBox")
         raw=self.saved_bytes()
         check(len(items)==int(bool(raw)),"Employee list differs")
-        if not items:return []
+        if not items:
+            return []
         m=re.fullmatch(r"firstName=(.+?), lastName=(.+?), ssn=(.+?), hireDate=(.+?), healthIns=(.+?), lifeIns=(\d+), vacation=(\d+)\. annualSalary=(.+)",items[0])
         check(m,"Invalid salary record")
         first,last,ref,hire,health,life,vacation,salary=m.groups()

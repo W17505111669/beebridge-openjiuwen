@@ -14,7 +14,8 @@ def test_number_requires_native_metadata_exact_caption_and_unique_register():
     assert not reference_column(c,{"tables":ledger["tables"]*2})
     s=rules.identify(c,"field",c["label"],"752134")
     values={c["label"]:"752134"}
-    with pytest.raises(ValueError):rules.validate([s],values,50000,"desktop.auto.test")
+    with pytest.raises(ValueError):
+        rules.validate([s],values,50000,"desktop.auto.test")
     step=dict(s,cua=True,identifier_column="Member Number")
     rules.validate([step],values,50000,"desktop.auto.test")
     for unsafe in [dict(name="X"),dict(label="Salary ID"),dict(cua=False),
@@ -48,10 +49,12 @@ def test_linked_draft_can_only_gain_exact_previously_verified_input_values():
 def test_contact_marker_survives_user_label_changes_and_duplicate_numbering():
     for caption in ("lblEmail","Email [2]","Contact"):
         c=dict(control("m",caption),contact_only=True)
-        with pytest.raises(ValueError):rules.identify(c,"field","X","person@outside.test")
+        with pytest.raises(ValueError):
+            rules.identify(c,"field","X","person@outside.test")
         step=rules.identify(c,"field","X","demo@example.invalid")
         assert step.get("contact_only")
-        with pytest.raises(ValueError):rules.validate([step],{"X":"another@outside.test"},50000,"desktop.auto.a")
+        with pytest.raises(ValueError):
+            rules.validate([step],{"X":"another@outside.test"},50000,"desktop.auto.a")
 
 
 def test_identifier_must_reconcile_to_that_same_column():
@@ -59,7 +62,8 @@ def test_identifier_must_reconcile_to_that_same_column():
     p=dict(steps=[dict(role="field",label="Member number",name="Member number",identifier_column="Member Number"),
                   dict(role="field",label="Product",name="Product")],
            columns=[1,0],headers=["Member Number","Price"])
-    with pytest.raises(ValueError):check_headers(p)
+    with pytest.raises(ValueError):
+        check_headers(p)
 
 
 def test_fully_echoed_row_blocks_teaching_and_published_save():

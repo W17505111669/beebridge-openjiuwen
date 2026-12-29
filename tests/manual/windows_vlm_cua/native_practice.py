@@ -140,7 +140,8 @@ def worker(live,ui):
                        observation=data["observation"],preview_sha256=hashlib.sha256(png).hexdigest())
                 post(host+"close",dict(session=status["session"]))
             else:
-                import asyncio,base64
+                import asyncio
+                import base64
                 from packages.openjiuwen_legacy_mcp.cua_desktop import observe_bound_window
                 frame=cmd("vision_frame")
                 raw=base64.b64decode(frame["image"])

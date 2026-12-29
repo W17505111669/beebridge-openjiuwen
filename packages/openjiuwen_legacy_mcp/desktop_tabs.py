@@ -180,7 +180,7 @@ def _toolbar_search(user, hwnd, groups, controls, params):
     button, = unknown
     if (not button.read_only or button.text.casefold() not in {"打开", "open"}
             or button.toolbar_hwnd != editors[0].parent_id or button.edit_hwnds != tuple(sorted(live))
-            or any(n.text != "0" for n, label in zip(editors, labels) if label != key)):
+            or any(n.text != "0" for n, label in zip(editors, labels, strict=False) if label != key)):
         return False
     button.evidence_role = "passive_toolbar_button"
     return True
@@ -269,8 +269,8 @@ def passive_tab_headers(backend, hwnd, controls, *, navigation_from="") -> set[s
                 or width <= 0 or height <= 0 or left < x or top < y
                 or left + width > x + w or top + height > y + h):
             return set()
-        if any(left < right and top < bottom and left + width > l and top + height > t
-               for l, t, right, bottom in boxes):
+        if any(left < right and top < bottom and left + width > left_px and top + height > t
+               for left_px, t, right, bottom in boxes):
             return set()
         boxes.append((left, top, left + width, top + height))
     return {n.control_id for n in unknown if not n.native_id and n.read_only

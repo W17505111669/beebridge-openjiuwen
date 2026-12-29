@@ -5,8 +5,8 @@ import pytest
 
 from packages.openjiuwen_legacy_mcp.profile_generator import build_profile_from_dom_info
 from packages.openjiuwen_legacy_mcp.web_submission import _fields
-from test_br_web import portal  # noqa: F401
-from test_web_transactions import site  # noqa: F401
+from test_br_web import portal as portal
+from test_web_transactions import site as site
 
 QUICKER = "https://quickerconnectortests.getquicker.cn/FormTest"
 FIELDS = (("textInput", "text"), ("numberInput", "number"), ("telInput", "tel"))

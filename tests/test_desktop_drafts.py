@@ -1,6 +1,6 @@
 """Draft editing is independent of submission eligibility, including pre-split history."""
 import pytest
-from test_desktop_hold import agent
+from test_desktop_hold import agent as agent
 from packages.openjiuwen_legacy_mcp import desktop_draft, desktop_session, operation_store
 from packages.openjiuwen_legacy_mcp.desktop_target import WindowRefused
 from packages.swarm_agents.runtime import Run, WriteGate

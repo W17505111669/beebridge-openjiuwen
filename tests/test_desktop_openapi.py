@@ -4,7 +4,7 @@ import json
 
 import httpx
 import pytest
-from test_desktop_api_priority import service
+from test_desktop_api_priority import service as service
 from packages.openjiuwen_legacy_mcp.desktop_target import WindowRefused
 
 
@@ -39,16 +39,22 @@ def test_unusable_or_ambiguous_document_cannot_activate_connection(case):
     raw=spec()
     ops=raw["paths"]["/records"]
     props=ops["get"]["responses"]["200"]["content"]["application/json"]["schema"]["properties"]
-    if case=="remote": props["rows"]["items"]["$ref"]="https://untrusted.invalid/obtain"
-    if case=="cycle": raw["components"]["schemas"]["Record"]={"$ref":"#/components/schemas/Record"}
+    if case=="remote":
+        props["rows"]["items"]["$ref"]="https://untrusted.invalid/obtain"
+    if case=="cycle":
+        raw["components"]["schemas"]["Record"]={"$ref":"#/components/schemas/Record"}
     if case in ("template","absolute","escape"):
         name={"template":"/{tenant}/records","absolute":"https://other.invalid","escape":"/../outside"}[case]
         raw["paths"]={name:ops}
-    if case=="incomplete":del props["complete"]
-    if case=="params":ops["get"]["parameters"]=[{"in":"query","name":"company","required":True}]
-    if case=="numbers":raw["components"]["schemas"]["Record"]["properties"]["vendor"]["type"]="number"
+    if case=="incomplete":
+        del props["complete"]
+    if case=="params":
+        ops["get"]["parameters"]=[{"in":"query","name":"company","required":True}]
+    if case=="numbers":
+        raw["components"]["schemas"]["Record"]["properties"]["vendor"]["type"]="number"
     page=profile()
-    if case=="ambiguous":page.controls*=2
+    if case=="ambiguous":
+        page.controls*=2
     result=discover(raw,page)
     assert not any(c["compatible"] for c in result)
 

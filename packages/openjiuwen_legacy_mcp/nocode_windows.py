@@ -4,10 +4,19 @@ No network capabilities, child processes, global clipboard or operator profile.
 """
 import ctypes as c
 from ctypes import wintypes as w
-from pathlib import Path
-import subprocess, os, json, uuid, shutil, time
+import subprocess
+import os
+import json
+import uuid
+import shutil
+import time
 from hashlib import sha256
-import win32security as sec, win32job as job, win32con as wc, win32api as wa, win32process as wp, win32event as we
+import win32security as sec
+import win32job as job
+import win32con as wc
+import win32api as wa
+import win32process as wp
+import win32event as we
 import win32file as wf
 from contextlib import contextmanager
 import pywintypes
@@ -38,7 +47,8 @@ class Proc(c.Structure):
     _fields_=[("proc",P),("thread",P),("pid",D),("tid",D)]
 
 def ok(success):
-    if not success:raise c.WinError(c.get_last_error())
+    if not success:
+        raise c.WinError(c.get_last_error())
 def check_token(proc):
     h=P()
     ok(adv.OpenProcessToken(P(proc),8,c.byref(h)))
@@ -54,7 +64,8 @@ def check_token(proc):
             diagnostics.stopped("ADMISSION_FAILED")
         require(verified)
         return proof
-    finally:kernel.CloseHandle(h)
+    finally:
+        kernel.CloseHandle(h)
 
 def profilename(desktop,tag):
     return "BeeStudio."+uuid.uuid5(uuid.NAMESPACE_OID,desktop+tag).hex

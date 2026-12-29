@@ -13,8 +13,8 @@ from packages.openjiuwen_legacy_mcp import operation_store as store, ui_profile_
 from packages.openjiuwen_legacy_mcp.order_evidence import EvidenceRows
 from packages.openjiuwen_legacy_mcp.tier1_compiled import managed_playwright_browser
 from packages.swarm_agents.runtime import Run, WriteGate
-from test_a_review_adapters import CELLS, DETAIL, EXPENSE, FORM, GENERIC, ORDER, ORIGIN, browser, table
-from test_web_transactions import site
+from test_a_review_adapters import CELLS, DETAIL, EXPENSE, FORM, GENERIC, ORDER, ORIGIN, browser as browser, table
+from test_web_transactions import site as site
 
 
 RESOLVE = svc._resolve_profile_sync

@@ -1,11 +1,10 @@
 """Dependent option edits must be planned, rescanned and restored on a rejected draft."""
-from types import SimpleNamespace as NS
 import pytest
 
 from packages.openjiuwen_legacy_mcp import desktop_fields as f
 from packages.openjiuwen_legacy_mcp.desktop_adapter import DesktopControlNode as Node
 from packages.openjiuwen_legacy_mcp.desktop_choices import ChoiceDraft
-from test_desktop_hold import agent
+from test_desktop_hold import agent as agent
 from packages.swarm_agents.runtime import Run, WriteGate
 from packages.openjiuwen_legacy_mcp import desktop_auto_agent, operation_store, intent
 
@@ -34,7 +33,8 @@ def test_selection_rebinds_handles_and_reverts_incomplete_plan(agent,monkeypatch
         return True
     monkeypatch.setattr(f,"set_combo",apply)
     params={"渠道":"银行"}
-    if missing:params[missing]="123"
+    if missing:
+        params[missing]="123"
     d=ChoiceDraft(agent,scan,params)
     try:
         rejected=d.prepare(scan())

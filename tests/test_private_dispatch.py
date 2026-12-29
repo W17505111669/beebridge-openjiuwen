@@ -35,11 +35,16 @@ def test_authorized_field_is_routed_through_signed_method_and_verified(tmp_path)
 def test_unknown_method_or_untrusted_scope_is_refused_before_effect(tmp_path,bad):
     c=launch(tmp_path)
     data=dict(id="x",role="field",name="Code",value="C7",confirmed=True,cua=True)
-    if bad=="host":c.source.desktop="Default"
-    if bad=="disabled":c.source.private_input=False
-    if bad=="button":data.update(id="s",role="save",name="",value="")
-    if bad=="raw":data.update(x=54,y=20)
-    if bad=="wrongtype":data.update(cua=1)
+    if bad=="host":
+        c.source.desktop="Default"
+    if bad=="disabled":
+        c.source.private_input=False
+    if bad=="button":
+        data.update(id="s",role="save",name="",value="")
+    if bad=="raw":
+        data.update(x=54,y=20)
+    if bad=="wrongtype":
+        data.update(cua=1)
     with pytest.raises(ValueError):
         c.cmd("record",**data)
     assert c.s.driver.events==[("new","")] and c.s.stage=="teach"

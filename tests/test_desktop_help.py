@@ -102,7 +102,7 @@ async def test_question_with_a_local_server_does_not_forward_the_remote_key(monk
 
 def test_saved_receipt_and_unverified_submission_have_different_advice():
     from packages.openjiuwen_legacy_mcp import desktop_help as help
-    profile=NS(controls=[])
+
     pending=dict(status="AWAITING_SAVE",save_attempted=True)
     assert help.recent([dict(pending,profile_id="other",app_type="desktop")],"demo","") is None
     preview=dict(app_type="desktop",profile_id="demo",status="DRY_RUN",run_id="now")
